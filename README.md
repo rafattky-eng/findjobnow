@@ -1,9 +1,11 @@
-# FindJob Now V9.4.0
+# FindJob Now V9.5.0
 
 ## Release focus
-V9.4.0: multi-select locations (+ Overseas), Full/Part-time, an Apply kit (CV + note) for any job, more real job sources (Lever, Ashby, more Greenhouse), and newcomer-friendly roles. See CHANGELOG-V9.4.0.md.
+V9.5.0 fixes "0 live jobs": see CHANGELOG-V9.5.0.md.
 
-V9.4.0 adds a post-tap application checklist, visible CV-saved status, Quick start, Select All / Clear controls, a Broaden-search card and a verify-first banner. See CHANGELOG-V9.4.0.md.
+V9.5.0: multi-select locations (+ Overseas), Full/Part-time, an Apply kit (CV + note) for any job, more real job sources (Lever, Ashby, more Greenhouse), and newcomer-friendly roles. See CHANGELOG-V9.5.0.md.
+
+V9.5.0 adds a post-tap application checklist, visible CV-saved status, Quick start, Select All / Clear controls, a Broaden-search card and a verify-first banner. See CHANGELOG-V9.5.0.md.
 
 V9.2.0 baseline (still applies):
 This release makes the app's promises match what it actually does.
@@ -29,6 +31,6 @@ This release makes the app's promises match what it actually does.
 ## Deploy
 Replace the files in the existing GitHub Pages site with the contents of this ZIP. Then reopen the website and hard-refresh it. On an installed iPhone PWA, close and reopen the app; accept the update prompt when it appears.
 
-The service-worker cache is versioned `fj-v9.4.0`.
+The service-worker cache is versioned `fj-v9.5.0`.
 
 Copyright © 2026 Rafat Kotaki.

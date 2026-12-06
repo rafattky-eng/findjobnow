@@ -1,6 +1,6 @@
-// FindJob Now V9.4.0 — single-file bundle (IndexedDB CV storage, honest job status, tracker)
+// FindJob Now V9.5.0 — single-file bundle (IndexedDB CV storage, honest job status, tracker)
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "9.4.0";
+const APP_VERSION = "9.5.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1110,6 +1110,7 @@ const JAPAN_BOARDS = [
   { id: "robertwalters", name: "Robert Walters", url: "https://www.robertwalters.co.jp/en/", q: "https://www.robertwalters.co.jp/en/jobs.html?keywords=" },
   { id: "michaelpage", name: "Michael Page", url: "https://www.michaelpage.co.jp/en", q: "https://www.michaelpage.co.jp/jobs?keywords=" },
   { id: "jac", name: "JAC Recruitment", url: "https://www.jac-recruitment.jp/en/", q: "https://www.jac-recruitment.jp/en/job-search/?keyword=" },
+  { id: "hellowork", name: "Hello Work (official)", url: "https://www.hellowork.mhlw.go.jp/", linkOnly: true },
   { id: "jetro", name: "JETRO HR Portal", url: "https://www.jetro.go.jp/en/hrportal/", linkOnly: true },
   { id: "wantedly", name: "Wantedly", url: "https://www.wantedly.com/", q: "https://www.wantedly.com/projects?q=" },
   { id: "skillhouse", name: "Skillhouse (agency)", url: "https://www.skillhouse.co.jp/en/", linkOnly: true }
@@ -1708,6 +1709,11 @@ function wireJobs() {
     STATE.settings.verifyBannerDismissed = true;
     persist(); render();
   });
+  $("btnMoreOthers")?.addEventListener("click", () => { STATE._moreOthers = true; render(); });
+  $("btnShowAllWork")?.addEventListener("click", () => {
+    if (STATE.onboarding) { STATE.onboarding.workTypes = []; persist(); }
+    searchLiveJobs();
+  });
   $("btnClearFilters")?.addEventListener("click", () => {
     STATE._jf = { visa: false, noJa: false, remote: false, min: 0 };
     render();
@@ -1931,6 +1937,21 @@ const mapRemotive = d => (d.jobs || []).map(j => ({
   location: j.candidate_required_location || "Not specified", description: String(j.description || "").slice(0, 2200),
   publication_date: String(j.publication_date || "").slice(0, 10), source: "Remotive"
 }));
+const mapSmartRecruiters = (d, co) => (d.content || []).map(j => {
+  const loc = j.location || {};
+  return {
+    id: "sr-" + co + "-" + j.id,
+    title: j.name,
+    company: (j.company && j.company.name) || co,
+    url: "https://jobs.smartrecruiters.com/" + co + "/" + j.id,
+    location: [loc.city, loc.region, (loc.country || "").toUpperCase() === "JP" ? "Japan" : loc.country].filter(Boolean).join(", ") || "Japan",
+    description: String(j.name || "") + " " + String((j.department && j.department.label) || ""),
+    publication_date: String(j.releasedDate || "").slice(0, 10),
+    employmentType: (j.typeOfEmployment && j.typeOfEmployment.label) || "",
+    source: "SmartRecruiters · " + co
+  };
+});
+const SMARTRECRUITERS_COS = ["Visa","BoschGroup","Ubisoft2","LVMH","Sodexo","Equinix"];
 const mapGreenhouse = (d, board) => (d.jobs || []).map(j => {
   const loc = (j.location && j.location.name) || "Not specified";
   return {
@@ -1944,7 +1965,7 @@ const mapGreenhouse = (d, board) => (d.jobs || []).map(j => {
     source: "Greenhouse · " + board
   };
 });
-const GREENHOUSE_BOARDS = ["anthropic","databricks","mongodb","elastic","okta","pinterest","reddit","discord","robinhood","fastly","grafanalabs","amplitude","mixpanel","sentry","airbnb","stripe","figma","dropbox","gitlab","intercom","asana","remotecom","tripadvisor","lyft","coinbase","brex","ramp","gusto","lattice","cultureamp","webflow","contentful","datadog","twilio","smartsheet","airtable","vercel","netlify","cloudflare","nintendo","mercari"];
+const GREENHOUSE_BOARDS = ["moon","thenewyorktimes","klook","tablecheck","anthropic","databricks","mongodb","elastic","okta","pinterest","reddit","discord","robinhood","fastly","grafanalabs","amplitude","mixpanel","sentry","airbnb","stripe","figma","dropbox","gitlab","intercom","asana","remotecom","tripadvisor","lyft","coinbase","brex","ramp","gusto","lattice","cultureamp","webflow","contentful","datadog","twilio","smartsheet","airtable","vercel","netlify","cloudflare","nintendo","mercari"];
 const mapLever = (d, site) => (Array.isArray(d) ? d : []).map(j => {
   const cat = j.categories || {};
   const locs = [cat.location].concat(cat.allLocations || []).filter(Boolean);
@@ -2012,6 +2033,7 @@ async function searchLiveJobs() {
     const GH_TTL = 6 * 60 * 60 * 1000;
     requests = [
       { name: "Jobicy · APAC", url: "https://jobicy.com/api/jobs?count=100&geo=apac", ttl: JOBICY_TTL, mapper: mapJobicy, filter: isJapanEligibleListing },
+      { name: "Jobicy · Japan", url: "https://jobicy.com/api/jobs?count=100&geo=japan", ttl: JOBICY_TTL, mapper: mapJobicy, filter: isJapanEligibleListing },
       { name: "Jobicy · Anywhere", url: "https://jobicy.com/api/jobs?count=100&geo=anywhere", ttl: JOBICY_TTL, mapper: mapJobicy, filter: isJapanEligibleListing },
       { name: "Remotive", url: "https://remotive.com/api/remote-jobs?limit=100", ttl: REMOTIVE_TTL, mapper: mapRemotive, filter: isJapanEligibleListing }
     ];
@@ -2027,6 +2049,11 @@ async function searchLiveJobs() {
       });
     });
 
+    SMARTRECRUITERS_COS.forEach(co => requests.push({
+      name: "SmartRecruiters · " + co,
+      url: "https://api.smartrecruiters.com/v1/companies/" + co + "/postings?limit=100&country=jp",
+      ttl: GH_TTL, mapper: d => mapSmartRecruiters(d, co), filter: () => true
+    }));
     LEVER_SITES.forEach(site => requests.push({
       name: "Lever · " + leverCompanyName(site),
       url: "https://api.lever.co/v0/postings/" + site + "?mode=json",
@@ -2079,7 +2106,6 @@ async function searchLiveJobs() {
     raw.forEach(({ x, src }) => {
       const clean = { title: stripHtml(x.title), description: stripHtml(x.description) };
       const matched = targetRoles.filter(role => !role || jobRelevantTo(clean, role));
-      if (!matched.length) return;
       const canonical = String(x.url || "").split("?")[0].replace(/\/$/, "");
       const key = String(x.id || (clean.title + "|" + x.company + "|" + x.location + "|" + canonical)).toLowerCase();
       if (byKey.has(key)) {
@@ -2099,11 +2125,24 @@ async function searchLiveJobs() {
 
     // Strict Japan eligibility is checked again after normalization.
     const wantsOverseas = selectedLocations().includes("Overseas");
-    let list = [...byKey.values()].filter(j => (wantsOverseas || isJapanEligibleListing(j)) && locationAllowed(j) && workTypeAllowed(j));
-    list.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0) || String(b.posted).localeCompare(String(a.posted)));
+    const eligible = [...byKey.values()].filter(j => wantsOverseas || isJapanEligibleListing(j));
+    const afterLocation = eligible.filter(j => locationAllowed(j));
+    let list = afterLocation.filter(j => workTypeAllowed(j));
+    const diag = {
+      japanFound: eligible.filter(j => j.region === "japan").length,
+      afterLocation: afterLocation.length,
+      afterWorkType: list.length,
+      roleMatched: list.filter(j => (j.roles || []).length).length,
+      rawTotal: raw.length
+    };
+    list.sort((a, b) => ((b.roles || []).length ? 1 : 0) - ((a.roles || []).length ? 1 : 0) || (b.matchScore || 0) - (a.matchScore || 0) || String(b.posted).localeCompare(String(a.posted)));
     // Japan listings first, then overseas, so a big overseas pool cannot bury Japan results.
     list.sort((a, b) => (a.region === "japan" ? 0 : 1) - (b.region === "japan" ? 0 : 1));
-    list = list.slice(0, wantsOverseas ? 120 : 80);
+    {
+      const matchedList = list.filter(j => (j.roles || []).length).slice(0, 100);
+      const otherList = list.filter(j => !(j.roles || []).length).slice(0, wantsOverseas ? 60 : 80);
+      list = matchedList.concat(otherList);
+    }
 
     const stat = {};
     list.forEach(j => { stat[j.source] = (stat[j.source] || 0) + 1; });
@@ -2115,7 +2154,7 @@ async function searchLiveJobs() {
     STATE._liveInfo = {
       at: Date.now(), total: STATE.jobs.length, fresh: keepPrevious ? 0 : fresh, stat: keepPrevious ? {} : stat,
       failures, hadPrev: previous.size > 0, stale: keepPrevious,
-      sources: sourceResults, sourceCount: requests.length, successCount,
+      diag, sources: sourceResults, sourceCount: requests.length, successCount,
       cached: sourceResults.some(x => x.cached), searchLinks: SEARCH_SITES.length
     };
     persist();
@@ -2123,11 +2162,11 @@ async function searchLiveJobs() {
     if (keepPrevious) {
       jobSay(tx("Sources are unavailable. Previous results are retained; check each employer page before applying.", "ソースに接続できません。前回の結果を保持しています。応募前に雇用主のページを確認してください。"), 0);
     } else if (list.length) {
-      jobSay(tx(`${list.length} Japan-eligible vacancies matched · ${fresh} new`, `日本で応募可能な求人 ${list.length}件 · 新着 ${fresh}件`), 1);
+      jobSay(tx(`${list.length} jobs found · ${diag.roleMatched} match your roles`, `求人 ${list.length}件 · 希望職種に一致 ${diag.roleMatched}件`), 1);
     } else if (!successCount) {
       jobSay(tx("Job feeds could not be reached. Check the source errors below and try again.", "求人フィードに接続できませんでした。下のエラーを確認して再試行してください。"), 0);
     } else {
-      jobSay(tx("Search completed: no Japan-eligible vacancies matched these roles in the connected feeds. This does not mean Japan has no vacancies.", "検索完了：接続済みフィードでは条件に合う日本の求人がありませんでした。日本に求人がないという意味ではありません。"), 0);
+      jobSay(tx("No jobs found in the feeds for your filters. Try the job-board links below.", "フィードに該当なし。下の求人サイトリンクをお試しください。"), 0);
     }
   } catch (err) {
     STATE._liveInfo = {
@@ -2199,6 +2238,8 @@ function liveInfoLine() {
     <strong>${tx("Feed status", "フィード状況")}</strong>
     <p class="sub" style="margin:4px 0">${tx("Sources with usable data (including cache)", "キャッシュを含む利用可能なソース")}: <strong>${i.successCount || 0}/${i.sourceCount || 0}</strong> · ${tx("Feed results", "フィードの結果")}: <strong>${i.total}</strong></p>
     <p class="sub" style="margin:2px 0">${tx("Updated", "更新")}: ${time}${i.cached ? " · " + tx("Some results cached", "一部キャッシュ") : ""}</p>
+    ${i.diag ? `<p class="sub" style="margin:2px 0">${tx(`Japan jobs found in feeds: ${i.diag.japanFound} · after your location: ${i.diag.afterLocation} · after work type: ${i.diag.afterWorkType} · matching your roles: ${i.diag.roleMatched}`, `フィード内の日本の求人：${i.diag.japanFound} · 勤務地適用後：${i.diag.afterLocation} · 勤務形態適用後：${i.diag.afterWorkType} · 希望職種に一致：${i.diag.roleMatched}`)}</p>
+    ${i.diag.afterLocation > i.diag.afterWorkType ? `<p class="sub" style="color:var(--warn)">${tx("Your work-type choice hid some jobs.", "勤務形態の選択で一部の求人が非表示です。")} <button type="button" class="btn ghost sm" id="btnShowAllWork">${tx("Show all work types", "すべての勤務形態を表示")}</button></p>` : ""}` : ""}
     ${i.stale ? `<p class="sub" style="color:var(--warn)">${tx("Showing previous results because all sources failed this time.", "今回すべてのソースに失敗したため、前回の結果を表示しています。")}</p>` : ""}
     <details><summary class="sub" style="cursor:pointer">${tx("Source details", "ソースの詳細")} (${(i.sources || []).length})</summary>${status}</details>
     <p class="sub" style="margin:5px 0 0">${tx("Board search links are separate from public-feed results.", "求人サイトの検索リンクは、公開フィードの結果とは別です。")}</p>
@@ -2254,7 +2295,7 @@ function renderExtraBoards(role) {
   if (part) {
     html += `<div class="card accent" style="margin-bottom:12px"><div style="font-size:13px;font-weight:700">🕒 ${tx("Part-time job sites (Japan)", "パート・アルバイト求人サイト（日本）")}</div>
     <p class="sub" style="margin:2px 0 6px">${tx("Most part-time jobs are not in public feeds. These sites list them. Check each listing yourself.", "パート・アルバイト求人は公開フィードにほとんどありません。以下のサイトで探せます。各求人はご自身で確認してください。")}</p>
-    <div class="chip-row">${chip("Indeed Japan", "https://jp.indeed.com/jobs?q=" + q + "+%E3%82%A2%E3%83%AB%E3%83%90%E3%82%A4%E3%83%88")}${chip("GaijinPot", "https://jobs.gaijinpot.com/en/job?keywords=" + q + "+part+time")}${chip("Baitoru", "https://www.baitoru.com/")}${chip("Townwork", "https://townwork.net/")}${chip("Mynavi Baito", "https://baito.mynavi.jp/")}${chip("Timee", "https://timee.co.jp/")}</div></div>`;
+    <div class="chip-row">${chip("Indeed Japan", "https://jp.indeed.com/jobs?q=" + q + "+%E3%82%A2%E3%83%AB%E3%83%90%E3%82%A4%E3%83%88")}${chip("GaijinPot", "https://jobs.gaijinpot.com/en/job?keywords=" + q + "+part+time")}${chip("Hello Work (official)", "https://www.hellowork.mhlw.go.jp/")}${chip("Baitoru", "https://www.baitoru.com/")}${chip("Townwork", "https://townwork.net/")}${chip("Mynavi Baito", "https://baito.mynavi.jp/")}${chip("Timee", "https://timee.co.jp/")}</div></div>`;
   }
   if (overseas) {
     html += `<div class="card accent" style="margin-bottom:12px"><div style="font-size:13px;font-weight:700">🌏 ${tx("Overseas job search", "海外の求人検索")}</div>
@@ -2269,8 +2310,12 @@ function renderMatchesTab() {
   const sel = STATE._jobRole;
   const showAll = sel === "__all" || roles.length < 2;
   const active = getActiveRole();
-  const byRole = showAll ? all : all.filter(j => (j.roles || []).includes(active));
+  const matchedAll = all.filter(j => (j.roles || []).length);
+  const othersAll = all.filter(j => !(j.roles || []).length);
+  const byRole = showAll ? matchedAll : matchedAll.filter(j => (j.roles || []).includes(active));
   const list = filteredJobs(byRole);
+  const others = filteredJobs(othersAll);
+  const othersShown = STATE._moreOthers ? others : others.slice(0, 15);
 
   const shortcuts = (STATE._jobRole === "__all" && roles.length > 1)
     ? roles.map(r => `<div style="margin-bottom:10px"><div style="font-size:12px;font-weight:700;margin-bottom:4px">${esc(r)}</div><div class="chip-row">${searchButtons(r, false)}</div></div>`).join("")
@@ -2300,12 +2345,18 @@ function renderMatchesTab() {
   ${list.length ? `
     <p class="sub" style="margin:10px 0 6px">${tx("Results returned by connected public feeds — check each employer page", "接続した公開フィードの結果 — 各雇用主のページで確認してください")} · ${list.length}${list.length !== byRole.length ? "/" + byRole.length : ""}</p>
     ${list.map(renderJobCard).join("")}
-    ${!STATE._liveBusy && list.length < 3 ? renderBroadenCard(active, list.length) : ""}`
-  : `${!STATE._liveBusy ? renderBroadenCard(active, 0) : ""}<div class="card" style="text-align:center;padding:20px">
+`
+  : `<div class="card" style="text-align:center;padding:20px">
       <p class="muted">${byRole.length ? tx("No jobs match the current filters. Try broadening the filters.", "現在の条件に一致する求人はありません。条件を広げてください。") : tx("No Japan-eligible results matched these roles in the connected feeds. This does not mean there are no Japan vacancies.", "接続済みフィードでは条件に合う日本対象の求人がありませんでした。日本に求人がないという意味ではありません。")}</p>
       <p class="sub" style="margin-top:8px">${tx("Try related titles or search Japan job boards directly below. Search links are not counted as vacancy listings.", "関連職種で検索するか、下の日本求人サイトを直接検索してください。検索リンクは求人件数に含みません。")}</p>
       <div class="chip-row">${searchButtons(active, true)}</div>
     </div>`}
+  ${others.length ? `
+    <h3 style="margin:16px 0 4px;font-size:15px">${tx("More jobs in Japan from the feeds", "フィードにある日本のその他の求人")} (${others.length})</h3>
+    <p class="sub" style="margin:0 0 6px">${tx("Real listings that do not match your selected roles. They may still suit you. Check each employer page.", "希望職種には一致しませんが、実際の求人です。各雇用主のページで確認してください。")}</p>
+    ${othersShown.map(renderJobCard).join("")}
+    ${others.length > othersShown.length ? `<button type="button" class="btn secondary" id="btnMoreOthers" style="width:100%;margin-top:6px">${tx("Show more", "もっと見る")} (${others.length - othersShown.length})</button>` : ""}` : ""}
+  ${!STATE._liveBusy && (list.length + others.length) < 5 ? renderBroadenCard(active, list.length + others.length) : ""}
   ${Object.keys(STATE.reportedJobs || {}).length ? `<p class="sub" style="margin-top:10px;text-align:center">${tx("Some job cards are hidden on this device.", "この端末では一部の求人を非表示にしています。")} <button type="button" class="btn ghost sm" data-restore-job-reports>${tx("Restore hidden jobs", "非表示の求人を戻す")}</button></p>` : ""}
   <p class="sub" style="margin-top:10px">${tx("Connected data: selected Greenhouse employer boards, Jobicy and Remotive. Japan job-board links are separate. The connected feeds do not cover the whole Japan market.", "接続データ：一部のGreenhouse企業ボード、Jobicy、Remotive。日本の求人サイトへのリンクは別です。接続済みフィードは日本の求人市場全体を網羅していません。")}</p>`;
 }
