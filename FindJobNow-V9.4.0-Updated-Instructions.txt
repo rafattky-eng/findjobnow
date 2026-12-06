@@ -1,0 +1,334 @@
+FINDJOB NOW — UPDATED PRODUCT & BUILD INSTRUCTIONS
+Release baseline: V9.4.0 (V9.2.0 sections below remain valid)
+Prepared: 6 December 2026
+Purpose: Continue improving the existing FindJob Now PWA without breaking its current working features.
+
+============================================================
+1. PRODUCT GOAL
+============================================================
+
+Build a trustworthy, free, Japan-focused job-search and application-preparation assistant for people seeking work in Japan.
+
+The app should help users:
+1. Review job opportunities that may be relevant to Japan.
+2. Understand what a listing actually says about location, visa sponsorship and Japanese-language requirements.
+3. Prepare a tailored application note and open the employer's actual vacancy page.
+4. Keep their CV and application progress organized on their own device.
+5. Track follow-ups without falsely claiming that emails or applications were sent.
+
+The app is an assistant, not a recruitment agency, employer, job-board crawler, or automatic application bot.
+
+Core product promises:
+- Free to use; no sign-up.
+- English and Japanese interface.
+- Designed for mobile and iPhone PWA use.
+- Local-first handling of CV and application data.
+- Clear distinction between public-feed matches, job-board search links, and genuinely verified vacancies.
+- No fake jobs, invented visa claims, fabricated company statistics, or simulated application submissions.
+
+Do not change the app's established brand, icon, general layout, colors, PWA URL, or working navigation without a concrete reason.
+
+============================================================
+2. REVIEW OF THE ORIGINAL UjobFdec6.txt RECOMMENDATIONS
+============================================================
+
+The source file correctly identifies a trust problem: the app must not promise that it has applied for a job or verified a vacancy when it has not. It also correctly recommends clearer visa and Japanese-language information, stronger CV storage, more useful follow-up tracking, and a way to flag questionable listings.
+
+However, several source recommendations should be adapted rather than copied literally:
+
+A. "Curated 30–100 verified vacancies"
+Do NOT add a static list of jobs merely to make the result screen look full. Vacancies expire, change, or close. A hand-maintained list can quickly become misleading.
+Preferred approach:
+- Continue to use permitted public feeds and official employer vacancy feeds where available.
+- Keep Japan job-board search links separate from structured feed results.
+- Add a curated vacancy database only when there is a real process for checking each vacancy and removing or expiring it.
+- Never label a listing "verified" merely because an API returned it.
+
+B. Visa sponsorship
+Show Yes only when the actual listing text explicitly supports it, No only when the listing explicitly says sponsorship is unavailable, and Unknown when neither is stated.
+A company-level statement must not be used as proof for every job at that company.
+"Unknown" is not the same as "No."
+
+C. Japanese ability
+Distinguish a stated requirement from the language used on the listing page. An English-language page does not prove that the job is English-speaking.
+Show the stated JLPT level, conversational/business requirement, "Japanese not required" only when explicitly stated, or "Not stated."
+
+D. Company insights
+Do not publish employee nationality percentages, official-language claims, or visa statements without a reliable source.
+Every future insight must show:
+- exact claim;
+- official company or vacancy source URL;
+- the date checked;
+- whether the claim is company-wide or specific to this vacancy;
+- a clear Unknown / Not confirmed state if evidence is missing.
+
+E. Follow-up reminders
+A seven-day follow-up prompt is useful. It is not an email reminder unless an email service or calendar integration actually sends or schedules it.
+Keep the user in control and provide a copyable follow-up note or downloadable calendar reminder. Do not claim an email has been sent.
+
+F. Market-size claims
+Do not repeat the approximate 7% market-growth statement from the source file without a current, credible, dated research source. It is not needed for the app to work.
+
+============================================================
+3. CURRENT APP BASELINE — V9.1.2 CODE REVIEW
+============================================================
+
+The existing app is not an empty shell. It already includes:
+- A mobile PWA with English/Japanese interface and no sign-in.
+- Resume upload, PDF text extraction, resume analysis and role selection.
+- Local job-fit scoring and keyword guidance.
+- Job-board search shortcuts for Japan-focused providers, including CareerCross, Daijob and GaijinPot.
+- Public feed searches from Jobicy APAC/Anywhere, Remotive and selected Greenhouse employer boards.
+- A conservative Japan eligibility filter. A generic "remote" label alone is not sufficient; the listing must also contain Japan eligibility evidence.
+- Source response counts, cache status and per-source error status.
+- A saved/applied/interview/offer/rejected application tracker.
+- Follow-up note preparation and a due-follow-up indicator.
+- Backup/restore support.
+
+Important baseline limitations:
+- The app does not have permission or a reliable method to scrape every Japan job board directly.
+- Search shortcuts open third-party search pages; they are not vacancy records.
+- The structured feeds cover only a subset of Japan opportunities and do not represent the entire job market.
+- The app does not submit an employer's form.
+- The app does not send an application email or follow-up email.
+- The fit percentage is a local keyword/rule-based estimate, not an AI assessment or a hiring probability.
+- The previous CV file was stored as Base64 in localStorage, which is not suitable for larger binary documents.
+- The old "Report broken" feature hid a source link locally; it did not send a report to the provider.
+- The older static company directory should be treated as a list of possible employer leads, not verified vacancies or proof of visa sponsorship.
+
+============================================================
+4. V9.2.0 IMPLEMENTED CHANGES
+============================================================
+
+V9.2.0 is a trust and reliability release, not a claim that all future product ideas have been completed.
+
+4.1 Application action wording
+- The primary action is "Prepare application".
+- It copies a short application note when clipboard permission is available and opens the vacancy page.
+- The applicant must complete and submit the employer's form.
+- A separate "Prepare email" action opens a draft without a recipient; the user must add the recipient and send it.
+- Neither action automatically marks the item as applied.
+- "Mark applied" remains a separate user-controlled tracker action.
+- Open the job page directly from the original tap to reduce iPhone/Safari popup blocking.
+
+4.2 Honest vacancy status
+- Job cards say "Public feed result — verify status."
+- The app does not claim the vacancy is still open just because a feed returned it.
+- Users are told to check the employer page before applying.
+- Feed results and Japan job-board search links are clearly separated.
+
+4.3 Visa and Japanese-language indicators
+- Visa sponsorship is displayed as Yes / No / Unknown.
+- Japanese requirements are displayed as a stated N-level, conversational/business level, not required (only when stated), or Not stated.
+- The text detector scans the full returned description, not only the shortened description shown on the card.
+- The "No Japanese needed" filter includes only roles where the listing explicitly says Japanese is not required; unknown requirements are excluded.
+- The ambiguous "Japan Ready / Needs N3 / Visa Challenge" badge was removed from vacancy cards because it was calculated from the applicant profile rather than the vacancy.
+- These are keyword-based signals, not legal or employer confirmation. Users must confirm directly with the employer.
+
+4.4 Resume file storage
+- The original resume file is stored in IndexedDB where available.
+- Existing legacy Base64 resume files are migrated to IndexedDB on app startup when possible.
+- Backup export includes the original file when it is available in IndexedDB; restoring a backup restores it to IndexedDB where possible.
+- Start over removes the stored original CV as well as resetting app state.
+- A small legacy fallback remains for browsers without usable IndexedDB.
+- Extracted CV text and ordinary app state remain local to the browser; there is no cloud sync.
+- Users should keep their own original CV backup.
+
+4.5 More resilient feed refresh
+- When all connected feeds fail, the app keeps the previous results instead of replacing them with an empty list.
+- The interface identifies when it is showing previous results after a failed refresh.
+- Feed cache age and source response state must remain visible.
+
+4.6 Per-job local flag
+- A job card can be hidden / flagged on the current device.
+- The interface states that this action is local and does not transmit a report to an employer or job board.
+- The user can restore hidden jobs.
+- Do not rename this to "Report sent" or imply that a provider has received a complaint.
+
+4.7 Follow-up consistency
+- The default follow-up threshold is seven days after the applied date.
+- A user-entered follow-up date takes precedence.
+- This is an on-screen reminder and note-preparation feature, not an email notification service.
+
+4.8 PWA updates
+- The service-worker cache uses the V9.2.0 version.
+- When an already-installed app receives a new service worker, ask before reloading the page.
+- Avoid silently discarding text the user may be editing.
+
+============================================================
+5. RECOMMENDED NEXT DEVELOPMENT PHASES
+============================================================
+
+PRIORITY 1 — Job-result quality and usefulness
+- Keep structured public-feed matches separate from provider search shortcuts.
+- Record provider name, source URL, employer application URL, location, date if supplied, and feed retrieval time.
+- De-duplicate by stable provider ID or canonical vacancy URL.
+- Do not treat an API's successful response as confirmation that the role is currently accepting applications.
+- Show a clear no-results state with useful search shortcuts; never display fake placeholder jobs.
+- Search related title synonyms, but keep role relevance transparent.
+- Do not include remote/global jobs unless Japan eligibility is supported by the listing itself.
+
+PRIORITY 2 — Safer maintained vacancy records (only if a real maintenance process exists)
+If a curated jobs.json feed is introduced, each record must contain:
+- id
+- title
+- employer
+- location
+- employmentType
+- descriptionSummary
+- sourceName
+- sourceUrl
+- applicationUrl
+- postedAt (when known)
+- checkedAt
+- expiresAt
+- status: open / expired / unconfirmed
+- visaStatus: yes / no / unknown
+- japaneseRequirement: stated value / not stated
+
+Rules:
+- A human must check the original vacancy page before setting status to open.
+- Automatically mark a record expired when expiresAt passes.
+- Require re-checking at least every seven days while a vacancy is shown as open.
+- If the official page cannot be reached or the vacancy cannot be confirmed, show unconfirmed or remove it from open results.
+- Keep the source link on the card.
+- Never fabricate salary, posting date, visa sponsorship, language level, or employer details.
+- Begin with a small verified dataset only after a sustainable maintenance process is agreed. Do not target 30 or 100 merely to increase the count.
+
+PRIORITY 3 — Company evidence cards
+For every company insight:
+- use an official company page, official job ad, or authoritative public source;
+- show an "Evidence checked" date;
+- label claims as company-wide or vacancy-specific;
+- avoid unsupported statements such as "English is the official language" or "X% of employees are foreign";
+- display "Not confirmed" when evidence is absent.
+The company career directory must remain labelled as employer links / leads, not vacancy listings.
+
+PRIORITY 4 — Tracker and reminders
+- Keep the current kanban workflow.
+- Allow the user to set a follow-up date and prepare a follow-up email.
+- A calendar (.ics) download is a low-cost reminder option.
+- Real email sending or push notifications require an actual provider/backend and explicit user authorization. Do not simulate them in a static PWA.
+- Preserve backup/restore and export options.
+
+PRIORITY 5 — Privacy, storage and mobile reliability
+- Keep CV file bytes in IndexedDB, not localStorage.
+- Do not transmit the CV to third parties unless an explicit, separately explained feature is introduced.
+- Provide a clear "Delete my CV and local data" function with confirmation.
+- Keep the app usable on iPhone Safari and as an installed PWA.
+- Test cold launch, offline launch, cache update, PDF extraction, backup/restore and local storage migration.
+- Do not disable browser zoom or accessibility controls.
+
+PRIORITY 6 — CV and job-ad help
+- Rename any deterministic keyword/rule feature to "Resume checklist", "Keyword scan", or "Role fit estimate"; do not call it AI unless a genuine AI model is called. The built-in ATS-style tool is now a "Resume keyword check" and explains that it is not the employer's actual ATS.
+- Show missing keywords as suggestions, not as a guarantee that adding a word will pass an ATS.
+- Explain that a user's CV should remain accurate; never add skills, qualifications, visa status, language fluency or experience the user does not have.
+- If job-ad translation or scam checks are added, distinguish machine translation / heuristic warning from verified fact.
+
+============================================================
+6. TECHNICAL AND DESIGN RULES
+============================================================
+
+- Preserve the current static PWA architecture unless a concrete requirement needs a backend.
+- Prefer browser-native APIs and free services.
+- Do not add paid APIs, account requirements, secret keys in client-side code, or complex deployment dependencies without an explicit product decision.
+- Never embed private API keys in app.js.
+- Keep the English and Japanese interfaces aligned.
+- Avoid long technical jargon in the user-facing UI.
+- Do not add dark/light mode switches or unrelated feature clutter.
+- Keep the mobile touch targets readable and usable.
+- Keep app version, manifest version, service-worker cache version, footer version, README and changelog synchronized.
+- Every new feature must be wired to a real action. No decorative or non-functional buttons.
+- Do not remove the current backup/restore functionality.
+- Keep user data local unless the user explicitly opts into an explained external service.
+
+============================================================
+7. REQUIRED ACCEPTANCE TESTS BEFORE EACH RELEASE
+============================================================
+
+A. Build / static checks
+[ ] app.js passes a JavaScript syntax check.
+[ ] manifest.webmanifest parses as valid JSON.
+[ ] index, app, manifest, footer and service-worker versions match.
+[ ] All local script, icon, manifest and CSS paths exist.
+[ ] No obsolete "Apply Now", "Easy Apply" (as a universal app capability), "Verified vacancies", or "Real listing" claims remain.
+
+B. Job search
+[ ] One failed provider does not block other providers.
+[ ] If all providers fail, prior results remain visible with a stale-results warning.
+[ ] A new user with no cached results gets a clear no-results explanation and direct Japan job-board links.
+[ ] Japan eligibility is not inferred from "Remote" alone.
+[ ] Results are de-duplicated.
+[ ] Job cards show source and clearly state that vacancy status must be checked.
+[ ] No fake seed / placeholder jobs appear.
+
+C. Application preparation
+[ ] "Prepare application" copies a note only if clipboard access is available.
+[ ] The employer vacancy page opens from the user's direct tap when the browser allows it.
+[ ] The message clearly says the applicant must complete and submit the form.
+[ ] "Prepare email" leaves the recipient blank and does not claim to send.
+[ ] Opening a job never marks it as applied automatically.
+[ ] Only the separate "Mark applied" action updates the tracker.
+
+D. Visa and language
+[ ] Explicit positive sponsorship text maps to Yes.
+[ ] Explicit negative sponsorship text maps to No.
+[ ] Missing or ambiguous wording maps to Unknown.
+[ ] Explicit Japanese language requirements are recognized.
+[ ] "Japanese not required" is shown only if the listing says so.
+[ ] English page language is not treated as evidence that Japanese is unnecessary.
+
+E. CV and privacy
+[ ] A PDF under the file-size limit uploads on iPhone Safari.
+[ ] Original PDF bytes are stored in IndexedDB where supported.
+[ ] A legacy Base64 resume migrates without data loss.
+[ ] Download My CV restores the original file.
+[ ] Extracted text and tracker state remain usable after reload.
+[ ] No resume content is sent to a remote endpoint.
+
+F. Tracker / PWA
+[ ] Seven-day follow-up is consistent on the tracker and dashboard.
+[ ] User-entered follow-up dates take precedence.
+[ ] Hiding a job only affects the current device and can be undone.
+[ ] A new service-worker version asks before reloading an already controlled page.
+[ ] Offline shell and online refresh both work.
+[ ] Backup and restore remain functional.
+
+G. Device checks
+[ ] Test on iPhone Safari.
+[ ] Test as an iPhone Home Screen PWA.
+[ ] Test on desktop Chrome / Edge.
+[ ] Confirm EN and JP labels are readable and do not overflow.
+
+============================================================
+8. RELEASE AND DEPLOYMENT CHECKLIST
+============================================================
+
+For every release:
+1. Update app version constant.
+2. Update footer version.
+3. Update manifest version and description.
+4. Update service-worker cache key.
+5. Update README and changelog.
+6. Run syntax and JSON validation.
+7. Run the acceptance tests above.
+8. Create one ZIP containing the complete deployable site.
+9. State clearly whether the ZIP has been deployed. A generated ZIP is not a live GitHub Pages update.
+
+V9.2.0 package status:
+- Prepared as a deployable ZIP.
+- Not committed or uploaded to the live GitHub repository by this build process.
+- The live site remains on the version currently published there until the V9.2.0 files are deployed.
+
+
+============================================================
+9. V9.4.0 ADDENDUM
+============================================================
+Implemented: post-tap application checklist sheet; CV-saved toast + persistent card; "No account / CV stored on this device" header line; Quick start (role only; never guesses visa/Japanese/experience); Select All / Clear for industries and filters; Broaden-search card (CareerCross, Daijob, GaijinPot) when feeds return <3 results; dismissible verify-first banner.
+Rejected from UpJfind555.txt: "live site is stale" (live site serves 9.2.0).
+Next: iPhone Safari round-trip test; .ics follow-up download; vacancy-expiry process before any curated jobs.json.
+Deploy status: ZIP only; not pushed to GitHub.
+
+END OF INSTRUCTIONS
+
+V9.4.0 ADDENDUM: multi-select locations incl. Overseas; Full/Part-time (part-time needs explicit listing evidence); Apply kit for any job (note + CV share/download/upload); Lever + Ashby + more Greenhouse feeds; newcomer role groups. Verify board tokens against live responses before promoting.

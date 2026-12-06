@@ -746,3 +746,6 @@ body.no-nav .app-footer {
 .sheet-title { font-size: 16px; font-weight: 800; }
 .chk { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; font-size: 13px; line-height: 1.4; min-height: 44px; }
 .chk input { width: 22px; height: 22px; flex: none; margin-top: 1px; }
+.kit-step { margin: 14px 0 6px; font-size: 13px; font-weight: 800; display: flex; gap: 8px; align-items: center; }
+.kit-step b { background: var(--ac); color: #071B35; border-radius: 50%; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex: none; }
+details > summary { list-style: revert; }

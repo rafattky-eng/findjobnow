@@ -1,6 +1,6 @@
-// FindJob Now V9.3.0 — single-file bundle (IndexedDB CV storage, honest job status, tracker)
+// FindJob Now V9.4.0 — single-file bundle (IndexedDB CV storage, honest job status, tracker)
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "9.3.0";
+const APP_VERSION = "9.4.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -56,6 +56,8 @@ function migrate(raw) {
   if (!s.targetCompanies) s.targetCompanies = [];
   if (!s.reportedJobs || typeof s.reportedJobs !== "object") s.reportedJobs = {};
   if (s.onboarding && s.onboarding.location === undefined) s.onboarding.location = "";
+  if (s.onboarding && !Array.isArray(s.onboarding.locations)) s.onboarding.locations = s.onboarding.location ? [s.onboarding.location] : [];
+  if (s.onboarding && !Array.isArray(s.onboarding.workTypes)) s.onboarding.workTypes = [];
   if (s.onboarding && !Array.isArray(s.onboarding.desiredRoles)) {
     s.onboarding.desiredRoles = s.onboarding.desiredRole ? [s.onboarding.desiredRole] : [];
   }
@@ -523,8 +525,24 @@ const LOCATION_OPTS = [
   { id: "Nagoya", en: "Nagoya", jp: "名古屋" },
   { id: "Fukuoka", en: "Fukuoka", jp: "福岡" },
   { id: "Remote", en: "Remote", jp: "リモート" },
-  { id: "Any", en: "Any / Flexible", jp: "どこでも可" }
+  { id: "Overseas", en: "Overseas", jp: "海外" },
+  { id: "Any", en: "Any in Japan", jp: "日本国内どこでも" }
 ];
+const WORKTYPE_OPTS = [
+  { id: "full", en: "Full time", jp: "フルタイム・正社員" },
+  { id: "part", en: "Part time", jp: "パート・アルバイト" }
+];
+function selectedLocations() {
+  const o = STATE.onboarding || {};
+  const a = Array.isArray(o.locations) ? o.locations.filter(Boolean) : [];
+  return a.length ? a : (o.location ? [o.location] : []);
+}
+function locationLabel(ids) {
+  return (ids || []).map(id => { const l = LOCATION_OPTS.find(x => x.id === id); return l ? tx(l.en, l.jp) : id; }).join(", ");
+}
+function workTypeLabel(ids) {
+  return (ids || []).map(id => { const l = WORKTYPE_OPTS.find(x => x.id === id); return l ? tx(l.en, l.jp) : id; }).join(", ");
+}
 
 const SALARY_BENCHMARKS = {
   "Travel Consultant": { entry: [280, 350], mid: [350, 480], senior: [480, 650], unit: "万円" },
@@ -626,7 +644,8 @@ const VISA_DEEP_DIVE = [
 const INDUSTRIES = [
   "Travel","Tourism","Hospitality","Airline","Hotel","Customer Service",
   "Sales","Marketing","Operations","Management","Technology","Education",
-  "Recruitment","Finance","E-commerce","Customer Success","International Business"
+  "Recruitment","Finance","E-commerce","Customer Success","International Business",
+  "Retail","Food & Beverage","Logistics","Manufacturing","Healthcare & Care","Translation","Entertainment"
 ];
 
 const EXP_LEVELS = [
@@ -1061,7 +1080,7 @@ function finalizeWizard() {
   // Ensure multi-role titles are set
   const o = STATE.onboarding || {};
   if (Array.isArray(o.desiredRoles) && o.desiredRoles.length) {
-    STATE.targetJobs.titles = o.desiredRoles.slice(0, 5);
+    STATE.targetJobs.titles = o.desiredRoles.slice(0, MAX_ROLES);
     o.desiredRole = o.desiredRoles[0];
   } else if (o.desiredRole) {
     STATE.targetJobs.titles = [o.desiredRole];
@@ -1110,16 +1129,51 @@ async function jget(url, ms = 9000) {
   }
 }
 
+function isJapanListing(job) {
+  return JP_PLACE_RE.test(String(job?.location || "")) || (/(remote|リモート|anywhere|worldwide)/i.test(String(job?.location || "")) && JP_PLACE_RE.test(`${job?.title || ""} ${job?.description || ""}`));
+}
 function locationAllowed(job) {
-  const loc = (STATE.onboarding?.location || "").toLowerCase();
-  if (!loc || loc === "any") return true;
-  if (loc === "remote") return !!job.remote || /remote|リモート|work from home/i.test(job.location || "");
+  const locs = selectedLocations().map(x => x.toLowerCase());
+  if (!locs.length) return true;
+  const wantsOverseas = locs.includes("overseas");
+  const inJapan = isJapanListing(job);
+  if (!inJapan) return wantsOverseas;               // outside Japan: only when Overseas is chosen
+  const jpLocs = locs.filter(x => x !== "overseas");
+  if (!jpLocs.length) return false;                  // only Overseas chosen
+  if (jpLocs.includes("any")) return true;
   const jl = (job.location || "").toLowerCase();
-  if (loc === "tokyo") return /tokyo|東京|kanto|関東|yokohama|横浜|kawasaki|saitama|chiba/i.test(jl) || jl === "japan" || !jl || /remote/i.test(jl);
-  if (loc === "osaka") return /osaka|大阪|kansai|関西/i.test(jl) || jl === "japan";
-  if (loc === "nagoya") return /nagoya|名古屋|aichi|愛知/i.test(jl) || jl === "japan";
-  if (loc === "fukuoka") return /fukuoka|福岡|kyushu|九州/i.test(jl) || jl === "japan";
-  return true;
+  const rules = {
+    remote: () => !!job.remote || /remote|リモート|work from home/i.test(jl),
+    tokyo: () => /tokyo|東京|kanto|関東|yokohama|横浜|kawasaki|saitama|chiba/i.test(jl) || jl === "japan" || !jl || /remote/i.test(jl),
+    osaka: () => /osaka|大阪|kansai|関西|kyoto|京都|kobe|神戸/i.test(jl) || jl === "japan",
+    nagoya: () => /nagoya|名古屋|aichi|愛知/i.test(jl) || jl === "japan",
+    fukuoka: () => /fukuoka|福岡|kyushu|九州/i.test(jl) || jl === "japan"
+  };
+  return jpLocs.some(l => rules[l] ? rules[l]() : true);
+}
+function detectWorkType(text, hint) {
+  const h = String(hint || "").toLowerCase();
+  if (/part[\s_-]?time|parttime/.test(h)) return "part";
+  if (/full[\s_-]?time|fulltime|permanent/.test(h)) return "full";
+  if (/contract|intern|temporary|freelance/.test(h)) return "other";
+  const t = String(text || "");
+  if (/part[\s-]?time|パート|アルバイト|短時間勤務|時給/i.test(t)) return "part";
+  if (/full[\s-]?time|正社員|フルタイム|常勤/i.test(t)) return "full";
+  return "unknown";
+}
+function workTypeAllowed(job) {
+  const o = STATE.onboarding || {};
+  const w = Array.isArray(o.workTypes) ? o.workTypes : [];
+  if (!w.length || w.length >= 2) return true;
+  const t = job.workType || "unknown";
+  if (w[0] === "part") return t === "part";               // part time needs explicit evidence
+  return t === "full" || t === "unknown";                  // full time: stated or not stated
+}
+function workTypeJobLabel(t) {
+  if (t === "part") return tx("Work type: Part-time (stated)", "勤務形態：パート・アルバイト（記載あり）");
+  if (t === "full") return tx("Work type: Full-time (stated)", "勤務形態：フルタイム（記載あり）");
+  if (t === "other") return tx("Work type: Contract / intern (stated)", "勤務形態：契約・インターン（記載あり）");
+  return tx("Work type: Not stated", "勤務形態：記載なし");
 }
 
 function getSearchRoles() {
@@ -1188,8 +1242,10 @@ function enrichJob(raw, source) {
     visaStatus: detectVisaSupport(scanText),
     japaneseRequirement: detectJapaneseRequirement(scanText),
     remote: /remote|リモート|work from home/i.test(`${raw.title || ""} ${raw.location || ""} ${fullDescription}`),
-    posted: raw.publication_date || raw.published || raw.date || ""
+    posted: raw.publication_date || raw.published || raw.date || "",
+    workType: detectWorkType(`${raw.title || ""} ${fullDescription}`, raw.employmentType || "")
   };
+  job.region = isJapanListing(job) ? "japan" : "overseas";
   job.visa = job.visaStatus === "yes"; // backwards compatibility for existing filters
   const scored = scoreJobMatch(job, STATE.profile, STATE.targetDNA, STATE.onboarding);
   job.matchScore = scored.score;
@@ -1240,6 +1296,31 @@ function japanReadyBadge(level) {
 
 
 /* ---------- CV download + Apply helpers (V9.1) ---------- */
+async function getCvBlob() {
+  if (!STATE.cvFileMeta) return null;
+  let blob = null;
+  if (STATE.cvFileMeta.stored !== false) {
+    try { const record = await readStoredResume(); if (record?.blob) blob = record.blob; } catch (_) {}
+  }
+  if (!blob && STATE.cvFileB64) {
+    try {
+      const bin = atob(STATE.cvFileB64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      blob = new Blob([arr], { type: STATE.cvFileMeta.type || "application/pdf" });
+    } catch (_) {}
+  }
+  return blob;
+}
+function saveBlobAs(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
 async function downloadMyCV() {
   if (!STATE.cvFileMeta) {
     say(tx("Upload a resume first", "先に履歴書をアップロードしてください"), 0);
@@ -1331,47 +1412,138 @@ function showApplySheet(job, copied) {
   const lang = STATE.settings?.lang === "jp" ? "jp" : "en";
   const role = job?.title || "";
   const company = job?.company || "";
-  const note = buildApplicationNote(lang, role, company, STATE.profile?.name || "");
-  const url = safeUrl(job.url);
-  const hasCV = !!STATE.cvFileMeta;
+  let name = STATE.profile?.name || STATE.applicantName || "";
+  const url = (job.url && job.url !== "#") ? safeUrl(job.url) : "";
   const el = document.createElement("div");
   el.id = "applySheet";
   el.className = "sheet-back";
   el.setAttribute("role", "dialog");
   el.setAttribute("aria-modal", "true");
+  const canShareFiles = !!(navigator.canShare && navigator.share);
   el.innerHTML = `
   <div class="sheet">
-    <div class="sheet-title">📋 ${tx("Prepare application", "応募準備")}</div>
-    <p class="sub" style="margin:2px 0 8px"><strong>${esc(role)}</strong>${company ? " · " + esc(company) : ""}</p>
-    <p class="sub" style="margin:0 0 8px">${copied
-      ? tx("Your note is copied. Go through these steps on the employer’s page. Nothing has been sent.", "応募文をコピーしました。雇用主のページで次の手順を行ってください。まだ何も送信されていません。")
-      : tx("Clipboard access was not available. Copy the note below yourself. Nothing has been sent.", "クリップボードを利用できませんでした。下の応募文を手動でコピーしてください。まだ何も送信されていません。")}</p>
-    <label class="chk"><input type="checkbox"> <span>${tx("1. Paste the note into the employer’s form or message", "1. 応募文を雇用主のフォームまたはメッセージに貼り付ける")}</span></label>
-    <label class="chk"><input type="checkbox"> <span>${tx("2. Upload your CV (from Files / Downloads)", "2. 履歴書をアップロード（ファイル／ダウンロードから）")}</span></label>
-    <label class="chk"><input type="checkbox"> <span>${tx("3. Submit the employer’s form yourself", "3. 雇用主のフォームをご自身で送信する")}</span></label>
-    <label class="chk"><input type="checkbox"> <span>${tx("4. Come back and tap “Mark applied”", "4. 戻って「応募済みにする」を押す")}</span></label>
-    <textarea class="input" id="applyNoteBox" rows="5" readonly style="margin-top:8px;font-size:13px">${esc(note)}</textarea>
-    <div class="btn-row" style="margin-top:8px;gap:6px">
-      <button type="button" class="btn secondary sm" style="flex:1" id="sheetCopy">📋 ${tx("Copy note", "応募文をコピー")}</button>
-      <button type="button" class="btn secondary sm" style="flex:1" id="sheetCV" ${hasCV ? "" : "disabled"}>📄 ${tx("Download CV", "履歴書を保存")}</button>
-    </div>
+    <div class="sheet-title">📋 ${tx("Apply kit: CV + note", "応募キット：履歴書＋応募文")}</div>
+    <p class="sub" style="margin:2px 0 8px"><strong>${esc(role || tx("Your application", "応募"))}</strong>${company ? " · " + esc(company) : ""}</p>
+    <p class="sub" style="margin:0 0 8px">${copied ? tx("Note copied. ", "応募文をコピーしました。") : ""}${tx("Nothing has been sent. You submit the employer’s form yourself.", "まだ何も送信されていません。フォームの送信はご自身で行います。")}</p>
+
+    <div class="kit-step"><b>1</b> ${tx("Your note (edit if you like)", "応募文（自由に編集できます）")}</div>
+    ${name ? "" : `<input class="input" id="kitName" placeholder="${tx("Your name (added to the note)", "お名前（応募文に入ります）")}" autocomplete="name" style="margin-bottom:6px">`}
+    <textarea class="input" id="applyNoteBox" rows="6" style="font-size:13px"></textarea>
     <div class="btn-row" style="margin-top:6px;gap:6px">
-      ${url && url !== "#" ? `<a class="btn ghost sm" style="flex:1;text-decoration:none;text-align:center" href="${esc(url)}" target="_blank" rel="noopener noreferrer">🔗 ${tx("Open vacancy", "求人ページを開く")}</a>` : ""}
-      <button type="button" class="btn primary sm" style="flex:1" id="sheetApplied">✅ ${tx("Mark applied", "応募済みにする")}</button>
+      <button type="button" class="btn primary sm" style="flex:1" id="sheetCopy">📋 ${tx("Copy note", "応募文をコピー")}</button>
+      <button type="button" class="btn secondary sm" style="flex:1" id="sheetNoteFile">📝 ${tx("Save note file", "応募文をファイル保存")}</button>
     </div>
-    ${hasCV ? "" : `<p class="sub" style="margin-top:6px">${tx("No CV saved yet. Upload one from the Home screen to download it here.", "履歴書が未保存です。ホーム画面でアップロードするとここから保存できます。")}</p>`}
+    <p class="sub" style="margin:4px 0 0;font-size:11px">${tx("Save note file helps when a site asks you to upload a cover letter.", "カバーレターのアップロードを求められる場合に便利です。")}</p>
+
+    <div class="kit-step"><b>2</b> ${tx("Open the vacancy page", "求人ページを開く")}</div>
+    ${url ? `<a class="btn secondary sm" style="width:100%;text-decoration:none;text-align:center;display:block" href="${esc(url)}" target="_blank" rel="noopener noreferrer">🔗 ${tx("Open vacancy page", "求人ページを開く")}</a>`
+          : `<p class="sub" style="margin:0">${tx("Open the job page on the site where you found it, then come back here.", "求人を見つけたサイトで応募ページを開き、ここに戻ってください。")}</p>`}
+
+    <div class="kit-step"><b>3</b> ${tx("Attach your CV", "履歴書を添付")}</div>
+    <div id="kitCvBox"></div>
+    <p class="sub" style="margin:6px 0 0;font-size:11px">${tx("On the employer page: paste the note into the message box, tap the upload field and choose your CV from Files / Downloads.", "雇用主のページで応募文を貼り付け、アップロード欄から「ファイル／ダウンロード」の履歴書を選びます。")}</p>
+
+    <div class="kit-step"><b>4</b> ${tx("After you submit", "送信後")}</div>
+    <button type="button" class="btn primary sm" style="width:100%" id="sheetApplied">✅ ${tx("Mark applied", "応募済みにする")}</button>
     <button type="button" class="btn ghost sm" id="sheetClose" style="margin-top:8px;width:100%">${tx("Close", "閉じる")}</button>
   </div>`;
   document.body.appendChild(el);
+  const box = document.getElementById("applyNoteBox");
+  let dirty = false;
+  const rebuild = () => { if (!dirty) box.value = buildApplicationNote(lang, role, company, name); };
+  rebuild();
+  box.addEventListener("input", () => { dirty = true; });
+  document.getElementById("kitName")?.addEventListener("input", e => {
+    name = e.target.value.trim().slice(0, 80);
+    STATE.applicantName = name; persist(); rebuild();
+  });
+  const noteText = () => box.value;
+
+  async function drawCvBox() {
+    const host = document.getElementById("kitCvBox");
+    if (!host) return;
+    const m = STATE.cvFileMeta;
+    if (m) {
+      host.innerHTML = `<p class="sub" style="margin:0 0 6px">📄 ${esc(m.name || "resume")} · ${tx("saved on this device", "この端末に保存済み")}</p>
+        <div class="btn-row" style="gap:6px">
+          ${canShareFiles ? `<button type="button" class="btn secondary sm" style="flex:1" id="kitShare">📤 ${tx("Share CV + note", "履歴書＋応募文を共有")}</button>` : ""}
+          <button type="button" class="btn secondary sm" style="flex:1" id="kitDl">⬇️ ${tx("Download CV", "履歴書を保存")}</button>
+        </div>`;
+      document.getElementById("kitDl").addEventListener("click", () => downloadMyCV());
+      document.getElementById("kitShare")?.addEventListener("click", async () => {
+        try {
+          const blob = await getCvBlob();
+          if (!blob) throw new Error("no cv");
+          const file = new File([blob], m.name || "resume.pdf", { type: m.type || blob.type || "application/pdf" });
+          const data = { files: [file], text: noteText(), title: role || "Application" };
+          if (!navigator.canShare(data)) throw new Error("unsupported");
+          await navigator.share(data);
+        } catch (e) {
+          if (e && e.name === "AbortError") return;
+          say(tx("Sharing is not supported here. Use Download CV and Copy note instead.", "この端末では共有できません。「履歴書を保存」と「応募文をコピー」をご利用ください。"), 0);
+        }
+      });
+    } else {
+      host.innerHTML = `<p class="sub" style="margin:0 0 6px">${tx("No CV saved yet. Choose your CV file once. It stays on this device.", "履歴書が未保存です。ファイルを1回選ぶと、この端末内に保存されます。")}</p>
+        <label class="btn secondary sm" style="display:block;text-align:center;cursor:pointer">📄 ${tx("Choose CV file", "履歴書ファイルを選ぶ")}
+          <input type="file" id="kitFile" accept=".pdf,.doc,.docx,.txt,application/pdf" style="display:none"></label>`;
+      document.getElementById("kitFile").addEventListener("change", async e => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        if (f.size > 10 * 1024 * 1024) { say(tx("Please use a file smaller than 10 MB.", "10 MB未満のファイルを選んでください。"), 0); return; }
+        const meta = { name: f.name || "resume.pdf", type: f.type || "application/pdf", size: f.size, stored: false };
+        try { await storeResumeFile(f); meta.stored = true; delete STATE.cvFileB64; }
+        catch (_) {
+          if (f.size < 1800000) {
+            const bytes = new Uint8Array(await f.arrayBuffer()); let bin = "";
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            STATE.cvFileB64 = btoa(bin); meta.stored = true;
+          }
+        }
+        STATE.cvFileMeta = meta; persist();
+        say(meta.stored ? tx("CV saved on this device.", "履歴書をこの端末に保存しました。") : tx("Could not store the file in this browser. Keep your own copy.", "このブラウザでは保存できませんでした。元ファイルをお手元に保管してください。"), meta.stored ? 1 : 0);
+        drawCvBox();
+      });
+    }
+  }
+  drawCvBox();
+
   el.addEventListener("click", e => { if (e.target === el) closeApplySheet(); });
   document.getElementById("sheetClose").addEventListener("click", closeApplySheet);
-  document.getElementById("sheetCV").addEventListener("click", () => downloadMyCV());
   document.getElementById("sheetCopy").addEventListener("click", async () => {
-    const ok = navigator.clipboard?.writeText ? await navigator.clipboard.writeText(note).then(() => true).catch(() => false) : false;
-    if (!ok) { const box = document.getElementById("applyNoteBox"); box?.focus(); box?.select(); }
+    const ok = navigator.clipboard?.writeText ? await navigator.clipboard.writeText(noteText()).then(() => true).catch(() => false) : false;
+    if (!ok) { box.focus(); box.select(); }
     say(ok ? tx("Note copied", "応募文をコピーしました") : tx("Press and hold the text, then choose Copy", "テキストを長押ししてコピーしてください"), ok ? 1 : 0);
   });
+  document.getElementById("sheetNoteFile").addEventListener("click", () => {
+    saveBlobAs(new Blob([noteText()], { type: "text/plain;charset=utf-8" }), "application-note.txt");
+    say(tx("Note saved as application-note.txt", "application-note.txt として保存しました"), 1);
+  });
   document.getElementById("sheetApplied").addEventListener("click", () => { markJobApplied(job); closeApplySheet(); });
+}
+
+/* ---------- V9.4.0: apply kit for ANY job (found anywhere online) ---------- */
+function renderApplyKitCard() {
+  const role = getActiveRole() === "jobs in Japan" ? "" : getActiveRole();
+  return `<div class="card accent" style="margin:10px 0">
+    <div style="font-size:14px;font-weight:800">✍️ ${tx("Applying on any job site?", "どの求人サイトでも応募できます")}</div>
+    <p class="sub" style="margin:2px 0 8px">${tx("Get your CV and a ready note in one place, then paste and upload on the employer’s page.", "履歴書と応募文を1か所で準備し、雇用主のページで貼り付け・アップロードします。")}</p>
+    <input class="input" id="kitTitle" value="${esc(role)}" placeholder="${tx("Job title", "職種名")}" style="margin-bottom:6px">
+    <input class="input" id="kitCompany" placeholder="${tx("Company (optional)", "会社名（任意）")}" style="margin-bottom:6px">
+    <input class="input" id="kitUrl" inputmode="url" placeholder="${tx("Job page link (optional)", "求人ページのリンク（任意）")}" style="margin-bottom:8px">
+    <button type="button" class="btn primary" id="btnKit" style="width:100%">📋 ${tx("Prepare CV + note", "履歴書＋応募文を準備")}</button>
+  </div>`;
+}
+function wireApplyKit() {
+  $("btnKit")?.addEventListener("click", () => {
+    const title = ($("kitTitle")?.value || "").trim().slice(0, 120);
+    const company = ($("kitCompany")?.value || "").trim().slice(0, 120);
+    let url = ($("kitUrl")?.value || "").trim();
+    if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
+    const safe = url ? safeUrl(url) : "";
+    const job = { id: "manual-" + Date.now(), title: title || tx("Job", "求人"), company, url: safe && safe !== "#" ? safe : "", location: "", source: "Added by you", workType: "unknown", roles: [] };
+    copyApplicationNoteForJob(job).then(copied => showApplySheet(job, copied));
+  });
 }
 
 function applyNowFlow(job) {
@@ -1409,6 +1581,7 @@ function renderJobCard(job) {
     </div>
     <div class="match-bar"><i style="width:${score}%"></i></div>
     <p class="sub" style="margin:4px 0">${tx("Fit % is a local keyword/rule-based estimate, not an AI assessment or a hiring probability.", "適合率は端末内のキーワード／ルールによる目安で、AI評価や採用確率ではありません。")}</p>
+    <ul class="why-list" style="margin-top:8px"><li class="${job.workType === "part" || job.workType === "full" ? "good" : "miss"}">${job.workType === "part" || job.workType === "full" ? "✓" : "•"} ${esc(workTypeJobLabel(job.workType))}</li>${job.region === "overseas" ? `<li class="miss">🌏 ${tx("Outside Japan / overseas listing. Check where you may work and whether you are eligible.", "日本国外（海外）の求人です。勤務地と応募資格を確認してください。")}</li>` : ""}</ul>
     ${renderJobFlags(job)}
     ${(job.good?.length || job.miss?.length) ? `
     <div style="font-size:12px;font-weight:700;margin-top:8px;color:var(--mu)">${t("why_match")}</div>
@@ -1467,6 +1640,7 @@ function renderJobs() {
   <h2 style="margin-top:10px">${t("find_jobs")}</h2>
   <p class="sub">${tx("Public job feeds · Japan job boards · Application preparation · Tracker", "公開求人フィード · 日本の求人サイト · 応募準備 · トラッカー")}</p>
 
+  ${tab === "easy" || tab === "matches" ? renderApplyKitCard() : ""}
   <div class="tabs-wrap" id="jobTabsWrap">
   <div class="tabs scroll" id="jobTabs" style="margin-bottom:0">
     <button type="button" class="tab ${tab === "easy" ? "on" : ""}" data-jtab="easy">${tx("🔎 Job boards", "🔎 求人サイト")}</button>
@@ -1502,6 +1676,7 @@ function renderJobs() {
 }
 
 function wireJobs() {
+  wireApplyKit();
   $$("[data-jtab]").forEach(b => b.addEventListener("click", () => {
     STATE._jobsTab = b.dataset.jtab;
     render();
@@ -1666,6 +1841,22 @@ const ROLE_SYNONYMS = {
   "account manager": ["key account manager","client success","partner manager","customer success manager"],
   "customer success manager": ["client success","account manager","partner success","customer experience manager"],
   "software engineer": ["systems analyst","software developer","business systems","application engineer"],
+  "english teacher": ["english instructor","eikaiwa","assistant language teacher","alt","esl teacher","english conversation"],
+  "customer support": ["customer service","support specialist","customer care","helpdesk","contact center"],
+  "restaurant staff": ["server","waiter","waitress","kitchen staff","cook","barista","food service"],
+  "hotel staff": ["front desk","receptionist","housekeeping","concierge","hotel clerk"],
+  "retail staff": ["sales associate","store staff","shop assistant","store clerk","cashier"],
+  "warehouse staff": ["logistics staff","picking","warehouse operator","fulfillment","forklift"],
+  "translator": ["interpreter","translation","localization","bilingual"],
+  "sales representative": ["sales associate","account executive","inside sales","sales specialist"],
+  "tour guide": ["guide","tour leader","interpreter guide"],
+  "caregiver": ["care worker","nursing care","kaigo","care staff"],
+  "cleaner": ["cleaning staff","housekeeping","janitor"],
+  "driver": ["delivery driver","courier","chauffeur"],
+  "administrative assistant": ["office assistant","admin","secretary","office staff"],
+  "data analyst": ["business analyst","analytics","bi analyst"],
+  "designer": ["ui designer","graphic designer","ux designer","product designer"],
+  "content writer": ["copywriter","editor","content creator"],
   "international sales manager": ["global sales","international business development","export sales","sales partnerships"]
 };
 function normalizeWords(v) {
@@ -1753,7 +1944,37 @@ const mapGreenhouse = (d, board) => (d.jobs || []).map(j => {
     source: "Greenhouse · " + board
   };
 });
-const GREENHOUSE_BOARDS = ["airbnb","stripe","figma","dropbox","gitlab","intercom","asana","remotecom","tripadvisor","lyft","coinbase","brex","ramp","gusto","lattice","cultureamp","webflow","contentful","datadog","twilio","smartsheet","airtable","vercel","netlify","cloudflare","nintendo","mercari"];
+const GREENHOUSE_BOARDS = ["anthropic","databricks","mongodb","elastic","okta","pinterest","reddit","discord","robinhood","fastly","grafanalabs","amplitude","mixpanel","sentry","airbnb","stripe","figma","dropbox","gitlab","intercom","asana","remotecom","tripadvisor","lyft","coinbase","brex","ramp","gusto","lattice","cultureamp","webflow","contentful","datadog","twilio","smartsheet","airtable","vercel","netlify","cloudflare","nintendo","mercari"];
+const mapLever = (d, site) => (Array.isArray(d) ? d : []).map(j => {
+  const cat = j.categories || {};
+  const locs = [cat.location].concat(cat.allLocations || []).filter(Boolean);
+  return {
+    id: "lv-" + site + "-" + j.id,
+    title: j.text,
+    company: leverCompanyName(site),
+    url: j.hostedUrl || j.applyUrl,
+    location: [...new Set(locs)].join(" / ") || j.country || "Not specified",
+    description: String(j.descriptionPlain || "").slice(0, 2200),
+    publication_date: j.createdAt ? new Date(j.createdAt).toISOString().slice(0, 10) : "",
+    employmentType: cat.commitment || "",
+    source: "Lever · " + site
+  };
+});
+const mapAshby = (d, site) => (d.jobs || []).filter(j => j.isListed !== false).map(j => ({
+  id: "ab-" + site + "-" + j.id,
+  title: j.title,
+  company: ashbyCompanyName(site),
+  url: j.jobUrl || j.applyUrl,
+  location: [j.location].concat((j.secondaryLocations || []).map(x => x.location)).filter(Boolean).join(" / ") || "Not specified",
+  description: String(j.descriptionPlain || "").slice(0, 2200),
+  publication_date: String(j.publishedAt || "").slice(0, 10),
+  employmentType: j.employmentType || "",
+  source: "Ashby · " + site
+}));
+const LEVER_SITES = ["palantir","spotify","wealthsimple","mujin","kinto"];
+const ASHBY_SITES = ["openai","notion","ramp","linear","cohere","supabase","replit","vanta","mercury"];
+function leverCompanyName(s) { return ({ palantir: "Palantir", spotify: "Spotify", wealthsimple: "Wealthsimple", mujin: "Mujin", kinto: "KINTO" })[s] || s; }
+function ashbyCompanyName(s) { return ({ openai: "OpenAI", notion: "Notion", ramp: "Ramp", linear: "Linear", cohere: "Cohere", supabase: "Supabase", replit: "Replit", vanta: "Vanta", mercury: "Mercury" })[s] || s; }
 const JOBICY_TTL = 6 * 60 * 60 * 1000; // refresh far less often than once/hour
 const REMOTIVE_TTL = 6 * 60 * 60 * 1000; // Remotive advises no more than 4 requests/day
 
@@ -1805,6 +2026,21 @@ async function searchLiveJobs() {
         filter: isJapanEligibleListing
       });
     });
+
+    LEVER_SITES.forEach(site => requests.push({
+      name: "Lever · " + leverCompanyName(site),
+      url: "https://api.lever.co/v0/postings/" + site + "?mode=json",
+      ttl: GH_TTL, mapper: d => mapLever(d, site), filter: isJapanEligibleListing
+    }));
+    ASHBY_SITES.forEach(site => requests.push({
+      name: "Ashby · " + ashbyCompanyName(site),
+      url: "https://api.ashbyhq.com/posting-api/job-board/" + site,
+      ttl: GH_TTL, mapper: d => mapAshby(d, site), filter: isJapanEligibleListing
+    }));
+    // Overseas option: also accept listings outside Japan (labelled Overseas on each card).
+    if (selectedLocations().includes("Overseas")) {
+      requests.forEach(r => { r.filter = () => true; });
+    }
 
     STATE._liveProgress.total = requests.length;
     if (STATE.view === "jobs") render();
@@ -1862,9 +2098,12 @@ async function searchLiveJobs() {
     });
 
     // Strict Japan eligibility is checked again after normalization.
-    let list = [...byKey.values()].filter(j => isJapanEligibleListing(j) && locationAllowed(j));
+    const wantsOverseas = selectedLocations().includes("Overseas");
+    let list = [...byKey.values()].filter(j => (wantsOverseas || isJapanEligibleListing(j)) && locationAllowed(j) && workTypeAllowed(j));
     list.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0) || String(b.posted).localeCompare(String(a.posted)));
-    list = list.slice(0, 80);
+    // Japan listings first, then overseas, so a big overseas pool cannot bury Japan results.
+    list.sort((a, b) => (a.region === "japan" ? 0 : 1) - (b.region === "japan" ? 0 : 1));
+    list = list.slice(0, wantsOverseas ? 120 : 80);
 
     const stat = {};
     list.forEach(j => { stat[j.source] = (stat[j.source] || 0) + 1; });
@@ -1961,7 +2200,7 @@ function liveInfoLine() {
     <p class="sub" style="margin:4px 0">${tx("Sources with usable data (including cache)", "キャッシュを含む利用可能なソース")}: <strong>${i.successCount || 0}/${i.sourceCount || 0}</strong> · ${tx("Feed results", "フィードの結果")}: <strong>${i.total}</strong></p>
     <p class="sub" style="margin:2px 0">${tx("Updated", "更新")}: ${time}${i.cached ? " · " + tx("Some results cached", "一部キャッシュ") : ""}</p>
     ${i.stale ? `<p class="sub" style="color:var(--warn)">${tx("Showing previous results because all sources failed this time.", "今回すべてのソースに失敗したため、前回の結果を表示しています。")}</p>` : ""}
-    ${status}
+    <details><summary class="sub" style="cursor:pointer">${tx("Source details", "ソースの詳細")} (${(i.sources || []).length})</summary>${status}</details>
     <p class="sub" style="margin:5px 0 0">${tx("Board search links are separate from public-feed results.", "求人サイトの検索リンクは、公開フィードの結果とは別です。")}</p>
   </div>`;
 }
@@ -2004,6 +2243,26 @@ function renderBroadenCard(role, count) {
   </div>`;
 }
 
+function renderExtraBoards(role) {
+  const o = STATE.onboarding || {};
+  const part = (o.workTypes || []).includes("part");
+  const overseas = selectedLocations().includes("Overseas");
+  if (!part && !overseas) return "";
+  const q = encodeURIComponent(role || "jobs");
+  const chip = (name, href) => `<a class="chip" href="${esc(safeUrl(href))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">${esc(name)}</a>`;
+  let html = "";
+  if (part) {
+    html += `<div class="card accent" style="margin-bottom:12px"><div style="font-size:13px;font-weight:700">🕒 ${tx("Part-time job sites (Japan)", "パート・アルバイト求人サイト（日本）")}</div>
+    <p class="sub" style="margin:2px 0 6px">${tx("Most part-time jobs are not in public feeds. These sites list them. Check each listing yourself.", "パート・アルバイト求人は公開フィードにほとんどありません。以下のサイトで探せます。各求人はご自身で確認してください。")}</p>
+    <div class="chip-row">${chip("Indeed Japan", "https://jp.indeed.com/jobs?q=" + q + "+%E3%82%A2%E3%83%AB%E3%83%90%E3%82%A4%E3%83%88")}${chip("GaijinPot", "https://jobs.gaijinpot.com/en/job?keywords=" + q + "+part+time")}${chip("Baitoru", "https://www.baitoru.com/")}${chip("Townwork", "https://townwork.net/")}${chip("Mynavi Baito", "https://baito.mynavi.jp/")}${chip("Timee", "https://timee.co.jp/")}</div></div>`;
+  }
+  if (overseas) {
+    html += `<div class="card accent" style="margin-bottom:12px"><div style="font-size:13px;font-weight:700">🌏 ${tx("Overseas job search", "海外の求人検索")}</div>
+    <p class="sub" style="margin:2px 0 6px">${tx("These search outside Japan with your role filled in. Check visa and work rules for each country.", "日本国外の求人を職種で検索します。国ごとのビザ・就労条件を確認してください。")}</p>
+    <div class="chip-row">${chip("LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=" + q)}${chip("Indeed", "https://www.indeed.com/jobs?q=" + q)}${chip("Jooble", "https://jooble.org/SearchResult?ukw=" + q)}${chip("Glassdoor", "https://www.glassdoor.com/Job/jobs.htm?sc.keyword=" + q)}</div></div>`;
+  }
+  return html;
+}
 function renderMatchesTab() {
   const roles = getSearchRoles();
   const all = (STATE.jobs || []).filter(j => j.source !== "Seed" && !(STATE.reportedJobs || {})[j.id]);
@@ -2019,10 +2278,11 @@ function renderMatchesTab() {
 
   return `
   ${renderCvStatus()}
+  ${renderExtraBoards(active)}
   <div class="card" style="margin-bottom:12px">
     <div style="font-size:12px;font-weight:700;color:var(--mu);margin-bottom:6px">${tx("Your target roles", "希望職種")}</div>
     ${renderRolePicker(true)}
-    ${STATE.onboarding?.location ? `<p class="sub">${t("location_pref")}: <strong>${esc(STATE.onboarding.location)}</strong></p>` : ""}
+    ${selectedLocations().length ? `<p class="sub">${t("location_pref")}: <strong>${esc(locationLabel(selectedLocations()))}</strong>${(STATE.onboarding.workTypes || []).length ? " · " + esc(workTypeLabel(STATE.onboarding.workTypes)) : ""}</p>` : ""}
   </div>
 
   <div class="card accent" style="margin-bottom:12px">
@@ -3203,14 +3463,14 @@ function moveApplication(id, toCol) {
 const $ = id => document.getElementById(id);
 const $$ = sel => Array.from(document.querySelectorAll(sel));
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
-const ROLE_SUGGESTIONS = [
-  "Business Development Manager","International Business Development","Travel Business Development",
-  "Inbound Tourism Manager","Tourism Operations Manager","Travel Product Manager",
-  "International Sales Manager","Partnerships Manager","Account Manager",
-  "Customer Success Manager","Operations Manager","General Manager",
-  "Project Manager","Software / Systems Manager","Travel Consultant","Tour Coordinator",
-  "Hospitality Manager","Marketing Manager","Sales Manager","Product Manager"
+const ROLE_GROUPS = [
+  { en: "Popular for newcomers", jp: "初めての方に人気", roles: ["English Teacher","Customer Support","Restaurant Staff","Hotel Staff","Retail Staff","Warehouse Staff","Translator","Sales Representative"] },
+  { en: "Service, travel & care", jp: "サービス・観光・介護", roles: ["Tour Guide","Travel Consultant","Tour Coordinator","Inbound Tourism Manager","Hospitality Manager","Caregiver","Cleaner","Driver"] },
+  { en: "Office & business", jp: "オフィス・ビジネス", roles: ["Business Development Manager","International Sales Manager","Partnerships Manager","Account Manager","Customer Success Manager","Operations Manager","Project Manager","Marketing Manager","Product Manager","General Manager","Administrative Assistant","Accountant"] },
+  { en: "Tech & creative", jp: "IT・クリエイティブ", roles: ["Software Engineer","Data Analyst","Designer","Content Writer"] }
 ];
+const ROLE_SUGGESTIONS = ROLE_GROUPS.flatMap(g => g.roles);
+const MAX_ROLES = 8;
 
 
 function say(msg, ok) {
@@ -3386,16 +3646,16 @@ function renderOnboarding() {
 
     body = `
       <h2>${t("wizard_role")}</h2>
-      <p class="sub">${tx("Select one or more roles. You can refine later.", "1つ以上選択。後から変更できます。")}</p>
+      <p class="sub">${tx("Anyone can use this. Pick one or more roles, or type your own. Up to 8 roles are searched.", "どなたでも使えます。職種を選ぶか入力してください（最大8件を検索）。")}</p>
       <input class="input" id="wRole" value="${esc(selected.join(", "))}" placeholder="${tx("Type a role or pick below…", "職種を入力、または下から選択…")}" autocomplete="off">
-      <div class="chip-row" style="margin-top:10px">
-        ${ROLE_SUGGESTIONS.map(r =>
-          `<button type="button" class="chip ${selected.includes(r) ? "on" : ""}" data-role="${esc(r)}">${esc(r)}</button>`
-        ).join("")}
-      </div>
+      ${ROLE_GROUPS.map((g, gi) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
+          <div style="font-size:12px;font-weight:700;color:var(--mu)">${tx(g.en, g.jp)}</div>
+          <button type="button" class="btn ghost sm" data-roleall="${gi}" style="min-height:28px;font-size:11px">${tx("Select group", "グループ全選択")}</button>
+        </div>
+        <div class="chip-row">${g.roles.map(r => `<button type="button" class="chip ${selected.includes(r) ? "on" : ""}" data-role="${esc(r)}">${esc(r)}</button>`).join("")}</div>`).join("")}
       <div class="btn-row" style="margin-top:8px;gap:8px">
-        <button type="button" class="btn secondary" id="btnSelectAllRoles" style="flex:1">${tx("Select All", "すべて選択")}</button>
-        <button type="button" class="btn ghost" id="btnClearRoles" style="flex:1">${tx("Clear", "クリア")}</button>
+        <button type="button" class="btn ghost" id="btnClearRoles" style="flex:1">${tx("Clear all", "すべてクリア")}</button>
       </div>
       <p class="sub" style="margin-top:8px">${tx("Selected:", "選択中:")} <strong id="roleCount">${selected.length || 0}</strong></p>
       <button type="button" class="btn secondary" id="btnQuickStart" style="width:100%;margin-top:6px">⚡ ${tx("Quick start: show jobs now", "クイックスタート：今すぐ求人を見る")}</button>
@@ -3441,10 +3701,20 @@ function renderOnboarding() {
   } else {
     body = `
       <h2>${t("wizard_location")}</h2>
-      <p class="sub">${tx("Tokyo is the default search area. You can choose another location in your target settings.", "検索の初期設定は東京です。希望設定で別の勤務地を選べます。")}</p>
+      <p class="sub">${tx("Select one or more. Overseas also shows jobs outside Japan.", "複数選択できます。「海外」を選ぶと日本国外の求人も表示します。")}</p>
       <div class="chip-row">
         ${LOCATION_OPTS.map(loc =>
-          `<button type="button" class="chip ${o.location === loc.id ? "on" : ""}" data-loc="${loc.id}">${tx(loc.en, loc.jp)}</button>`
+          `<button type="button" class="chip ${selectedLocations().includes(loc.id) ? "on" : ""}" data-loc="${loc.id}">${tx(loc.en, loc.jp)}</button>`
+        ).join("")}
+      </div>
+      <div class="btn-row" style="margin-top:6px;gap:8px">
+        <button type="button" class="btn ghost" id="btnClearLoc" style="flex:1">${tx("Clear", "クリア")}</button>
+      </div>
+      <h3 style="margin:14px 0 4px;font-size:15px">${tx("Work type", "勤務形態")}</h3>
+      <p class="sub">${tx("Optional. Choose none to see everything. Part time shows jobs that say so.", "任意。未選択ならすべて表示。パートは記載のある求人のみ表示します。")}</p>
+      <div class="chip-row">
+        ${WORKTYPE_OPTS.map(w =>
+          `<button type="button" class="chip ${(o.workTypes || []).includes(w.id) ? "on" : ""}" data-wt="${w.id}">${tx(w.en, w.jp)}</button>`
         ).join("")}
       </div>`;
   }
@@ -3479,7 +3749,17 @@ function wireOnboarding() {
     if (rc) rc.textContent = String(o.desiredRoles.length);
     persist(); render();
   }));
-  $("btnSelectAllRoles")?.addEventListener("click", () => {
+  $$("[data-roleall]").forEach(b => b.addEventListener("click", () => {
+    const g = ROLE_GROUPS[parseInt(b.dataset.roleall, 10)];
+    if (!g) return;
+    const set = new Set(o.desiredRoles);
+    g.roles.forEach(r => set.add(r));
+    o.desiredRoles = [...set].slice(0, MAX_ROLES);
+    o.desiredRole = o.desiredRoles[0] || "";
+    if ($("wRole")) $("wRole").value = o.desiredRoles.join(", ");
+    persist(); render();
+  }));
+  $("btnSelectAllRolesLegacy")?.addEventListener("click", () => {
     o.desiredRoles = [...ROLE_SUGGESTIONS];
     o.desiredRole = o.desiredRoles[0] || "";
     if ($("wRole")) $("wRole").value = o.desiredRoles.join(", ");
@@ -3527,8 +3807,8 @@ function wireOnboarding() {
     if (typed) { const parts = typed.split(/[,/|]+/).map(x => x.trim()).filter(Boolean); if (parts.length) roles = parts; }
     if (!roles.length) { say(t("pick_role"), 0); return; }
     o.desiredRoles = roles; o.desiredRole = roles[0];
-    STATE.targetJobs.titles = roles.slice(0, 5);
-    if (!o.location) o.location = "Tokyo";
+    STATE.targetJobs.titles = roles.slice(0, MAX_ROLES);
+    if (!selectedLocations().length) { o.locations = ["Tokyo"]; o.location = "Tokyo"; }
     o.wizardStep = 3; // “Continue” later resumes at experience; visa and Japanese level are never guessed
     persist();
     finalizeWizard();
@@ -3546,7 +3826,25 @@ function wireOnboarding() {
     persist(); render();
   }));
   $$("[data-loc]").forEach(b => b.addEventListener("click", () => {
-    o.location = b.dataset.loc;
+    const id = b.dataset.loc;
+    let list = Array.isArray(o.locations) ? o.locations.slice() : (o.location ? [o.location] : []);
+    const i = list.indexOf(id);
+    if (i >= 0) list.splice(i, 1);
+    else {
+      if (id === "Any") list = list.filter(x => x === "Overseas");   // "Any in Japan" replaces specific cities
+      else list = list.filter(x => x !== "Any");
+      list.push(id);
+    }
+    o.locations = list;
+    o.location = list[0] || "";
+    persist(); render();
+  }));
+  $("btnClearLoc")?.addEventListener("click", () => { o.locations = []; o.location = ""; persist(); render(); });
+  $$("[data-wt]").forEach(b => b.addEventListener("click", () => {
+    const list = Array.isArray(o.workTypes) ? o.workTypes.slice() : [];
+    const i = list.indexOf(b.dataset.wt);
+    if (i >= 0) list.splice(i, 1); else list.push(b.dataset.wt);
+    o.workTypes = list;
     persist(); render();
   }));
 
@@ -3566,13 +3864,13 @@ function wireOnboarding() {
       if (!roles.length) { say(t("pick_role"), 0); return; }
       o.desiredRoles = roles;
       o.desiredRole = roles[0];
-      STATE.targetJobs.titles = roles.slice(0, 5);
+      STATE.targetJobs.titles = roles.slice(0, MAX_ROLES);
     }
     if (ws === 2 && !(o.desiredIndustries || []).length) { say(t("pick_industry"), 0); return; }
     if (ws === 3 && !o.experience) { say(t("pick_exp"), 0); return; }
     if (ws === 4 && !(o.japanese >= 1)) { say(t("pick_ja"), 0); return; }
     if (ws === 5 && !o.visaStatus) { say(t("pick_visa"), 0); return; }
-    if (ws === 6 && !o.location) { say(t("pick_location"), 0); return; }
+    if (ws === 6 && !selectedLocations().length) { say(t("pick_location"), 0); return; }
 
     if (ws < 6) {
       o.wizardStep = ws + 1;
@@ -3771,7 +4069,7 @@ function renderDashboard() {
       <div class="score-card"><div class="score-val">${japan}</div><div class="score-lbl">${t("japan_fit")} %</div></div>
     </div>
     <p class="sub" style="margin-top:8px">${tx("These scores are local rule-based guidance based on your resume text and selected roles. They are not AI results or a prediction of hiring success.", "スコアは履歴書テキストと希望職種に基づく端末内ルールの目安です。AIによる評価や採用成功の予測ではありません。")}</p>
-    ${o.location ? `<p class="sub" style="margin-top:8px">${t("location_pref")}: <strong>${esc(o.location)}</strong></p>` : ""}
+    ${selectedLocations().length ? `<p class="sub" style="margin-top:8px">${t("location_pref")}: <strong>${esc(locationLabel(selectedLocations()))}</strong>${(o.workTypes || []).length ? " · " + esc(workTypeLabel(o.workTypes)) : ""}</p>` : ""}
     ` : `
     <p class="sub" style="margin-top:12px">${tx("Complete the career target wizard to unlock your DNA.", "キャリア目標ウィザードを完了するとDNAが表示されます。")}</p>
     <button type="button" class="btn primary" data-go="onboarding">${tx("Start wizard", "ウィザード開始")}</button>
