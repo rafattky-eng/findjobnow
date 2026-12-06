@@ -2,7 +2,7 @@
   "id": "./",
   "name": "FindJob Now",
   "short_name": "FindJob",
-  "description": "Find real Japan jobs. Apply with your CV in fewer steps. Private PWA.",
+  "description": "Japan-focused job search and application preparation. Review public-feed results, prepare notes, and track applications.",
   "lang": "en",
   "start_url": "./",
   "scope": "./",
@@ -18,7 +18,7 @@
     "business",
     "productivity"
   ],
-  "version": "9.1.2",
+  "version": "9.2.0",
   "icons": [
     {
       "src": "./icon-192.png",

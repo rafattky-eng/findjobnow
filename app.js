@@ -1,6 +1,6 @@
-// FindJob Now V9.0.3 — single-file bundle (storage, i18n, data, engines, UI)
+// FindJob Now V9.2.0 — single-file bundle (IndexedDB CV storage, honest job status, tracker)
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "9.1.2";
+const APP_VERSION = "9.2.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -39,6 +39,7 @@ function defaultState() {
     journey: { goal: null, fastMode: false },
     history: {}, // { "YYYY-MM-DD": count } applications per day (V7.4)
     reported: {}, // reported/hidden source links (V7.4)
+    reportedJobs: {}, // job cards hidden locally by the user (V9.2.0)
     daily: null, // { date, count } daily application counter (V7.3)
     tier: "free" // free | pro | premium (placeholder)
   };
@@ -53,6 +54,7 @@ function migrate(raw) {
   if (!s.journey) s.journey = { goal: null, fastMode: false };
   if (!s.tier) s.tier = "free";
   if (!s.targetCompanies) s.targetCompanies = [];
+  if (!s.reportedJobs || typeof s.reportedJobs !== "object") s.reportedJobs = {};
   if (s.onboarding && s.onboarding.location === undefined) s.onboarding.location = "";
   if (s.onboarding && !Array.isArray(s.onboarding.desiredRoles)) {
     s.onboarding.desiredRoles = s.onboarding.desiredRole ? [s.onboarding.desiredRole] : [];
@@ -72,32 +74,167 @@ let STATE = migrate(L(STORAGE_KEY, null));
 
 function persist() { W(STORAGE_KEY, STATE); }
 
+/* ---------- Resume file storage (IndexedDB; V9.2.0) ---------- */
+const CV_DB_NAME = "findjobnow-private-files";
+const CV_DB_VERSION = 1;
+const CV_STORE = "documents";
+
+function openCVDatabase() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) return reject(new Error("IndexedDB unavailable"));
+    const request = indexedDB.open(CV_DB_NAME, CV_DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(CV_STORE)) db.createObjectStore(CV_STORE, { keyPath: "id" });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Could not open resume storage"));
+  });
+}
+
+async function storeResumeFile(file) {
+  const db = await openCVDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(CV_STORE, "readwrite");
+      tx.objectStore(CV_STORE).put({
+        id: "resume",
+        blob: file,
+        name: file.name || "resume.pdf",
+        type: file.type || "application/pdf",
+        size: file.size || 0,
+        updatedAt: Date.now()
+      });
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error("Could not save resume"));
+      tx.onabort = () => reject(tx.error || new Error("Resume save was cancelled"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function readStoredResume() {
+  const db = await openCVDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(CV_STORE, "readonly");
+      const request = tx.objectStore(CV_STORE).get("resume");
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error || new Error("Could not read resume"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function deleteStoredResume() {
+  const db = await openCVDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(CV_STORE, "readwrite");
+      tx.objectStore(CV_STORE).delete("resume");
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error("Could not delete resume"));
+      tx.onabort = () => reject(tx.error || new Error("Resume deletion was cancelled"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + step, bytes.length)));
+  }
+  return btoa(binary);
+}
+
+async function migrateLegacyResumeToIndexedDB() {
+  if (!STATE.cvFileB64 || !STATE.cvFileMeta) return;
+  try {
+    const bin = atob(STATE.cvFileB64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: STATE.cvFileMeta.type || "application/pdf" });
+    await storeResumeFile(blob);
+    STATE.cvFileMeta.stored = true;
+    delete STATE.cvFileB64;
+    persist();
+  } catch (err) {
+    // Keep the legacy copy until a successful migration; download still has a fallback.
+    console.warn("Resume migration to IndexedDB was not completed", err);
+  }
+}
+
 function startOver() {
   const lang = STATE.settings?.lang || "en";
   STATE = defaultState();
   STATE.settings.lang = lang;
+  deleteStoredResume().catch(() => {});
   clearTimeout(window._toastTimer);
   document.getElementById("toast")?.classList.remove("show");
   persist();
   render();
 }
 
-function downloadBackup() {
-  const blob = new Blob([JSON.stringify(STATE, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `findjobnow-backup-${new Date().toISOString().slice(0,10)}.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-  say(t("backup_ok"), 1);
+async function downloadBackup() {
+  try {
+    const data = JSON.parse(JSON.stringify(STATE));
+    let includesOriginalCV = !!data.cvFileB64;
+    if (data.cvFileMeta && !data.cvFileB64 && data.cvFileMeta.stored !== false) {
+      try {
+        const record = await readStoredResume();
+        if (record?.blob) {
+          data.cvFileB64 = await blobToBase64(record.blob);
+          data.cvFileMeta = { ...data.cvFileMeta, name: record.name || data.cvFileMeta.name, type: record.type || data.cvFileMeta.type, size: record.size || data.cvFileMeta.size, stored: true };
+          includesOriginalCV = true;
+        }
+      } catch (_) {}
+    }
+    if (data.cvFileMeta && !includesOriginalCV) data.cvFileMeta.stored = false;
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `findjobnow-backup-${new Date().toISOString().slice(0,10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    say(includesOriginalCV
+      ? tx("Backup downloaded, including your original CV file.", "元の履歴書ファイルを含むバックアップをダウンロードしました。")
+      : tx("Backup downloaded. The original CV file was unavailable; download it separately with My CV.", "バックアップをダウンロードしました。元の履歴書ファイルを取得できなかったため、My CVから別途ダウンロードしてください。"), 1);
+  } catch (_) {
+    say(tx("Backup could not be created. Please try again.", "バックアップを作成できませんでした。もう一度お試しください。"), 0);
+  }
 }
 
 function restoreBackup(file) {
   const reader = new FileReader();
-  reader.onload = () => {
+  reader.onload = async () => {
     try {
       const data = JSON.parse(reader.result);
       STATE = migrate(data);
+      if (STATE.cvFileB64 && STATE.cvFileMeta) {
+        try {
+          const bin = atob(STATE.cvFileB64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const restoredBlob = new Blob([bytes], { type: STATE.cvFileMeta.type || "application/pdf" });
+          await storeResumeFile(restoredBlob);
+          STATE.cvFileMeta.stored = true;
+          delete STATE.cvFileB64;
+        } catch (_) {
+          // Remove an older stored file so download fallback cannot return the wrong CV.
+          await deleteStoredResume().catch(() => {});
+          STATE.cvFileMeta.stored = true;
+        }
+      } else {
+        // A backup without the original file must not leave an unrelated older CV in IndexedDB.
+        await deleteStoredResume().catch(() => {});
+        if (STATE.cvFileMeta) STATE.cvFileMeta.stored = false;
+      }
       persist();
       say(t("restored"), 1);
       render();
@@ -116,8 +253,8 @@ const I18N = {
     paste_cv: "Paste Resume Text",
     skip_cv: "Continue without resume",
     or: "or",
-    hero_sub: "Find real Japan jobs. Apply with your CV in fewer steps. Private. No sign-up.",
-    honesty: "Employer feeds · Easy Apply / resume upload · Data stays on this device",
+    hero_sub: "Find Japan job listings and prepare applications. Private. No sign-up.",
+    honesty: "Public job feeds · Prepare applications manually · Data stays on this device",
     step_resume: "Resume",
     step_target: "Career Target",
     wizard_role: "What role do you want?",
@@ -152,7 +289,7 @@ const I18N = {
     save: "Save",
     view_details: "View details",
     edit_target: "Edit target",
-    ats_score: "ATS Score",
+    ats_score: "Resume keyword check",
     missing_kw: "Missing keywords",
     rewrite: "Rewrite suggestions",
     achievement: "Achievement builder",
@@ -160,7 +297,7 @@ const I18N = {
     restored: "Progress restored",
     restore_fail: "Could not restore file",
     reading: "Reading resume…",
-    analysis_done: "Analysis complete",
+    analysis_done: "Resume checklist ready",
     pick_role: "Please select or enter at least one desired role",
     pick_industry: "Please select an industry",
     pick_exp: "Please select experience level",
@@ -182,7 +319,7 @@ const I18N = {
     premium_tier: "Premium",
     coming_soon: "Coming soon",
     company_directory: "Company Directory",
-    foreign_friendly: "Foreigner-friendly",
+    foreign_friendly: "International employer leads",
     japanese_companies: "Japanese companies",
     target_companies: "Target Companies",
     add_target: "Add to targets",
@@ -209,7 +346,7 @@ const I18N = {
     paste_cv: "テキストを貼り付け",
     skip_cv: "履歴書なしで続ける",
     or: "または",
-    hero_sub: "日本の実求人を見つけて、履歴書で簡単に応募。プライベート。登録不要。",
+    hero_sub: "日本の求人情報を探して、応募を準備。プライベート。登録不要。",
     honesty: "ルールベース照合 · クラウドAIなし · データはこの端末のみ",
     step_resume: "履歴書",
     step_target: "キャリア目標",
@@ -245,7 +382,7 @@ const I18N = {
     save: "保存",
     view_details: "詳細を見る",
     edit_target: "目標を編集",
-    ats_score: "ATSスコア",
+    ats_score: "履歴書キーワード照合",
     missing_kw: "不足キーワード",
     rewrite: "書き換え提案",
     achievement: "実績ビルダー",
@@ -253,14 +390,14 @@ const I18N = {
     restored: "復元しました",
     restore_fail: "復元に失敗しました",
     reading: "読み込み中…",
-    analysis_done: "分析完了",
+    analysis_done: "履歴書チェック完了",
     pick_role: "希望職種を1つ以上選択または入力してください",
     pick_industry: "業界を選択してください",
     pick_exp: "経験レベルを選択してください",
     pick_ja: "日本語レベルを選択してください",
     pick_visa: "ビザ状況を選択してください",
     pick_location: "勤務地を選択してください",
-    no_jobs: "マッチがありません。「ライブマッチを更新」を押すか、日本ボードから検索・応募してください。",
+    no_jobs: "一致する求人情報はありません。「フィード結果を更新」を押すか、日本の求人サイトから検索してください。",
     japan_ready: "日本準備OK",
     needs_n3: "N3以上が必要",
     visa_challenge: "ビザ要確認",
@@ -275,7 +412,7 @@ const I18N = {
     premium_tier: "Premium",
     coming_soon: "近日公開",
     company_directory: "企業ディレクトリ",
-    foreign_friendly: "外国人歓迎",
+    foreign_friendly: "国際企業の候補",
     japanese_companies: "日系企業",
     target_companies: "ターゲット企業",
     add_target: "ターゲットに追加",
@@ -315,46 +452,46 @@ function setLang(lang) {
 // FindJob Now V7.1 — Japan-centric data (Tokyo + foreigner focus)
 
 const FOREIGNER_FRIENDLY_COMPANIES = [
-  { id: "rakuten", name: "Rakuten", type: "foreign-friendly", industry: "E-commerce / Tech", tokyo: true, visa: true, note: "English-friendly HQ, global teams" },
-  { id: "mercari", name: "Mercari", type: "foreign-friendly", industry: "Marketplace / Tech", tokyo: true, visa: true, note: "Strong English culture, international hires" },
-  { id: "google_jp", name: "Google Japan", type: "foreign-friendly", industry: "Tech", tokyo: true, visa: true, note: "Tokyo office, sponsorship common" },
-  { id: "amazon_jp", name: "Amazon Japan", type: "foreign-friendly", industry: "E-commerce / Tech", tokyo: true, visa: true, note: "Large ops & tech roles, visa support" },
-  { id: "microsoft_jp", name: "Microsoft Japan", type: "foreign-friendly", industry: "Tech", tokyo: true, visa: true, note: "Enterprise & cloud roles" },
-  { id: "apple_jp", name: "Apple Japan", type: "foreign-friendly", industry: "Tech / Retail", tokyo: true, visa: true, note: "Retail + corporate positions" },
-  { id: "ibm_jp", name: "IBM Japan", type: "foreign-friendly", industry: "Tech / Consulting", tokyo: true, visa: true, note: "Consulting and tech services" },
-  { id: "accenture_jp", name: "Accenture Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, visa: true, note: "Global consulting, English projects" },
-  { id: "deloitte_jp", name: "Deloitte Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, visa: true, note: "Audit, consulting, tech" },
-  { id: "pwc_jp", name: "PwC Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, visa: true, note: "Professional services" },
-  { id: "ey_jp", name: "EY Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, visa: true, note: "Assurance & advisory" },
-  { id: "kpmg_jp", name: "KPMG Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, visa: true, note: "Audit and advisory" },
-  { id: "line", name: "LINE / LY Corporation", type: "foreign-friendly", industry: "Tech / Messaging", tokyo: true, visa: true, note: "Communication platform, tech roles" },
-  { id: "smartnews", name: "SmartNews", type: "foreign-friendly", industry: "Tech / Media", tokyo: true, visa: true, note: "News app, English-friendly" },
-  { id: "indeed_jp", name: "Indeed Japan", type: "foreign-friendly", industry: "HR Tech", tokyo: true, visa: true, note: "Job platform, sales & tech" },
-  { id: "recruit", name: "Recruit Holdings", type: "japanese", industry: "HR / Media", tokyo: true, visa: true, note: "Large HR group, some English roles" },
-  { id: "softbank", name: "SoftBank", type: "japanese", industry: "Telecom / Tech", tokyo: true, visa: true, note: "Telecom and investment" },
-  { id: "sony", name: "Sony", type: "japanese", industry: "Electronics / Entertainment", tokyo: true, visa: true, note: "Global brand, mixed English" },
-  { id: "toyota", name: "Toyota", type: "japanese", industry: "Automotive", tokyo: false, visa: true, note: "HQ Aichi; Tokyo offices exist" },
-  { id: "honda", name: "Honda", type: "japanese", industry: "Automotive", tokyo: true, visa: true, note: "Engineering and sales" },
-  { id: "panasonic", name: "Panasonic", type: "japanese", industry: "Electronics", tokyo: true, visa: true, note: "Consumer electronics" },
-  { id: "hitachi", name: "Hitachi", type: "japanese", industry: "Conglomerate / Tech", tokyo: true, visa: true, note: "IT and infrastructure" },
-  { id: "fujitsu", name: "Fujitsu", type: "japanese", industry: "Tech / IT Services", tokyo: true, visa: true, note: "IT services, some English teams" },
-  { id: "nec", name: "NEC", type: "japanese", industry: "Tech", tokyo: true, visa: true, note: "IT and network solutions" },
-  { id: "jtb", name: "JTB", type: "japanese", industry: "Travel", tokyo: true, visa: true, note: "Major travel agency, inbound focus" },
-  { id: "his", name: "HIS", type: "japanese", industry: "Travel", tokyo: true, visa: true, note: "Travel and tourism, international" },
-  { id: "jal", name: "Japan Airlines (JAL)", type: "japanese", industry: "Airline", tokyo: true, visa: true, note: "Airline operations & customer roles" },
-  { id: "ana", name: "ANA", type: "japanese", industry: "Airline", tokyo: true, visa: true, note: "Airline, bilingual opportunities" },
-  { id: "hilton_jp", name: "Hilton Japan", type: "foreign-friendly", industry: "Hospitality", tokyo: true, visa: true, note: "Hotel management, English OK" },
-  { id: "marriott_jp", name: "Marriott Japan", type: "foreign-friendly", industry: "Hospitality", tokyo: true, visa: true, note: "International hotel brand" },
-  { id: "hyatt_jp", name: "Hyatt Japan", type: "foreign-friendly", industry: "Hospitality", tokyo: true, visa: true, note: "Luxury hotels, bilingual staff" },
-  { id: "airbnb_jp", name: "Airbnb Japan", type: "foreign-friendly", industry: "Travel / Tech", tokyo: true, visa: true, note: "Platform operations" },
-  { id: "booking_jp", name: "Booking.com Japan", type: "foreign-friendly", industry: "Travel / Tech", tokyo: true, visa: true, note: "Travel tech, sales & CS" },
-  { id: "expedia_jp", name: "Expedia Japan", type: "foreign-friendly", industry: "Travel / Tech", tokyo: true, visa: true, note: "OTA operations" },
-  { id: "unilever_jp", name: "Unilever Japan", type: "foreign-friendly", industry: "FMCG", tokyo: true, visa: true, note: "Consumer goods, marketing" },
-  { id: "p&g_jp", name: "P&G Japan", type: "foreign-friendly", industry: "FMCG", tokyo: true, visa: true, note: "Marketing & sales roles" },
-  { id: "nestle_jp", name: "Nestlé Japan", type: "foreign-friendly", industry: "FMCG", tokyo: true, visa: true, note: "Food & beverage" },
-  { id: "cisco_jp", name: "Cisco Japan", type: "foreign-friendly", industry: "Tech / Networking", tokyo: true, visa: true, note: "Networking and sales" },
-  { id: "oracle_jp", name: "Oracle Japan", type: "foreign-friendly", industry: "Tech / Enterprise", tokyo: true, visa: true, note: "Enterprise software" },
-  { id: "salesforce_jp", name: "Salesforce Japan", type: "foreign-friendly", industry: "SaaS / CRM", tokyo: true, visa: true, note: "CRM, strong English culture" }
+  { id: "rakuten", name: "Rakuten", type: "foreign-friendly", industry: "E-commerce / Tech", tokyo: true, note: "English-friendly HQ, global teams" },
+  { id: "mercari", name: "Mercari", type: "foreign-friendly", industry: "Marketplace / Tech", tokyo: true, note: "Strong English culture, international hires" },
+  { id: "google_jp", name: "Google Japan", type: "foreign-friendly", industry: "Tech", tokyo: true, note: "Tokyo office, sponsorship common" },
+  { id: "amazon_jp", name: "Amazon Japan", type: "foreign-friendly", industry: "E-commerce / Tech", tokyo: true, note: "Large ops & tech roles, visa support" },
+  { id: "microsoft_jp", name: "Microsoft Japan", type: "foreign-friendly", industry: "Tech", tokyo: true, note: "Enterprise & cloud roles" },
+  { id: "apple_jp", name: "Apple Japan", type: "foreign-friendly", industry: "Tech / Retail", tokyo: true, note: "Retail + corporate positions" },
+  { id: "ibm_jp", name: "IBM Japan", type: "foreign-friendly", industry: "Tech / Consulting", tokyo: true, note: "Consulting and tech services" },
+  { id: "accenture_jp", name: "Accenture Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, note: "Global consulting, English projects" },
+  { id: "deloitte_jp", name: "Deloitte Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, note: "Audit, consulting, tech" },
+  { id: "pwc_jp", name: "PwC Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, note: "Professional services" },
+  { id: "ey_jp", name: "EY Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, note: "Assurance & advisory" },
+  { id: "kpmg_jp", name: "KPMG Japan", type: "foreign-friendly", industry: "Consulting", tokyo: true, note: "Audit and advisory" },
+  { id: "line", name: "LINE / LY Corporation", type: "foreign-friendly", industry: "Tech / Messaging", tokyo: true, note: "Communication platform, tech roles" },
+  { id: "smartnews", name: "SmartNews", type: "foreign-friendly", industry: "Tech / Media", tokyo: true, note: "News app, English-friendly" },
+  { id: "indeed_jp", name: "Indeed Japan", type: "foreign-friendly", industry: "HR Tech", tokyo: true, note: "Job platform, sales & tech" },
+  { id: "recruit", name: "Recruit Holdings", type: "japanese", industry: "HR / Media", tokyo: true, note: "Large HR group, some English roles" },
+  { id: "softbank", name: "SoftBank", type: "japanese", industry: "Telecom / Tech", tokyo: true, note: "Telecom and investment" },
+  { id: "sony", name: "Sony", type: "japanese", industry: "Electronics / Entertainment", tokyo: true, note: "Global brand, mixed English" },
+  { id: "toyota", name: "Toyota", type: "japanese", industry: "Automotive", tokyo: false, note: "HQ Aichi; Tokyo offices exist" },
+  { id: "honda", name: "Honda", type: "japanese", industry: "Automotive", tokyo: true, note: "Engineering and sales" },
+  { id: "panasonic", name: "Panasonic", type: "japanese", industry: "Electronics", tokyo: true, note: "Consumer electronics" },
+  { id: "hitachi", name: "Hitachi", type: "japanese", industry: "Conglomerate / Tech", tokyo: true, note: "IT and infrastructure" },
+  { id: "fujitsu", name: "Fujitsu", type: "japanese", industry: "Tech / IT Services", tokyo: true, note: "IT services, some English teams" },
+  { id: "nec", name: "NEC", type: "japanese", industry: "Tech", tokyo: true, note: "IT and network solutions" },
+  { id: "jtb", name: "JTB", type: "japanese", industry: "Travel", tokyo: true, note: "Major travel agency, inbound focus" },
+  { id: "his", name: "HIS", type: "japanese", industry: "Travel", tokyo: true, note: "Travel and tourism, international" },
+  { id: "jal", name: "Japan Airlines (JAL)", type: "japanese", industry: "Airline", tokyo: true, note: "Airline operations & customer roles" },
+  { id: "ana", name: "ANA", type: "japanese", industry: "Airline", tokyo: true, note: "Airline, bilingual opportunities" },
+  { id: "hilton_jp", name: "Hilton Japan", type: "foreign-friendly", industry: "Hospitality", tokyo: true, note: "Hotel management, English OK" },
+  { id: "marriott_jp", name: "Marriott Japan", type: "foreign-friendly", industry: "Hospitality", tokyo: true, note: "International hotel brand" },
+  { id: "hyatt_jp", name: "Hyatt Japan", type: "foreign-friendly", industry: "Hospitality", tokyo: true, note: "Luxury hotels, bilingual staff" },
+  { id: "airbnb_jp", name: "Airbnb Japan", type: "foreign-friendly", industry: "Travel / Tech", tokyo: true, note: "Platform operations" },
+  { id: "booking_jp", name: "Booking.com Japan", type: "foreign-friendly", industry: "Travel / Tech", tokyo: true, note: "Travel tech, sales & CS" },
+  { id: "expedia_jp", name: "Expedia Japan", type: "foreign-friendly", industry: "Travel / Tech", tokyo: true, note: "OTA operations" },
+  { id: "unilever_jp", name: "Unilever Japan", type: "foreign-friendly", industry: "FMCG", tokyo: true, note: "Consumer goods, marketing" },
+  { id: "p&g_jp", name: "P&G Japan", type: "foreign-friendly", industry: "FMCG", tokyo: true, note: "Marketing & sales roles" },
+  { id: "nestle_jp", name: "Nestlé Japan", type: "foreign-friendly", industry: "FMCG", tokyo: true, note: "Food & beverage" },
+  { id: "cisco_jp", name: "Cisco Japan", type: "foreign-friendly", industry: "Tech / Networking", tokyo: true, note: "Networking and sales" },
+  { id: "oracle_jp", name: "Oracle Japan", type: "foreign-friendly", industry: "Tech / Enterprise", tokyo: true, note: "Enterprise software" },
+  { id: "salesforce_jp", name: "Salesforce Japan", type: "foreign-friendly", industry: "SaaS / CRM", tokyo: true, note: "CRM, strong English culture" }
 ];
 
 const TOKYO_AREAS = [
@@ -993,19 +1130,67 @@ function getSearchRoles() {
   return ["jobs in Japan"];
 }
 
+
+function detectVisaSupport(value) {
+  const text = String(value || "");
+  const negative = /no visa sponsorship|visa sponsorship (?:is )?(?:not available|not provided|not offered)|visa support (?:is )?(?:not available|not provided|not offered)|(?:do not|does not|don.t|doesn.t) (?:provide|offer|support) (?:any )?(?:work )?visa sponsorship|(?:do not|does not|don.t|doesn.t) sponsor (?:work )?visas?|unable to (?:provide|offer|support|sponsor) (?:a |any )?(?:work )?visa sponsorship|cannot (?:provide|offer|sponsor) (?:a |any )?(?:work )?visa sponsorship|not able to sponsor|visa support (?:is )?not available|ビザ支援なし|ビザサポートなし|在留資格サポートなし|就労ビザ支援なし/i;
+  // A bare mention of "visa sponsorship" is not proof of a positive offer.
+  const positive = /visa sponsorship (?:is )?(?:available|provided|offered)|visa support (?:is )?(?:available|provided|offered)|work visa support (?:is )?(?:available|provided|offered)|(?:we|the company|the employer) (?:can|will|do) sponsor (?:a |the )?(?:work )?visas?|(?:we|the company|the employer) sponsor(?:s)? (?:a |the )?(?:work )?visas?|(?:will|can) sponsor (?:a |the )?(?:work )?visas?|ビザ支援あり|ビザサポートあり|在留資格サポートあり|就労ビザ支援あり/i;
+  if (negative.test(text)) return "no";
+  if (positive.test(text)) return "yes";
+  return "unknown";
+}
+
+function detectJapaneseRequirement(value) {
+  const text = String(value || "");
+  if (/japanese (?:is )?not required|no japanese (?:is )?(?:required|needed)|english only|without japanese|日本語不要|日本語不問|日本語力不問/i.test(text)) return "not_required";
+  const n = text.match(/(?:jlpt\s*)?n\s*([1-5])\s*(?:or above|or higher|minimum|required|and above|preferred|desirable|以上|レベル|必須|歓迎|尚可)/i)
+    || text.match(/(?:requires?|required at|minimum of)\s*(?:jlpt\s*)?n\s*([1-5])/i)
+    || text.match(/日本語能力試験\s*n\s*([1-5])\s*(?:以上|必須)/i);
+  if (n) {
+    const level = "N" + n[1];
+    const around = text.slice(Math.max(0, n.index - 40), Math.min(text.length, n.index + 90));
+    return /preferred|desirable|歓迎|尚可|あれば望ましい/i.test(around) ? level + "_preferred" : level;
+  }
+  if (/business[- ]level japanese|fluent japanese|native japanese|Japanese fluency|日本語ビジネスレベル|日本語堪能|日本語ネイティブ/i.test(text)) return "business_or_fluent";
+  if (/intermediate japanese|conversational japanese|日常会話レベル/i.test(text)) return "conversational";
+  return "unknown";
+}
+
+function visaStatusLabel(status) {
+  if (status === "yes") return tx("Visa: Yes (stated)", "ビザ支援：あり（記載あり）");
+  if (status === "no") return tx("Visa: No (stated)", "ビザ支援：なし（記載あり）");
+  return tx("Visa: Unknown", "ビザ支援：不明");
+}
+
+function japaneseRequirementLabel(level) {
+  if (level === "not_required") return tx("Japanese: Not required (stated)", "日本語：不要（記載あり）");
+  if (level === "business_or_fluent") return tx("Japanese: Business / fluent stated", "日本語：ビジネス／流暢レベルの記載あり");
+  if (level === "conversational") return tx("Japanese: Conversational stated", "日本語：日常会話レベルの記載あり");
+  if (/^N[1-5]$/.test(level || "")) return tx("Japanese: " + level + " stated", "日本語：" + level + "の記載あり");
+  if (/^N[1-5]_preferred$/.test(level || "")) return tx("Japanese: " + level.slice(0,2) + " preferred", "日本語：" + level.slice(0,2) + "が望ましい");
+  return tx("Japanese: Not stated", "日本語要件：記載なし");
+}
+
 function enrichJob(raw, source) {
+  const fullDescription = typeof stripHtml === "function"
+    ? stripHtml(raw.description || raw.description_text || "")
+    : String(raw.description || raw.description_text || "");
+  const scanText = `${raw.title || ""} ${fullDescription}`;
   const job = {
     id: raw.id || (source + "-" + Math.random().toString(36).slice(2, 9)),
     title: (typeof stripHtml === "function" ? stripHtml(raw.title || raw.name || "Role") : (raw.title || "Role")),
     company: raw.company || raw.company_name || raw.organization || "",
     url: raw.url || raw.job_url || raw.apply_url || "#",
     location: raw.location || raw.candidate_required_location || "Japan",
-    description: (typeof stripHtml === "function" ? stripHtml(raw.description || raw.description_text || "") : (raw.description || "")).slice(0, 600),
+    description: fullDescription.slice(0, 600),
     source,
-    visa: /visa sponsorship (available|provided)|will sponsor|sponsorship available|ビザサポートあり/i.test(`${raw.title} ${raw.description || ""}`),
-    remote: /remote|リモート|work from home/i.test(`${raw.title} ${raw.location || ""} ${raw.description || ""}`),
+    visaStatus: detectVisaSupport(scanText),
+    japaneseRequirement: detectJapaneseRequirement(scanText),
+    remote: /remote|リモート|work from home/i.test(`${raw.title || ""} ${raw.location || ""} ${fullDescription}`),
     posted: raw.publication_date || raw.published || raw.date || ""
   };
+  job.visa = job.visaStatus === "yes"; // backwards compatibility for existing filters
   const scored = scoreJobMatch(job, STATE.profile, STATE.targetDNA, STATE.onboarding);
   job.matchScore = scored.score;
   job.targetScore = scored.targetScore;
@@ -1055,16 +1240,27 @@ function japanReadyBadge(level) {
 
 
 /* ---------- CV download + Apply helpers (V9.1) ---------- */
-function downloadMyCV() {
-  if (!STATE.cvFileB64 || !STATE.cvFileMeta) {
-    say(tx("Upload a PDF resume first", "先にPDF履歴書をアップロードしてください"), 0);
+async function downloadMyCV() {
+  if (!STATE.cvFileMeta) {
+    say(tx("Upload a resume first", "先に履歴書をアップロードしてください"), 0);
     return;
   }
   try {
-    const bin = atob(STATE.cvFileB64);
-    const arr = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-    const blob = new Blob([arr], { type: STATE.cvFileMeta.type || "application/pdf" });
+    let blob = null;
+    if (STATE.cvFileMeta.stored !== false) {
+      try {
+        const record = await readStoredResume();
+        if (record?.blob) blob = record.blob;
+      } catch (_) {}
+    }
+    // Compatibility for older installs where the file is still stored as Base64.
+    if (!blob && STATE.cvFileB64) {
+      const bin = atob(STATE.cvFileB64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      blob = new Blob([arr], { type: STATE.cvFileMeta.type || "application/pdf" });
+    }
+    if (!blob) throw new Error("Resume file is not available in this browser");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = STATE.cvFileMeta.name || "resume.pdf";
@@ -1072,23 +1268,21 @@ function downloadMyCV() {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     say(tx("CV downloaded — upload it on the job page", "履歴書をダウンロードしました。求人ページでアップロードしてください"), 1);
   } catch (e) {
-    say(tx("Could not download CV", "履歴書をダウンロードできませんでした"), 0);
+    say(tx("CV file is not available. Please upload it again on this device.", "履歴書ファイルがありません。この端末で再アップロードしてください。"), 0);
   }
 }
-
 function copyApplicationNoteForJob(job) {
   const role = job?.title || (STATE.onboarding?.desiredRole || "");
   const company = job?.company || "";
   const name = STATE.profile?.name || "";
   const lang = STATE.settings?.lang === "jp" ? "jp" : "en";
   const text = buildApplicationNote(lang, role, company, name);
-  return (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => text).catch(() => {
-    // fallback: show in prompt-like area via STATE
-    STATE._lastNote = text;
-    return text;
-  });
+  STATE._noteRole = role;
+  STATE._noteCo = company;
+  STATE._noteLang = lang;
+  if (!navigator.clipboard?.writeText) return Promise.resolve(false);
+  return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
 }
-
 function emailApplyForJob(job) {
   const role = job?.title || "";
   const company = job?.company || "";
@@ -1099,6 +1293,7 @@ function emailApplyForJob(job) {
     ? (role ? `【応募】${role}${company ? " / " + company : ""}` : "求人への応募")
     : (role ? `Application: ${role}${company ? " at " + company : ""}` : "Job application");
   const mailto = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+  say(tx("Email draft opened. Add the employer’s email address and send it yourself.", "メールの下書きを開きました。雇用主のメールアドレスを入力し、ご自身で送信してください。"), 1);
   window.location.href = mailto;
 }
 
@@ -1130,37 +1325,45 @@ function markJobApplied(job) {
 
 function applyNowFlow(job) {
   if (!job) return;
-  copyApplicationNoteForJob(job).then(() => {
-    say(tx("Note copied · Opening job page · Upload your CV there", "応募文をコピー · 求人ページを開きます · そこで履歴書をアップロード"), 1);
-    setTimeout(() => {
-      const url = safeUrl(job.url);
-      if (url && url !== "#") window.open(url, "_blank", "noopener,noreferrer");
-    }, 350);
+  const url = safeUrl(job.url);
+  // Open during the original tap so iOS Safari is less likely to block the new tab.
+  if (url && url !== "#") window.open(url, "_blank", "noopener,noreferrer");
+  copyApplicationNoteForJob(job).then(copied => {
+    if (!copied) {
+      STATE._jobsTab = "easy";
+      render();
+    }
+    say(copied
+      ? tx("Note copied. Complete the application on the employer page. If no new tab appeared, open the vacancy from this card.", "応募文をコピーしました。雇用主のページで応募を完了してください。新しいタブが開かない場合は、このカードから求人を開いてください。")
+      : tx("Clipboard unavailable. Your note is ready in the Job boards tab. Open the vacancy page from this card.", "クリップボードを利用できません。応募文は求人サイトタブに準備しました。このカードから求人ページを開いてください。"), copied ? 1 : 0);
   });
 }
-
 function renderJobCard(job) {
   const score = job.matchScore || 0;
+  const visaStatus = job.visaStatus || (job.visa ? "yes" : "unknown");
+  const japanLanguage = job.japaneseRequirement || "unknown";
+  const postedDate = job.posted ? String(job.posted).slice(0, 10) : "";
   return `
   <article class="job-card">
     <div class="job-title">${esc(job.title)}</div>
     <div class="job-company">${esc(job.company)} · ${esc(job.location || "")}</div>
     <div class="job-meta">
-      <span class="badge ready">🟢 ${tx("Real listing", "実際の求人")}</span>
+      <span class="badge source">${tx("Public feed result · verify status", "公開フィードの結果・掲載状況を要確認")}</span>
       <span class="badge source">${esc(job.source || "Web")}</span>
-      ${job.posted ? `<span class="badge source">${esc(String(job.posted).slice(0, 10))}</span>` : ""}
-      ${japanReadyBadge(job.japanReady)}
-      ${job.visa ? `<span class="badge visa">Visa</span>` : ""}
+      ${postedDate ? `<span class="badge source">${tx("Posted", "掲載日")}: ${esc(postedDate)}</span>` : ""}
+      <span class="badge ${visaStatus === "yes" ? "visa" : visaStatus === "no" ? "risk" : "source"}">${esc(visaStatusLabel(visaStatus))}</span>
+      <span class="badge source">${esc(japaneseRequirementLabel(japanLanguage))}</span>
       ${job.remote ? `<span class="badge source">Remote</span>` : ""}
       <span class="badge source">${esc(job.applicationMethod || "Application method not verified")}</span>
-      ${job.language ? `<span class="badge source">${esc(job.language)}</span>` : ""}
     </div>
-    ${job.language === "Japanese" || job.language === "English / Unknown" ? `<p class="sub" style="margin:6px 0">${tx("Original page language may differ from app language. Automatic page translation is external; verify details with the employer.", "求人ページの言語はアプリ設定と異なる場合があります。外部の自動翻訳を利用し、内容を雇用主に確認してください。")}</p><a class="chip" href="${esc(safeUrl("https://translate.google.com/translate?sl=auto&tl=" + (STATE.settings.lang === "jp" ? "ja" : "en") + "&u=" + encodeURIComponent(job.url)))}" target="_blank" rel="noopener noreferrer">${STATE.settings.lang === "jp" ? "日本語に翻訳（外部）" : "Translate page (external)"}</a>` : ""}
-    <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:2px">
+    <p class="sub" style="margin:6px 0">${tx("The feed returned this listing; FindJob Now has not confirmed that the vacancy is still open. Check the employer’s page and requirements before applying.", "求人フィードから取得した情報です。現在も募集中かどうかは確認していません。応募前に雇用主のページと条件を確認してください。")}</p>
+    ${job.language === "Japanese" || job.language === "English / Unknown" ? `<p class="sub" style="margin:6px 0">${tx("Listing language is not the same as the required working language. Use the job description to confirm.", "掲載ページの言語と必要な業務言語は別です。求人内容で確認してください。")}</p><a class="chip" href="${esc(safeUrl("https://translate.google.com/translate?sl=auto&tl=" + (STATE.settings.lang === "jp" ? "ja" : "en") + "&u=" + encodeURIComponent(job.url)))}" target="_blank" rel="noopener noreferrer">${STATE.settings.lang === "jp" ? "日本語に翻訳（外部）" : "Translate page (external)"}</a>` : ""}
+    <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:8px 0 2px">
       <span class="muted">${t("match")}</span>
       <strong style="color:var(--ac)">${score}%</strong>
     </div>
     <div class="match-bar"><i style="width:${score}%"></i></div>
+    <p class="sub" style="margin:4px 0">${tx("Fit % is a local keyword/rule-based estimate, not an AI assessment or a hiring probability.", "適合率は端末内のキーワード／ルールによる目安で、AI評価や採用確率ではありません。")}</p>
     ${renderJobFlags(job)}
     ${(job.good?.length || job.miss?.length) ? `
     <div style="font-size:12px;font-weight:700;margin-top:8px;color:var(--mu)">${t("why_match")}</div>
@@ -1169,18 +1372,20 @@ function renderJobCard(job) {
       ${(job.miss||[]).map(m => `<li class="miss">• ${esc(m)}</li>`).join("")}
     </ul>` : ""}
     <div class="btn-row" style="margin-top:10px;gap:6px">
-      <button type="button" class="btn primary sm" style="flex:1.4" data-apply-now="${esc(job.id)}">🚀 ${tx("Apply now", "今すぐ応募")}</button>
-      <button type="button" class="btn secondary sm" style="flex:1" data-email-apply="${esc(job.id)}">✉️ ${tx("Email apply", "メール応募")}</button>
+      <button type="button" class="btn primary sm" style="flex:1.4" data-apply-now="${esc(job.id)}">📋 ${tx("Prepare application", "応募準備")}</button>
+      <button type="button" class="btn secondary sm" style="flex:1" data-email-apply="${esc(job.id)}">✉️ ${tx("Prepare email", "メールを準備")}</button>
     </div>
     <div class="btn-row cols-3" style="margin-top:6px;gap:6px">
       <button type="button" class="btn ghost sm" data-dl-cv>📄 ${tx("My CV", "履歴書")}</button>
       <button type="button" class="btn ghost sm" data-save-job="${esc(job.id)}">${t("save")}</button>
-      <button type="button" class="btn ghost sm" data-job-applied="${esc(job.id)}">✅ ${tx("Applied", "応募済")}</button>
+      <button type="button" class="btn ghost sm" data-job-applied="${esc(job.id)}">✅ ${tx("Mark applied", "応募済みにする")}</button>
     </div>
-    <p class="sub" style="margin-top:8px;font-size:11px">${tx("Apply now = copy note + open job page. Then upload your CV on that page.", "「今すぐ応募」＝応募文をコピー＋求人ページを開く。そこで履歴書をアップロードしてください。")}</p>
+    <div class="btn-row" style="margin-top:6px">
+      <button type="button" class="btn ghost sm" data-report-job="${esc(job.id)}" style="min-height:30px;font-size:11px">⚠ ${tx("Hide / flag on this device", "この端末で非表示／要確認にする")}</button>
+    </div>
+    <p class="sub" style="margin-top:6px;font-size:11px">${tx("Prepare application copies a note (when clipboard access is allowed) and opens the vacancy page. You must complete and submit the employer’s form yourself. Prepare email opens a draft with no employer address; add the recipient and send it yourself. Neither action marks the job as applied.", "応募準備は応募文をコピー（クリップボード利用が許可されている場合）して求人ページを開きます。応募フォームの入力と送信はご自身で行ってください。メール準備では宛先は入力されません。宛先を追加して送信してください。どちらの操作でも応募済みにはなりません。")}</p>
   </article>`;
 }
-
 function renderCompanyCard(c) {
   const tracked = (STATE.targetCompanies || []).includes(c.id);
   return `
@@ -1195,11 +1400,9 @@ function renderCompanyCard(c) {
       </button>
     </div>
     <div class="job-meta" style="margin-top:6px">
-      ${c.visa ? `<span class="badge visa">Visa</span>` : ""}
       ${c.tokyo ? `<span class="badge source">Tokyo</span>` : ""}
-      <span class="badge ${c.type === "foreign-friendly" ? "ready" : "source"}">${c.type === "foreign-friendly" ? t("foreign_friendly") : t("japanese_companies")}</span>
+      <span class="badge source">${c.type === "foreign-friendly" ? t("foreign_friendly") : t("japanese_companies")}</span>
     </div>
-    <p class="sub" style="margin-top:6px;font-size:12px">${esc(c.note)}</p>
   </article>`;
 }
 
@@ -1217,12 +1420,12 @@ function renderJobs() {
   return `
   ${renderNextPointer(true)}
   <h2 style="margin-top:10px">${t("find_jobs")}</h2>
-  <p class="sub">${tx("Real vacancies · One-tap Apply · Easy Apply boards · Agencies · Tracker", "実求人 · ワンタップ応募 · 簡単応募ボード · エージェント · 管理")}</p>
+  <p class="sub">${tx("Public job feeds · Japan job boards · Application preparation · Tracker", "公開求人フィード · 日本の求人サイト · 応募準備 · トラッカー")}</p>
 
   <div class="tabs-wrap" id="jobTabsWrap">
   <div class="tabs scroll" id="jobTabs" style="margin-bottom:0">
-    <button type="button" class="tab ${tab === "easy" ? "on" : ""}" data-jtab="easy">${tx("🚀 Easy Apply", "🚀 簡単応募")}</button>
-    <button type="button" class="tab ${tab === "matches" ? "on" : ""}" data-jtab="matches">${tx("Live jobs", "実求人")}</button>
+    <button type="button" class="tab ${tab === "easy" ? "on" : ""}" data-jtab="easy">${tx("🔎 Job boards", "🔎 求人サイト")}</button>
+    <button type="button" class="tab ${tab === "matches" ? "on" : ""}" data-jtab="matches">${tx("Feed matches", "フィード結果")}</button>
     <button type="button" class="tab ${tab === "agency" ? "on" : ""}" data-jtab="agency">${tx("🤝 Agencies", "🤝 エージェント")}</button>
     <button type="button" class="tab ${tab === "sme" ? "on" : ""}" data-jtab="sme">${tx("🏢 SME", "🏢 中小企業")}</button>
     <button type="button" class="tab ${tab === "plan" ? "on" : ""}" data-jtab="plan">${tx("🎯 Plan", "🎯 計画")}</button>
@@ -1247,7 +1450,7 @@ function renderJobs() {
     <button type="button" class="tab ${coTab === "foreign" ? "on" : ""}" data-cotab="foreign">${t("foreign_friendly")} (${foreign.length})</button>
     <button type="button" class="tab ${coTab === "japanese" ? "on" : ""}" data-cotab="japanese">${t("japanese_companies")} (${japanese.length})</button>
   </div>
-  <p class="sub">${tx("Tap “Add to targets” to track on your dashboard. Top foreigner-friendly companies are auto-suggested after analysis.", "「ターゲットに追加」でダッシュボードに表示。分析後に外国人歓迎企業が自動提案されます。")}</p>
+  <p class="sub">${tx("This is an employer research list, not a list of current vacancies. It does not confirm that a company is hiring, offers visa sponsorship, or uses English at work. Check each individual vacancy.", "企業研究用のリストで、現在募集中の求人一覧ではありません。採用中か、ビザ支援があるか、英語で働けるかは保証されません。個々の求人を確認してください。")}</p>
   ${list.map(renderCompanyCard).join("")}
   `}
   `;
@@ -1309,6 +1512,22 @@ function wireJobs() {
       if (job) markJobApplied(job);
     });
   });
+  $$("[data-report-job]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.reportJob;
+      if (!id) return;
+      if (!STATE.reportedJobs) STATE.reportedJobs = {};
+      STATE.reportedJobs[id] = today();
+      persist();
+      render();
+      say(tx("Hidden on this device. No report was sent to the source or developer.", "この端末で非表示にしました。求人サイトや開発者には報告を送信していません。"), 1);
+    });
+  });
+  $$("[data-restore-job-reports]").forEach(btn => btn.addEventListener("click", () => {
+    STATE.reportedJobs = {};
+    persist();
+    render();
+  }));
   $$("[data-target-co]").forEach(btn => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.targetCo;
@@ -1502,7 +1721,8 @@ async function searchLiveJobs() {
   STATE._liveProgress = { done: 0, total: 0 };
   if (STATE.view === "jobs") render();
 
-  const previous = new Set((STATE.jobs || []).map(j => j.id));
+  const previousJobs = Array.isArray(STATE.jobs) ? [...STATE.jobs] : [];
+  const previous = new Set(previousJobs.map(j => j.id));
   const raw = [];
   const failures = [];
   const sourceResults = [];
@@ -1592,16 +1812,20 @@ async function searchLiveJobs() {
     list.forEach(j => { stat[j.source] = (stat[j.source] || 0) + 1; });
     const fresh = list.filter(j => !previous.has(j.id)).length;
     const successCount = sourceResults.filter(x => x.ok).length;
-    STATE.jobs = list;
+    const allSourcesFailed = successCount === 0;
+    const keepPrevious = allSourcesFailed && previousJobs.length > 0;
+    STATE.jobs = keepPrevious ? previousJobs : list;
     STATE._liveInfo = {
-      at: Date.now(), total: list.length, fresh, stat,
-      failures, hadPrev: previous.size > 0,
+      at: Date.now(), total: STATE.jobs.length, fresh: keepPrevious ? 0 : fresh, stat: keepPrevious ? {} : stat,
+      failures, hadPrev: previous.size > 0, stale: keepPrevious,
       sources: sourceResults, sourceCount: requests.length, successCount,
       cached: sourceResults.some(x => x.cached), searchLinks: SEARCH_SITES.length
     };
     persist();
 
-    if (list.length) {
+    if (keepPrevious) {
+      jobSay(tx("Sources are unavailable. Previous results are retained; check each employer page before applying.", "ソースに接続できません。前回の結果を保持しています。応募前に雇用主のページを確認してください。"), 0);
+    } else if (list.length) {
       jobSay(tx(`${list.length} Japan-eligible vacancies matched · ${fresh} new`, `日本で応募可能な求人 ${list.length}件 · 新着 ${fresh}件`), 1);
     } else if (!successCount) {
       jobSay(tx("Job feeds could not be reached. Check the source errors below and try again.", "求人フィードに接続できませんでした。下のエラーを確認して再試行してください。"), 0);
@@ -1671,20 +1895,21 @@ function liveInfoLine() {
     const p = STATE._liveProgress || { done: 0, total: 0 };
     return `<p class="sub">⏳ ${tx(`Checking job sources… ${p.done}/${p.total}`, `求人ソースを確認中… ${p.done}/${p.total}`)}</p>`;
   }
-  if (!i) return `<p class="sub">${tx("Tap Refresh to search public feeds for Japan-eligible vacancies. Japan job-board search links are separate.", "更新を押してリモート求人を確認。日本の求人サイト検索は下にあります。")}</p>`;
+  if (!i) return `<p class="sub">${tx("Refresh searches the connected public feeds. Japan job-board links are separate and open the provider’s search page.", "更新すると接続済み公開フィードを検索します。日本の求人サイトへのリンクは別で、各サイトの検索ページを開きます。")}</p>`;
   const time = new Date(i.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const status = (i.sources || []).map(x => `<div class="sub" style="margin:3px 0">${x.ok ? "✓" : "⚠"} ${esc(x.name)} · ${x.ok ? (x.cached ? tx("Cached", "キャッシュ") : tx("Responded", "応答")) + " · " + x.count : esc(x.error)}</div>`).join("");
   return `<div class="card" style="padding:12px;margin:8px 0">
     <strong>${tx("Feed status", "フィード状況")}</strong>
-    <p class="sub" style="margin:4px 0">${tx("Sources responded", "応答したソース")}: <strong>${i.successCount || 0}/${i.sourceCount || 0}</strong> · ${tx("Verified feed matches", "確認できた求人")}: <strong>${i.total}</strong></p>
+    <p class="sub" style="margin:4px 0">${tx("Sources with usable data (including cache)", "キャッシュを含む利用可能なソース")}: <strong>${i.successCount || 0}/${i.sourceCount || 0}</strong> · ${tx("Feed results", "フィードの結果")}: <strong>${i.total}</strong></p>
     <p class="sub" style="margin:2px 0">${tx("Updated", "更新")}: ${time}${i.cached ? " · " + tx("Some results cached", "一部キャッシュ") : ""}</p>
+    ${i.stale ? `<p class="sub" style="color:var(--warn)">${tx("Showing previous results because all sources failed this time.", "今回すべてのソースに失敗したため、前回の結果を表示しています。")}</p>` : ""}
     ${status}
-    <p class="sub" style="margin:5px 0 0">${tx("Board search links are separate from verified vacancy results.", "求人サイトの検索リンクは、確認済み求人とは別です。")}</p>
+    <p class="sub" style="margin:5px 0 0">${tx("Board search links are separate from public-feed results.", "求人サイトの検索リンクは、公開フィードの結果とは別です。")}</p>
   </div>`;
 }
 function renderMatchesTab() {
   const roles = getSearchRoles();
-  const all = (STATE.jobs || []).filter(j => j.source !== "Seed");
+  const all = (STATE.jobs || []).filter(j => j.source !== "Seed" && !(STATE.reportedJobs || {})[j.id]);
   const sel = STATE._jobRole;
   const showAll = sel === "__all" || roles.length < 2;
   const active = getActiveRole();
@@ -1703,7 +1928,7 @@ function renderMatchesTab() {
   </div>
 
   <div class="card accent" style="margin-bottom:12px">
-    <div style="font-size:13px;font-weight:700;margin-bottom:2px">🔎 ${tx("Open real job listings now", "今すぐ実際の求人を見る")}</div>
+    <div style="font-size:13px;font-weight:700;margin-bottom:2px">🔎 ${tx("Search jobs on Japan job boards", "日本の求人サイトで検索")}</div>
     <p class="sub" style="margin-bottom:8px">${tx("These open each provider’s search page. Application methods differ by vacancy; check the employer page.", "あなたの職種の各サイトの検索結果を開きます。応募方法は求人ごとに確認してください。")}</p>
     ${shortcuts}
   </div>
@@ -1714,14 +1939,15 @@ function renderMatchesTab() {
   ${liveInfoLine()}
   ${renderJobFilters()}
   ${list.length ? `
-    <p class="sub" style="margin:10px 0 6px">${tx("Verified vacancies from employer feeds", "雇主フィードからの確認済み求人")} · ${list.length}${list.length !== byRole.length ? "/" + byRole.length : ""}</p>
+    <p class="sub" style="margin:10px 0 6px">${tx("Results returned by connected public feeds — check each employer page", "接続した公開フィードの結果 — 各雇用主のページで確認してください")} · ${list.length}${list.length !== byRole.length ? "/" + byRole.length : ""}</p>
     ${list.map(renderJobCard).join("")}`
   : `<div class="card" style="text-align:center;padding:20px">
-      <p class="muted">${byRole.length ? tx("No jobs match the current filters. Try broadening the filters.", "現在の条件に一致する求人はありません。条件を広げてください。") : tx("No verified Japan-eligible vacancies matched these roles in this check. This does not mean there are no Japan vacancies.", "今回のリモート求人フィードでは一致する求人を確認できませんでした。日本の求人がないという意味ではありません。")}</p>
+      <p class="muted">${byRole.length ? tx("No jobs match the current filters. Try broadening the filters.", "現在の条件に一致する求人はありません。条件を広げてください。") : tx("No Japan-eligible results matched these roles in the connected feeds. This does not mean there are no Japan vacancies.", "接続済みフィードでは条件に合う日本対象の求人がありませんでした。日本に求人がないという意味ではありません。")}</p>
       <p class="sub" style="margin-top:8px">${tx("Try related titles or search Japan job boards directly below. Search links are not counted as vacancy listings.", "関連職種で検索するか、下の日本求人サイトを直接検索してください。検索リンクは求人件数に含みません。")}</p>
       <div class="chip-row">${searchButtons(active, true)}</div>
     </div>`}
-  <p class="sub" style="margin-top:10px">${tx("Structured feeds: Greenhouse employer boards + Jobicy/Remotive, filtered to explicit Japan locations or remote roles that explicitly accept Japan-based applicants.", "構造化フィードはJobicy・Remotiveのリモート求人です。日本の現地求人は上の公式求人サイトで検索してください。")}</p>`;
+  ${Object.keys(STATE.reportedJobs || {}).length ? `<p class="sub" style="margin-top:10px;text-align:center">${tx("Some job cards are hidden on this device.", "この端末では一部の求人を非表示にしています。")} <button type="button" class="btn ghost sm" data-restore-job-reports>${tx("Restore hidden jobs", "非表示の求人を戻す")}</button></p>` : ""}
+  <p class="sub" style="margin-top:10px">${tx("Connected data: selected Greenhouse employer boards, Jobicy and Remotive. Japan job-board links are separate. The connected feeds do not cover the whole Japan market.", "接続データ：一部のGreenhouse企業ボード、Jobicy、Remotive。日本の求人サイトへのリンクは別です。接続済みフィードは日本の求人市場全体を網羅していません。")}</p>`;
 }
 
 /* ---------- Boards tab ---------- */
@@ -1755,34 +1981,34 @@ function renderBoardsTab() {
 function wireLive() {
   $$("[data-pickrole]").forEach(b => b.addEventListener("click", () => { STATE._jobRole = b.dataset.pickrole; render(); }));
 }
-// FindJob Now V7.3 — Easy Apply / Agencies / SME sources + Daily Plan + Application Note
+// FindJob Now V9.2.0 — Job boards / employer links / application-note preparation
 // q = search URL prefix (role appended). Where no reliable search URL exists, q is omitted and the site home opens.
 
-const EASY_APPLY_SOURCES = [
-  { id: "linkedin", name: "LinkedIn Easy Apply", url: "https://www.linkedin.com/jobs/", q: "https://www.linkedin.com/jobs/search/?location=Japan&f_AL=true&keywords=", tags: ["easy", "upload"], en: "Use Easy Apply filter. Many Japan roles accept 1-click or CV upload. Verify each vacancy.", jp: "Easy Applyフィルターを使用。日本の求人の多くが1クリックまたは履歴書アップロード対応。求人ごとに確認。" },
-  { id: "indeed", name: "Indeed Japan (Indeed Apply)", url: "https://jp.indeed.com/", q: "https://jp.indeed.com/jobs?q=", tags: ["easy", "upload"], en: "Indeed Apply on many listings — upload CV once and apply quickly. Others open employer site.", jp: "Indeed Apply対応求人が多い。履歴書を一度アップロードして素早く応募。他は企業サイトへ。" },
-  { id: "careercross", name: "CareerCross", url: "https://www.careercross.com/en/", q: "https://www.careercross.com/en/job-search?keywords=", tags: ["upload", "bilingual"], en: "Create profile + upload resume. Recruiters and companies can contact you for bilingual roles.", jp: "プロフィール作成＋履歴書アップロード。バイリンガル求人でリクルーター・企業から連絡あり。" },
-  { id: "daijob", name: "Daijob", url: "https://www.daijob.com/en/", q: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=", tags: ["upload", "bilingual"], en: "Strong resume database. Upload once; recruiters search and contact you.", jp: "履歴書データベースが強い。一度アップロードするとリクルーターが検索・連絡。" },
-  { id: "gaijinpot", name: "GaijinPot Jobs", url: "https://jobs.gaijinpot.com/en/", q: "https://jobs.gaijinpot.com/en/job?keywords=", tags: ["upload", "foreign", "easy"], en: "Foreigner-focused. Many simple apply / CV upload flows.", jp: "外国人向け。簡単な応募・履歴書アップロードが多い。" },
-  { id: "jobsinjapan", name: "Jobs in Japan", url: "https://jobsinjapan.com/", tags: ["easy", "upload", "foreign"], en: "Simple applications and resume upload for foreign residents.", jp: "在日外国人向けの簡単応募・履歴書アップロード。" },
-  { id: "wexpats", name: "WeXpats Jobs", url: "https://we-xpats.com/en/job/as/jp/", tags: ["upload", "foreign"], en: "Profile + resume for foreign job seekers in Japan.", jp: "外国人求職者向けプロフィール＋履歴書登録。" },
-  { id: "green", name: "Green (IT / startup)", url: "https://www.green-japan.com/", tags: ["upload", "sme"], en: "IT & startup. Profile system with resume; companies contact you.", jp: "IT・スタートアップ。プロフィール＋履歴書。企業から連絡。" },
-  { id: "wantedly", name: "Wantedly", url: "https://www.wantedly.com/", q: "https://www.wantedly.com/projects?q=", tags: ["sme", "easy"], en: "Often “talk to us” / casual apply. Good for startups; not always full CV upload.", jp: "「話を聞きに行きたい」型が多い。スタートアップ向き。フル履歴書アップロードではない場合あり。" },
-  { id: "tokyodev", name: "TokyoDev", url: "https://www.tokyodev.com/", q: "https://www.tokyodev.com/jobs?q=", tags: ["upload", "foreign"], en: "English-friendly tech jobs in Japan. Many accept direct CV / apply form.", jp: "英語歓迎の日本テック求人。直接履歴書・応募フォームが多い。" },
-  { id: "japandev", name: "Japan Dev", url: "https://japan-dev.com/", q: "https://japan-dev.com/jobs?q=", tags: ["upload", "foreign"], en: "Developer jobs with clear apply / CV paths.", jp: "開発者向け。明確な応募・履歴書ルート。" },
-  { id: "workjapan", name: "WORK JAPAN", url: "https://workjapan.jp/", tags: ["upload", "foreign"], en: "Jobs for foreigners; profile and apply flows.", jp: "外国人向け求人。プロフィール・応募フローあり。" },
-  { id: "careerjet", name: "Careerjet Japan", url: "https://www.careerjet.jp/", q: "https://www.careerjet.jp/search/jobs?s=", tags: ["upload"], en: "Aggregator — many listings lead to employer apply / CV forms.", jp: "集約サイト。多くの求人が企業の応募・履歴書フォームへ。" },
-  { id: "glassdoor", name: "Glassdoor Japan", url: "https://www.glassdoor.com/Job/japan-jobs-SRCH_IL.0,5_IN123.htm", tags: ["easy", "upload"], en: "Some Easy Apply style and CV upload options (availability varies).", jp: "Easy Apply風・履歴書アップロードがある場合あり（求人による）。" },
-  { id: "reed", name: "Reed Japan (if available)", url: "https://www.reedglobal.com/en-jp", tags: ["upload"], en: "Recruiter-led; submit CV for matching roles.", jp: "リクルーター経由。履歴書提出でマッチング。" }
+const JAPAN_JOB_BOARD_SOURCES = [
+  { id: "linkedin", name: "LinkedIn Easy Apply", url: "https://www.linkedin.com/jobs/", q: "https://www.linkedin.com/jobs/search/?location=Japan&f_AL=true&keywords=", tags: ["easy", "upload"], en: "Use the Easy Apply filter to find roles that offer this option. Review each vacancy and complete submission on LinkedIn.", jp: "Easy Applyフィルターを使用。応募方法は求人ごとに異なります。各求人の応募条件を確認してください。" },
+  { id: "indeed", name: "Indeed Japan", url: "https://jp.indeed.com/", q: "https://jp.indeed.com/jobs?q=", tags: ["easy", "upload"], en: "Search Japan vacancies. Application options vary by listing; check the vacancy page.", jp: "日本の求人を検索できます。応募方法は求人ごとに異なるため、求人ページで確認してください。" },
+  { id: "careercross", name: "CareerCross", url: "https://www.careercross.com/en/", q: "https://www.careercross.com/en/job-search?keywords=", tags: ["upload", "bilingual"], en: "Search bilingual and international roles. Profile, recruiter contact and application options vary.", jp: "バイリンガル・国際系の求人を検索できます。プロフィールや応募方法は求人ごとに異なります。" },
+  { id: "daijob", name: "Daijob", url: "https://www.daijob.com/en/", q: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=", tags: ["upload", "bilingual"], en: "Search bilingual and international roles. Check the current vacancy and profile options.", jp: "バイリンガル・国際系の求人を検索できます。求人内容とプロフィール登録方法を確認してください。" },
+  { id: "gaijinpot", name: "GaijinPot Jobs", url: "https://jobs.gaijinpot.com/en/", q: "https://jobs.gaijinpot.com/en/job?keywords=", tags: ["upload", "foreign", "easy"], en: "Japan job listings for international applicants. Check each vacancy’s language, visa and application conditions.", jp: "外国人向けの日本の求人サイトです。言語・ビザ・応募条件は求人ごとに確認してください。" },
+  { id: "jobsinjapan", name: "Jobs in Japan", url: "https://jobsinjapan.com/", tags: ["easy", "upload", "foreign"], en: "Japan vacancies for international applicants. Application and CV options vary by listing.", jp: "外国人向けの日本の求人を掲載。応募方法や履歴書の提出方法は求人ごとに異なります。" },
+  { id: "wexpats", name: "WeXpats Jobs", url: "https://we-xpats.com/en/job/as/jp/", tags: ["upload", "foreign"], en: "Job-search service for foreign residents. Check each vacancy’s requirements and application route.", jp: "外国人向けの求人サービスです。求人条件と応募方法を確認してください。" },
+  { id: "green", name: "Green (IT / startup)", url: "https://www.green-japan.com/", tags: ["upload", "sme"], en: "IT and startup listings. Check each vacancy’s work language and application route.", jp: "IT・スタートアップ関連の求人。業務言語と応募方法は求人ごとに確認してください。" },
+  { id: "wantedly", name: "Wantedly", url: "https://www.wantedly.com/", q: "https://www.wantedly.com/projects?q=", tags: ["sme", "easy"], en: "Startup and team listings. The initial contact and application method vary by project.", jp: "スタートアップやチームの求人。最初の連絡方法や応募方法は案件ごとに異なります。" },
+  { id: "tokyodev", name: "TokyoDev", url: "https://www.tokyodev.com/", q: "https://www.tokyodev.com/jobs?q=", tags: ["upload", "foreign"], en: "Developer vacancies in Japan. Confirm the role’s language, visa and application requirements.", jp: "日本の開発職求人。業務言語・ビザ・応募条件を求人ごとに確認してください。" },
+  { id: "japandev", name: "Japan Dev", url: "https://japan-dev.com/", q: "https://japan-dev.com/jobs?q=", tags: ["upload", "foreign"], en: "Developer vacancies in Japan. Check each employer’s application instructions.", jp: "日本の開発職求人。雇用主の応募手順を求人ごとに確認してください。" },
+  { id: "workjapan", name: "WORK JAPAN", url: "https://workjapan.jp/", tags: ["upload", "foreign"], en: "Japan job board. Confirm eligibility, language and submission details on each listing.", jp: "日本の求人サイトです。応募資格・言語・提出方法を求人ごとに確認してください。" },
+  { id: "careerjet", name: "Careerjet Japan", url: "https://www.careerjet.jp/", q: "https://www.careerjet.jp/search/jobs?s=", tags: ["upload"], en: "Job-search aggregator. Follow the original employer link and confirm the vacancy there.", jp: "求人検索の集約サイトです。元の雇用主リンクを開いて求人内容を確認してください。" },
+  { id: "glassdoor", name: "Glassdoor Japan", url: "https://www.glassdoor.com/Job/japan-jobs-SRCH_IL.0,5_IN123.htm", tags: ["easy", "upload"], en: "Application methods and CV upload options vary by vacancy; check the employer page.", jp: "応募方法と履歴書の提出方法は求人ごとに異なります。個別の求人ページを確認してください。" },
+  { id: "reed", name: "Reed Japan (if available)", url: "https://www.reedglobal.com/en-jp", tags: ["upload"], en: "Recruiter-led search. Check whether Japan roles are currently available.", jp: "リクルーター経由の求人検索です。日本の求人が現在あるか確認してください。" }
 ];
 
 const AGENCY_SOURCES = [
-  { id: "ragent", name: "Recruit Agent", url: "https://www.r-agent.com/", tags: ["top", "japanese"], en: "Japan’s largest agency. Best for Japanese-speakers. Priority #1.", jp: "国内最大級のエージェント。日本語話者に最適。最優先。" },
+  { id: "ragent", name: "Recruit Agent", url: "https://www.r-agent.com/", tags: ["top", "japanese"], en: "Large Japan recruitment agency. Service and language requirements depend on the role.", jp: "日本の大手人材紹介会社です。サービス内容や必要言語は求人ごとに異なります。" },
   { id: "jac", name: "JAC Recruitment", url: "https://www.jac-recruitment.jp/en/", q: "https://www.jac-recruitment.jp/en/job-search/?keyword=", tags: ["top", "bilingual"], en: "Bilingual & global roles. Priority agency.", jp: "バイリンガル・外資系に強い。優先エージェント。" },
-  { id: "robertwalters", name: "Robert Walters", url: "https://www.robertwalters.co.jp/en/", q: "https://www.robertwalters.co.jp/en/jobs.html?keywords=", tags: ["top", "bilingual"], en: "Professional roles, English-friendly.", jp: "専門職、英語対応。" },
+  { id: "robertwalters", name: "Robert Walters", url: "https://www.robertwalters.co.jp/en/", q: "https://www.robertwalters.co.jp/en/jobs.html?keywords=", tags: ["top", "bilingual"], en: "Professional roles; check the language requirement on each vacancy.", jp: "専門職、英語対応。" },
   { id: "hays", name: "Hays Japan", url: "https://www.hays.co.jp/", tags: ["top", "bilingual"], en: "Specialist recruiter for IT, finance, engineering.", jp: "IT・金融・エンジニア等の専門エージェント。" },
   { id: "michaelpage", name: "Michael Page", url: "https://www.michaelpage.co.jp/en", q: "https://www.michaelpage.co.jp/jobs?keywords=", tags: ["top", "bilingual"], en: "Mid–senior professional placements.", jp: "ミドル〜シニア層の人材紹介。" },
-  { id: "enworld", name: "en world Japan", url: "https://www.enworld.com/", tags: ["bilingual"], en: "Global-company roles, bilingual.", jp: "外資系・バイリンガル求人。" },
+  { id: "enworld", name: "en world Japan", url: "https://www.enworld.com/", tags: ["bilingual"], en: "Search roles at international employers; language and requirements vary by vacancy.", jp: "外資系・バイリンガル求人。" },
   { id: "randstad", name: "Randstad Japan", url: "https://www.randstad.co.jp/", tags: ["staffing"], en: "Staffing + permanent placement.", jp: "派遣・人材紹介。" },
   { id: "persol", name: "PERSOL Career", url: "https://persol-career.co.jp/", tags: ["japanese"], en: "Large Japanese agency, many SME clients.", jp: "大手エージェント。中小企業の求人も多い。" },
   { id: "rgf", name: "RGF Professional", url: "https://www.rgf-professional.jp/", tags: ["bilingual"], en: "Recruit Group’s professional recruiter.", jp: "リクルートグループの専門エージェント。" },
@@ -1795,25 +2021,25 @@ const AGENCY_SOURCES = [
 const SME_SOURCES = [
   { id: "wantedly2", name: "Wantedly", url: "https://www.wantedly.com/", q: "https://www.wantedly.com/projects?q=", en: "Startups & small teams, casual first contact.", jp: "スタートアップ・小規模チーム。気軽な応募。" },
   { id: "green2", name: "Green Japan", url: "https://www.green-japan.com/", en: "IT / startup / growth SMEs.", jp: "IT・スタートアップ・成長中の中小企業。" },
-  { id: "tokyodev2", name: "TokyoDev", url: "https://www.tokyodev.com/", q: "https://www.tokyodev.com/jobs?q=", en: "Engineers; many visa-sponsoring small firms.", jp: "エンジニア向け。ビザ支援の小規模企業が多い。" },
-  { id: "japandev2", name: "Japan Dev", url: "https://japan-dev.com/", q: "https://japan-dev.com/jobs?query=", en: "English-friendly tech companies of all sizes.", jp: "英語対応のテック企業（規模問わず）。" },
+  { id: "tokyodev2", name: "TokyoDev", url: "https://www.tokyodev.com/", q: "https://www.tokyodev.com/jobs?q=", en: "Developer job listings. Confirm Japanese level and visa support for each employer and role.", jp: "エンジニア向け。ビザ支援と応募資格は求人ごとに確認してください。サイト名だけでは判断できません。" },
+  { id: "japandev2", name: "Japan Dev", url: "https://japan-dev.com/", q: "https://japan-dev.com/jobs?query=", en: "Developer vacancies in Japan. Check each employer’s language and application requirements.", jp: "英語対応のテック企業（規模問わず）。" },
   { id: "hellowork", name: "Hello Work", url: "https://www.hellowork.mhlw.go.jp/", en: "Government board. Mostly small & regional employers.", jp: "公共職業安定所。中小・地方企業が中心。" },
   { id: "engage", name: "Engage (en-japan)", url: "https://en-gage.net/", en: "Free for SMEs to post, so lots of small employers.", jp: "中小企業が無料で掲載。小規模企業が多い。" },
-  { id: "wexpats", name: "WeXpats Jobs", url: "https://we-xpats.com/en/job/as/jp/", tags: ["foreign"], en: "20,000+ jobs for foreigners in Japan, incl. small & mid-size firms. (Added)", jp: "外国人向け求人2万件以上。中小企業も多数。（追加）" },
+  { id: "wexpats", name: "WeXpats Jobs", url: "https://we-xpats.com/en/job/as/jp/", tags: ["foreign"], en: "Job listings for foreign residents. Check availability and conditions on the original vacancy page.", jp: "外国人向けの求人を掲載。募集状況と条件は元の求人ページで確認してください。" },
   { id: "indeed2", name: "Indeed Japan", url: "https://jp.indeed.com/", q: "https://jp.indeed.com/jobs?q=", en: "Filter by small company / region in the site.", jp: "サイト内で中小企業・地域を絞り込み。" },
   { id: "doda", name: "doda", url: "https://doda.jp/", en: "Large board with many mid-size firms. (Added)", jp: "中堅企業の求人が多い。（追加）" },
   { id: "mynavi", name: "Mynavi Global", url: "https://global.mynavi.jp/", en: "Mid-size Japanese firms hiring foreigners. (Added)", jp: "外国人採用に積極的な中堅企業。（追加）" }
 ];
 
 const TAG_LABEL = {
-  easy: ["⚡ Easy Apply", "⚡ 簡単応募"], upload: ["📄 Resume upload", "📄 履歴書UP"],
-  bilingual: ["🌐 Bilingual", "🌐 バイリンガル"], foreign: ["🧑‍💼 Foreigner-friendly", "🧑‍💼 外国人歓迎"],
+  easy: ["⚡ Online apply may be available", "⚡ オンライン応募対応の場合あり"], upload: ["📄 CV upload may be available", "📄 履歴書アップロード対応の場合あり"],
+  bilingual: ["🌐 Bilingual", "🌐 バイリンガル"], foreign: ["🧑‍💼 International applicant focus", "🧑‍💼 外国人向け"],
   sme: ["🏢 SME/Startup", "🏢 中小/スタートアップ"], top: ["⭐ Priority", "⭐ 優先"],
   staffing: ["🧑‍🔧 Staffing", "🧑‍🔧 派遣"], japanese: ["🇯🇵 Japanese-heavy", "🇯🇵 日本語中心"]
 };
 
 const PRIORITY_ORDER = [
-  ["Easy Apply jobs", "簡単応募の求人"], ["Resume-upload jobs", "履歴書アップロード求人"],
+  ["Job-board applications", "求人サイトからの応募"], ["Resume-upload jobs", "履歴書アップロード求人"],
   ["Recruiter-submitted jobs", "エージェント経由の求人"], ["SME companies", "中小企業"],
   ["Startups", "スタートアップ"], ["Regional companies", "地方企業"]
 ];
@@ -1821,8 +2047,8 @@ const PRIORITY_ORDER = [
 const STEPS = [
   ["Upload or paste your CV once in FindJob Now (stays on this device).", "FindJob Nowに履歴書を一度アップロードまたは貼り付け（この端末にのみ保存）。"],
   ["Select one or more target roles (use Select All if needed).", "1つ以上の希望職種を選択（必要ならすべて選択）。"],
-  ["Search real vacancies from employer feeds, then open Japan boards that accept resume upload / Easy Apply.", "雇主フィードから実求人を検索し、履歴書アップロードやEasy Apply対応の日本求人サイトを開く。"],
-  ["Apply by CV upload or email using the application note below (edit role & company first).", "下の応募文を編集してから、履歴書アップロードまたはメールで応募。"],
+  ["Search public job feeds for possible matches, then open Japan job boards and complete each employer’s application process.", "公開求人フィードで候補を探し、日本の求人サイトを開いて各雇用主の応募手続きを完了します。"],
+  ["Use the employer/job-board form or email. Edit the note below and attach your CV yourself.", "雇用主・求人サイトの応募フォームまたはメールを利用します。下の応募文を編集し、履歴書はご自身で添付してください。"],
   ["Track every application in the Tracker tab and follow up.", "Trackerタブで応募を記録し、フォローアップする。"]
 ];
 
@@ -1876,11 +2102,11 @@ function sortedEasySources() {
     if (t.includes("foreign") || t.includes("bilingual")) r += 1;
     return -r;
   };
-  return [...EASY_APPLY_SOURCES].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  return [...JAPAN_JOB_BOARD_SOURCES].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
 function cvReadyBar() {
-  const has = !!(STATE.cvFileB64 && STATE.cvFileMeta);
+  const has = !!(STATE.cvFileMeta && (STATE.cvFileMeta.stored === true || !!STATE.cvFileB64));
   const name = STATE.cvFileMeta?.name || "";
   if (has) {
     return `<div class="card" style="padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-color:rgba(74,222,128,0.35)">
@@ -1897,7 +2123,6 @@ function cvReadyBar() {
 }
 
 function renderSourceCard(s, kind) {
-  const verified = typeof VERIFIED_IDS !== "undefined" && VERIFIED_IDS.includes(s.id);
   const href = s.q ? s.q + srcQuery() : s.url;
   const tags = (s.tags || []).map(k => `<span class="badge ${k === "top" ? "ready" : "source"}">${tx(TAG_LABEL[k][0], TAG_LABEL[k][1])}</span>`).join("");
   return `
@@ -1907,12 +2132,12 @@ function renderSourceCard(s, kind) {
         <div class="job-title" style="font-size:15px">${esc(s.name)}</div>
         <p class="sub" style="margin-top:4px;font-size:12px">${esc(tx(s.en, s.jp))}</p>
       </div>
-      <a class="btn primary sm" href="${esc(safeUrl(href))}" target="_blank" rel="noopener" data-src-open="${kind}" style="flex-shrink:0;min-height:36px">${kind === "easy" ? tx("Open & apply", "開いて応募") : (s.q ? tx("Search", "検索") : (kind === "agency" ? tx("Register", "登録") : tx("Website", "サイト")))}</a>
+      <a class="btn primary sm" href="${esc(safeUrl(href))}" target="_blank" rel="noopener" data-src-open="${kind}" style="flex-shrink:0;min-height:36px">${kind === "easy" ? tx("Open board", "求人サイトを開く") : (s.q ? tx("Search", "検索") : (kind === "agency" ? tx("Register", "登録") : tx("Website", "サイト")))}</a>
     </div>
     ${tags ? `<div class="job-meta" style="margin-top:6px">${tags}</div>` : ""}
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:11px">
-      <span style="color:var(--ok)">${verified ? "✔ " + tx("Checked", "確認済") + " " + VERIFIED_LABEL : ""}</span>
-      <button type="button" class="btn ghost sm" data-report="${esc(s.id)}" style="min-height:28px;font-size:11px;padding:2px 8px">⚠ ${tx("Report broken", "リンク切れ報告")}</button>
+      <span class="sub">${tx("External site · check its current vacancies", "外部サイト・最新の求人情報を確認してください")}</span>
+      <button type="button" class="btn ghost sm" data-report="${esc(s.id)}" style="min-height:28px;font-size:11px;padding:2px 8px">${tx("Hide link on this device", "この端末でリンクを非表示")}</button>
     </div>
   </article>`;
 }
@@ -1950,12 +2175,12 @@ function renderEasyTab() {
   return `
   ${cvReadyBar()}
   <div class="card">
-    <div style="font-size:13px;font-weight:700">${tx("🚀 Easy Apply boards (open → find job → apply)", "🚀 簡単応募ボード（開く→求人を選ぶ→応募）")}</div>
-    <p class="sub" style="margin-top:4px">${tx("These open job boards that support Easy Apply or CV upload. Pick a board, open a vacancy, then use Apply now / Email / Download CV from this app.", "Easy Applyや履歴書アップロード対応の求人サイトを開きます。求人を選び、このアプリの「今すぐ応募／メール／履歴書DL」を使ってください。")}</p>
+    <div style="font-size:13px;font-weight:700">${tx("🔎 Job boards (open → find a vacancy → apply on the provider site)", "🔎 求人サイト（開く→求人を選ぶ→各サイトで応募）")}</div>
+    <p class="sub" style="margin-top:4px">${tx("These links open external job boards. Application methods vary by vacancy; complete the employer or job-board application yourself. You can prepare a note and download your CV from this app.", "外部の求人サイトを開きます。応募方法は求人ごとに異なります。雇用主または求人サイトでご自身で応募してください。このアプリでは応募文の準備と履歴書のダウンロードができます。")}</p>
   </div>
   <div class="card" style="padding:12px;border-color:rgba(244,180,0,0.4)">
-    <p class="sub" style="margin:0;font-weight:600">${tx("Want specific live job cards with Apply now?", "個別の実求人カードで「今すぐ応募」したい？")}</p>
-    <p class="sub" style="margin:6px 0 0">${tx("Use the “Live jobs” tab — vacancies from employer feeds (Greenhouse etc.) with direct Apply buttons.", "「実求人」タブを使ってください。雇主フィード（Greenhouseなど）の求人に直接応募ボタンがあります。")}</p>
+    <p class="sub" style="margin:0;font-weight:600">${tx("Want matching results from connected feeds?", "接続済みフィードから一致する求人を探す")}</p>
+    <p class="sub" style="margin:6px 0 0">${tx("Use the “Feed matches” tab. It shows public-feed results; you still complete the employer’s application process on its website.", "「フィード結果」タブでは公開フィードの結果を表示します。応募手続きは雇用主のウェブサイトで行ってください。")}</p>
   </div>
   <div style="margin-top:10px">${renderSourceGroups(sortedEasySources(), "easy")}</div>
   ${renderNoteCard()}`;
@@ -1965,10 +2190,10 @@ function renderAgencyTab() {
   return `
   <div class="card">
     <div style="font-size:13px;font-weight:700">${tx("🤝 Recruitment & Staffing Agencies", "🤝 人材紹介・派遣会社")}</div>
-    <p class="sub" style="margin-top:4px">${tx("Recruiters submit you directly to employers — one registration, many companies. Register with the ⭐ priority agencies first.", "担当者が企業へ直接推薦。1回の登録で複数社へ。まず⭐優先エージェントに登録。")}</p>
+    <p class="sub" style="margin-top:4px">${tx("Some agencies may introduce candidates to employers after screening. Services and language requirements vary; check each agency’s process.", "選考後に企業を紹介するエージェントもあります。サービス内容や必要言語は会社ごとに異なるため、各社の手続きを確認してください。")}</p>
   </div>
   <div style="margin-top:10px">${renderSourceGroups(AGENCY_SOURCES, "agency")}</div>
-  <div class="card" style="margin-top:12px"><p class="sub">${tx("Tip: use the note template in the Easy Apply tab when emailing recruiters. Staffing (haken) agencies are the fastest way in for many foreigners.", "ヒント: エージェントへのメールにはEasy Applyタブの応募文を利用。派遣会社は外国人にとって最短の入口になることも。")}</p></div>`;
+  <div class="card" style="margin-top:12px"><p class="sub">${tx("Tip: use the application note in the Job boards tab when emailing recruiters. Staffing (haken) agencies may be one route into Japan-based work.", "ヒント: エージェントへのメールには求人サイトタブの応募文を利用。派遣会社は外国人にとって最短の入口になることも。")}</p></div>`;
 }
 
 function renderSmeTab() {
@@ -1990,7 +2215,7 @@ function renderSmeTab() {
 function renderPlanTab() {
   const d = getDaily();
   const pct = Math.min(100, Math.round(d.count / DAILY_GOAL * 100));
-  const mix = [["Easy Apply", "簡単応募", 40], ["Agencies", "エージェント", 30], ["SME", "中小企業", 20], ["Large companies", "大企業", 10]];
+  const mix = [["Job boards", "求人サイト", 40], ["Agencies", "エージェント", 30], ["SME", "中小企業", 20], ["Large companies", "大企業", 10]];
   return `
   <div class="card accent">
     <div style="display:flex;justify-content:space-between;align-items:center">
@@ -2024,7 +2249,7 @@ function renderPlanTab() {
   <div class="card" style="margin-top:12px">
     <div style="font-size:13px;font-weight:700;margin-bottom:6px">${tx("Best job types to prioritize", "優先すべき求人タイプ")}</div>
     <div class="chip-row">
-      ${[["Easy Apply", "簡単応募"], ["Resume Upload", "履歴書UP"], ["No cover letter", "カバーレター不要"], ["Foreigner-friendly", "外国人歓迎"], ["Recruiter submission", "エージェント推薦"], ["Immediate hiring", "急募"], ["Visa sponsorship", "ビザ支援"]].map(c => `<span class="chip on" style="cursor:default">✅ ${tx(c[0], c[1])}</span>`).join("")}
+      ${[["Job boards", "求人サイト"], ["CV upload option (check listing)", "履歴書提出方法を求人ごとに確認"], ["No cover letter", "カバーレター不要"], ["International applicant roles", "外国人応募可能な求人"], ["Recruiter submission", "エージェント推薦"], ["Immediate hiring", "急募"], ["Visa sponsorship (confirm per vacancy)", "ビザ支援（求人ごとに確認）"]].map(c => `<span class="chip on" style="cursor:default">✅ ${tx(c[0], c[1])}</span>`).join("")}
     </div>
   </div>
 
@@ -2063,8 +2288,6 @@ function wireSources() {
 // FindJob Now V7.4 — Smart job filters/flags, quick "Applied", follow-ups, streak & weekly summary,
 // interview prep + keigo email templates, link health (verified / report), privacy.
 
-const VERIFIED_IDS = ["indeed", "indeed2", "careercross", "daijob", "jobsinjapan", "gaijinpot", "wexpats", "wexpats-e", "tokyodev2", "japandev2", "enworld"];
-const VERIFIED_LABEL = "2026-11";
 
 function addDays(n) { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
 
@@ -2095,7 +2318,7 @@ function followUpsDue() {
   return (STATE.applications?.applied || []).filter(i => {
     if (i.followUp) return i.followUp <= t0;
     const d = daysSince(i.appliedAt || i.savedAt);
-    return d != null && d >= 5;
+    return d != null && d >= 7;
   });
 }
 
@@ -2107,9 +2330,11 @@ function jobFlags(job) {
   const needsJa = /japanese (is )?(required|fluent|fluency|business)|business[- ]level japanese|jlpt|\bn[1-2]\b|日本語(必須|堪能|ビジネス)/i.test(text);
   const enOk = /english (only|ok|speaking)|no japanese|without japanese|japanese not required|英語/i.test(text);
   if (needsJa && (o.japanese || 0) < 4) out.push(["warn", tx("Japanese likely required — your level is below N2", "日本語が必要な可能性 — あなたのレベルはN2未満")]);
-  else if (enOk) out.push(["good", tx("English-friendly role", "英語で働ける可能性")]);
-  if (job.visa) out.push(["good", tx("Visa sponsorship mentioned", "ビザ支援の記載あり")]);
-  else if (o.visaStatus === "need_sponsorship") out.push(["warn", tx("Visa support not stated — ask the employer", "ビザ支援の記載なし — 確認を")]);
+  else if (enOk) out.push(["good", tx("English may be usable in this role — confirm the working-language requirement in the listing", "英語で働ける可能性")]);
+  const visaStatus = job.visaStatus || (job.visa ? "yes" : "unknown");
+  if (visaStatus === "yes") out.push(["good", tx("Visa sponsorship explicitly mentioned — confirm for this role", "ビザ支援の明記あり — この職種で利用可能か確認")]);
+  else if (visaStatus === "no") out.push(["warn", tx("The listing says visa sponsorship is not available", "求人にビザ支援なしと記載")]);
+  else if (o.visaStatus === "need_sponsorship") out.push(["warn", tx("Visa support is not stated — ask the employer", "ビザ支援の記載なし — 雇用主に確認")]);
   if (job.remote) out.push(["good", tx("Remote possible", "リモート可")]);
   return out;
 }
@@ -2117,9 +2342,9 @@ function jobFilterState() { if (!STATE._jf) STATE._jf = { visa: false, noJa: fal
 function filteredJobs(jobs) {
   const f = jobFilterState();
   return jobs.filter(j => {
-    if (f.visa && !j.visa) return false;
+    if (f.visa && (j.visaStatus || (j.visa ? "yes" : "unknown")) !== "yes") return false;
     if (f.remote && !j.remote) return false;
-    if (f.noJa && jobFlags(j).some(x => x[0] === "warn" && /Japanese|日本語/.test(x[1]))) return false;
+    if (f.noJa && (j.japaneseRequirement || detectJapaneseRequirement(`${j.title || ""} ${j.description || ""}`)) !== "not_required") return false;
     if (f.min && (j.matchScore || 0) < f.min) return false;
     return true;
   });
@@ -2282,7 +2507,7 @@ function wireBoost() {
   $$("[data-report]").forEach(b => b.addEventListener("click", () => {
     if (!STATE.reported) STATE.reported = {};
     STATE.reported[b.dataset.report] = today(); persist(); render();
-    say(tx("Reported & hidden. Thanks!", "報告して非表示にしました"), 1);
+    say(tx("Hidden on this device. No report was sent to the provider.", "この端末で非表示にしました。提供元には報告を送信していません。"), 1);
   }));
   $$("[data-restore-links]").forEach(a => a.addEventListener("click", e => { e.preventDefault(); STATE.reported = {}; persist(); render(); }));
   $$("[data-fu-snooze]").forEach(b => b.addEventListener("click", () => {
@@ -2371,7 +2596,7 @@ function wireToolPanel(tool) {
       const r = atsCheck(jd);
       $("atsOut").innerHTML = `
         <div class="score-grid">
-          <div class="score-card"><div class="score-val">${r.score}</div><div class="score-lbl">ATS</div></div>
+          <div class="score-card"><div class="score-val">${r.score}</div><div class="score-lbl">${tx("Keyword fit", "キーワード適合")}</div></div>
           <div class="score-card"><div class="score-val">${r.kwS}</div><div class="score-lbl">${tx("Keywords", "キーワード")}</div></div>
         </div>
         <h3 style="margin-top:12px">${t("missing_kw")}</h3>
@@ -2437,9 +2662,9 @@ function wireToolPanel(tool) {
 function renderAts() {
   return `
   <h3>${t("ats_score")}</h3>
-  <p class="sub">${tx("Paste a job description to check keyword coverage against your resume.", "求人票を貼り付けて履歴書とのキーワード一致を確認。")}</p>
+  <p class="sub">${tx("Paste a job description to compare keywords with your resume. This is a simple on-device estimate, not a test by the employer’s actual ATS.", "求人票を貼り付けて履歴書とのキーワード一致を確認します。端末内の簡易的な目安であり、雇用主が使用するATSの実際の判定ではありません。")}</p>
   <textarea class="textarea" id="atsJd" rows="5" placeholder="${tx("Paste job description…", "求人票を貼り付け…")}"></textarea>
-  <button type="button" class="btn primary" id="atsGo" style="margin-top:10px">${tx("Analyze", "分析")}</button>
+  <button type="button" class="btn primary" id="atsGo" style="margin-top:10px">${tx("Check keywords", "キーワードを確認")}</button>
   <div id="atsOut" style="margin-top:12px"></div>`;
 }
 
@@ -2959,22 +3184,35 @@ function wireLanding() {
 }
 
 async function handleFile(f) {
+  if (!f) return;
+  if (f.size > 10 * 1024 * 1024) {
+    say(tx("Please use a resume file smaller than 10 MB.", "履歴書ファイルは10 MB未満にしてください。"), 0);
+    return;
+  }
   say(t("reading"), 1);
   try {
-    // Keep original file for one-tap download when applying
+    const meta = { name: f.name || "resume.pdf", type: f.type || "application/pdf", size: f.size, stored: false };
     try {
-      if (f.size < 1800000) { // ~1.8MB limit for localStorage safety
-        const buf = await f.arrayBuffer();
-        const bytes = new Uint8Array(buf);
+      await storeResumeFile(f);
+      meta.stored = true;
+      delete STATE.cvFileB64;
+    } catch (storageError) {
+      // Fallback for older browsers with no IndexedDB support, limited to the previous safe size.
+      if (f.size < 1800000) {
+        const bytes = new Uint8Array(await f.arrayBuffer());
         let binary = "";
         for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-        STATE.cvFileMeta = { name: f.name || "resume.pdf", type: f.type || "application/pdf", size: f.size };
         STATE.cvFileB64 = btoa(binary);
+        meta.stored = true;
       } else {
-        STATE.cvFileMeta = { name: f.name || "resume.pdf", type: f.type || "application/pdf", size: f.size, tooLarge: true };
-        STATE.cvFileB64 = null;
+        delete STATE.cvFileB64;
+        await deleteStoredResume().catch(() => {});
+        say(tx("Resume text can still be analysed, but this browser could not store the original file. Keep your own copy.", "履歴書テキストは分析できますが、このブラウザでは元ファイルを保存できませんでした。元ファイルはご自身で保管してください。"), 0);
       }
-    } catch (_) { STATE.cvFileB64 = null; }
+    }
+    STATE.cvFileMeta = meta;
+    persist();
+
     let text = "";
     if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) text = await extractPdfText(f);
     else text = await f.text();
@@ -2990,7 +3228,6 @@ async function handleFile(f) {
     $("pasteModal")?.classList.remove("hidden");
   }
 }
-
 /* ========== PDF ========== */
 let pdfJsPromise = null;
 async function ensurePdfJs() {
@@ -3095,7 +3332,7 @@ function renderOnboarding() {
   } else {
     body = `
       <h2>${t("wizard_location")}</h2>
-      <p class="sub">${tx("Tokyo is the default focus for most foreigner-friendly roles.", "外国人歓迎の求人は東京が中心です。")}</p>
+      <p class="sub">${tx("Tokyo is the default search area. You can choose another location in your target settings.", "検索の初期設定は東京です。希望設定で別の勤務地を選べます。")}</p>
       <div class="chip-row">
         ${LOCATION_OPTS.map(loc =>
           `<button type="button" class="chip ${o.location === loc.id ? "on" : ""}" data-loc="${loc.id}">${tx(loc.en, loc.jp)}</button>`
@@ -3220,7 +3457,7 @@ function wireOnboarding() {
 /* ========== Next-to-do pointer (all pages) ========== */
 function getNextStep() {
   const o = STATE.onboarding || {};
-  const hasCV = !!(STATE.cvText || STATE.cvFileB64);
+  const hasCV = !!(STATE.cvText || STATE.cvFileMeta);
   const hasRoles = !!(o.desiredRole || (o.desiredRoles && o.desiredRoles.length));
   const hasWizard = !!(o.experience && o.japanese >= 1 && o.visaStatus);
   const jobs = STATE.jobs || [];
@@ -3267,8 +3504,8 @@ function getNextStep() {
     return {
       id: "search",
       icon: "🚀",
-      title: lang ? "次：簡単応募ボードを開く" : "Next: Open Easy Apply boards",
-      detail: lang ? "Easy Applyタブで履歴書アップロード対応サイトを開き、求人に応募。" : "Open Easy Apply boards, find a job, upload your CV.",
+      title: lang ? "次：日本の求人サイトを開く" : "Next: Open Japan job boards",
+      detail: lang ? "求人サイトタブから外部サイトを開き、各求人の応募手続きを行ってください。" : "Open Japan job boards, find a job, upload your CV.",
       cta: lang ? "求人へ" : "Go to Jobs",
       view: "jobs",
       tool: null,
@@ -3279,9 +3516,9 @@ function getNextStep() {
     return {
       id: "apply",
       icon: "✍️",
-      title: lang ? "次：1件応募する" : "Next: Apply to 1 job",
-      detail: lang ? "実求人カードの「今すぐ応募」か、Easy Applyボードで応募。" : "Use Apply now on a Live job card, or an Easy Apply board.",
-      cta: lang ? "応募する" : "Apply now",
+      title: lang ? "次：1件応募する" : "Next: Prepare one application",
+      detail: lang ? "求人カードから応募文を準備し、雇用主のサイトで送信。" : "Prepare an application from a Live job card, then submit it on the employer’s website.",
+      cta: lang ? "応募する" : "Prepare application",
       view: "jobs",
       tool: null,
       jobsTab: jobs.length ? "matches" : "easy"
@@ -3382,10 +3619,10 @@ function renderDashboard() {
 
   return `
   ${renderNextPointer(false)}
-  <!-- Hero DNA -->
+  <!-- Local resume and role-fit checklist -->
   <div class="card hero" style="margin-top:12px">
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <span class="step-badge">Career DNA</span>
+      <span class="step-badge">${tx("Resume & Role Fit", "履歴書・職種適合チェック")}</span>
       <span class="muted" style="font-size:11px">V${APP_VERSION}</span>
     </div>
     ${dna ? `
@@ -3400,6 +3637,7 @@ function renderDashboard() {
       <div class="score-card"><div class="score-val">${ready}</div><div class="score-lbl">${t("readiness")} %</div></div>
       <div class="score-card"><div class="score-val">${japan}</div><div class="score-lbl">${t("japan_fit")} %</div></div>
     </div>
+    <p class="sub" style="margin-top:8px">${tx("These scores are local rule-based guidance based on your resume text and selected roles. They are not AI results or a prediction of hiring success.", "スコアは履歴書テキストと希望職種に基づく端末内ルールの目安です。AIによる評価や採用成功の予測ではありません。")}</p>
     ${o.location ? `<p class="sub" style="margin-top:8px">${t("location_pref")}: <strong>${esc(o.location)}</strong></p>` : ""}
     ` : `
     <p class="sub" style="margin-top:12px">${tx("Complete the career target wizard to unlock your DNA.", "キャリア目標ウィザードを完了するとDNAが表示されます。")}</p>
@@ -3419,7 +3657,7 @@ function renderDashboard() {
       </div>
       <button type="button" class="btn secondary sm" data-go="jobs" style="margin-top:8px">${tx("Manage in Jobs tab", "求人タブで管理")}</button>
     ` : `
-      <p class="sub" style="margin-top:8px">${tx("Add foreigner-friendly companies from the Jobs → Company Directory tab.", "求人 → 企業ディレクトリから追加。")}</p>
+      <p class="sub" style="margin-top:8px">${tx("Add employer research leads from the Jobs → Company Directory tab.", "求人 → 企業ディレクトリから企業候補を追加できます。")}</p>
       <button type="button" class="btn secondary sm" data-go="jobs" style="margin-top:6px">${t("company_directory")}</button>
     `}
   </div>
@@ -3431,10 +3669,10 @@ function renderDashboard() {
   <div class="card" style="margin-top:12px">
     <div style="font-size:13px;font-weight:700;margin-bottom:8px">${tx("Your path", "あなたの流れ")}</div>
     <ol class="flow-steps">
-      <li class="${(STATE.cvText || STATE.cvFileB64) ? "done" : "todo"}"><span class="flow-n">1</span> ${tx("Upload CV", "履歴書アップロード")}</li>
+      <li class="${(STATE.cvText || STATE.cvFileMeta) ? "done" : "todo"}"><span class="flow-n">1</span> ${tx("Upload CV", "履歴書アップロード")}</li>
       <li class="${(STATE.onboarding?.desiredRole || (STATE.onboarding?.desiredRoles||[]).length) ? "done" : "todo"}"><span class="flow-n">2</span> ${tx("Select roles", "職種を選ぶ")}</li>
       <li class="${(STATE.onboarding?.experience && STATE.onboarding?.visaStatus) ? "done" : "todo"}"><span class="flow-n">3</span> ${tx("Set target (exp / visa / location)", "目標設定（経験・ビザ・勤務地）")}</li>
-      <li class="${((STATE.applications?.applied||[]).length > 0) ? "done" : "todo"}"><span class="flow-n">4</span> ${tx("Apply (Easy Apply or Live jobs)", "応募（簡単応募 or 実求人）")}</li>
+      <li class="${((STATE.applications?.applied||[]).length > 0) ? "done" : "todo"}"><span class="flow-n">4</span> ${tx("Prepare application (submit on employer site)", "応募準備（雇用主サイトで送信）")}</li>
       <li class="${((STATE.applications?.applied||[]).length >= 3) ? "done" : "todo"}"><span class="flow-n">5</span> ${tx("Track & follow up", "記録とフォローアップ")}</li>
     </ol>
   </div>
@@ -3444,7 +3682,7 @@ function renderDashboard() {
   <div class="action-grid">
     <button type="button" class="action-card" data-go="jobs">
       <div class="action-icon">🚀</div>
-      <div><div class="action-title">${tx("Find & apply", "求人・応募")}</div><div class="action-sub">${tx("Easy Apply · Live jobs", "簡単応募 · 実求人")}</div></div>
+      <div><div class="action-title">${tx("Find & apply", "求人・応募")}</div><div class="action-sub">${tx("Job boards · Prepare application", "求人サイト · 応募準備")}</div></div>
     </button>
     <button type="button" class="action-card" data-go="tracker">
       <div class="action-icon">🗂</div>
@@ -3452,7 +3690,7 @@ function renderDashboard() {
     </button>
     <button type="button" class="action-card" data-go="tools" data-tool="ats">
       <div class="action-icon">📄</div>
-      <div><div class="action-title">${t("improve_resume")}</div><div class="action-sub">ATS · Rewrite</div></div>
+      <div><div class="action-title">${t("improve_resume")}</div><div class="action-sub">Keyword check · Rewrite</div></div>
     </button>
   </div>
 
@@ -3482,7 +3720,7 @@ function renderDashboard() {
 function nextActionText() {
   const o = STATE.onboarding || {};
   const s = STATE.scores || {};
-  if ((s.resume || 0) < 55) return tx("Improve resume with ATS tool", "ATSツールで履歴書を改善");
+  if ((s.resume || 0) < 55) return tx("Use the resume keyword check", "履歴書のキーワード照合を確認");
   if ((o.japanese || 0) < 3) return tx("Plan Japanese study toward N3", "日本語N3に向けた学習計画");
   if (!(STATE.targetCompanies || []).length) return tx("Add 3 target companies from the directory", "企業ディレクトリから3社追加");
   if (!(STATE.jobs || []).length) return tx("Search jobs on Japan boards", "日本の求人ボードで検索");
@@ -3654,9 +3892,25 @@ function init() {
   }
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    const hadController = !!navigator.serviceWorker.controller;
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || refreshing) return;
+      const accept = window.confirm(tx(
+        "A new FindJob Now version is ready. Reload this page now?",
+        "FindJob Nowの新しいバージョンが利用できます。今すぐページを再読み込みしますか？"
+      ));
+      if (accept) {
+        refreshing = true;
+        location.reload();
+      } else {
+        say(tx("Update ready. Reload this page when convenient.", "更新準備完了。都合のよいときに再読み込みしてください。"), 1);
+      }
+    });
+    navigator.serviceWorker.register("./sw.js").then(reg => reg.update()).catch(() => {});
   }
 
+  migrateLegacyResumeToIndexedDB().catch(() => {});
   render();
 }
 
