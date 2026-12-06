@@ -737,3 +737,12 @@ body.no-nav .app-footer {
 }
 .flow-steps li.done .flow-n { background: rgba(74,222,128,0.2); border-color: var(--ok); color: var(--ok); }
 .flow-steps li.todo .flow-n { background: var(--ac); color: #0a0a0a; border-color: var(--ac); }
+
+
+/* V9.3.0 */
+.privacy-line { text-align: center; font-size: 11px; color: var(--mu); padding: 2px 12px 0; }
+.sheet-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 1000; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { background: var(--card); color: inherit; width: 100%; max-width: 520px; max-height: 90vh; overflow-y: auto; border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border: 1px solid var(--bd); color: var(--tx); }
+.sheet-title { font-size: 16px; font-weight: 800; }
+.chk { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; font-size: 13px; line-height: 1.4; min-height: 44px; }
+.chk input { width: 22px; height: 22px; flex: none; margin-top: 1px; }

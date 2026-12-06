@@ -1,6 +1,9 @@
-# FindJob Now V9.2.0
+# FindJob Now V9.3.0
 
 ## Release focus
+V9.3.0 adds a post-tap application checklist, visible CV-saved status, Quick start, Select All / Clear controls, a Broaden-search card and a verify-first banner. See CHANGELOG-V9.3.0.md.
+
+V9.2.0 baseline (still applies):
 This release makes the app's promises match what it actually does.
 
 - **Prepare application** replaces misleading automatic-application wording. It copies a note when clipboard access is allowed and opens the listing; the applicant must complete and submit the employer's form.
@@ -24,6 +27,6 @@ This release makes the app's promises match what it actually does.
 ## Deploy
 Replace the files in the existing GitHub Pages site with the contents of this ZIP. Then reopen the website and hard-refresh it. On an installed iPhone PWA, close and reopen the app; accept the update prompt when it appears.
 
-The service-worker cache is versioned `fj-v9.2.0`.
+The service-worker cache is versioned `fj-v9.3.0`.
 
 Copyright © 2026 Rafat Kotaki.

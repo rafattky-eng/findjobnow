@@ -1,6 +1,6 @@
-// FindJob Now V9.2.0 — single-file bundle (IndexedDB CV storage, honest job status, tracker)
+// FindJob Now V9.3.0 — single-file bundle (IndexedDB CV storage, honest job status, tracker)
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "9.2.0";
+const APP_VERSION = "9.3.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1323,19 +1323,64 @@ function markJobApplied(job) {
   say(tx("Marked as applied", "応募済みに記録しました"), 1);
 }
 
+
+/* ---------- V9.3.0: application checklist sheet ---------- */
+function closeApplySheet() { document.getElementById("applySheet")?.remove(); }
+function showApplySheet(job, copied) {
+  closeApplySheet();
+  const lang = STATE.settings?.lang === "jp" ? "jp" : "en";
+  const role = job?.title || "";
+  const company = job?.company || "";
+  const note = buildApplicationNote(lang, role, company, STATE.profile?.name || "");
+  const url = safeUrl(job.url);
+  const hasCV = !!STATE.cvFileMeta;
+  const el = document.createElement("div");
+  el.id = "applySheet";
+  el.className = "sheet-back";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-modal", "true");
+  el.innerHTML = `
+  <div class="sheet">
+    <div class="sheet-title">📋 ${tx("Prepare application", "応募準備")}</div>
+    <p class="sub" style="margin:2px 0 8px"><strong>${esc(role)}</strong>${company ? " · " + esc(company) : ""}</p>
+    <p class="sub" style="margin:0 0 8px">${copied
+      ? tx("Your note is copied. Go through these steps on the employer’s page. Nothing has been sent.", "応募文をコピーしました。雇用主のページで次の手順を行ってください。まだ何も送信されていません。")
+      : tx("Clipboard access was not available. Copy the note below yourself. Nothing has been sent.", "クリップボードを利用できませんでした。下の応募文を手動でコピーしてください。まだ何も送信されていません。")}</p>
+    <label class="chk"><input type="checkbox"> <span>${tx("1. Paste the note into the employer’s form or message", "1. 応募文を雇用主のフォームまたはメッセージに貼り付ける")}</span></label>
+    <label class="chk"><input type="checkbox"> <span>${tx("2. Upload your CV (from Files / Downloads)", "2. 履歴書をアップロード（ファイル／ダウンロードから）")}</span></label>
+    <label class="chk"><input type="checkbox"> <span>${tx("3. Submit the employer’s form yourself", "3. 雇用主のフォームをご自身で送信する")}</span></label>
+    <label class="chk"><input type="checkbox"> <span>${tx("4. Come back and tap “Mark applied”", "4. 戻って「応募済みにする」を押す")}</span></label>
+    <textarea class="input" id="applyNoteBox" rows="5" readonly style="margin-top:8px;font-size:13px">${esc(note)}</textarea>
+    <div class="btn-row" style="margin-top:8px;gap:6px">
+      <button type="button" class="btn secondary sm" style="flex:1" id="sheetCopy">📋 ${tx("Copy note", "応募文をコピー")}</button>
+      <button type="button" class="btn secondary sm" style="flex:1" id="sheetCV" ${hasCV ? "" : "disabled"}>📄 ${tx("Download CV", "履歴書を保存")}</button>
+    </div>
+    <div class="btn-row" style="margin-top:6px;gap:6px">
+      ${url && url !== "#" ? `<a class="btn ghost sm" style="flex:1;text-decoration:none;text-align:center" href="${esc(url)}" target="_blank" rel="noopener noreferrer">🔗 ${tx("Open vacancy", "求人ページを開く")}</a>` : ""}
+      <button type="button" class="btn primary sm" style="flex:1" id="sheetApplied">✅ ${tx("Mark applied", "応募済みにする")}</button>
+    </div>
+    ${hasCV ? "" : `<p class="sub" style="margin-top:6px">${tx("No CV saved yet. Upload one from the Home screen to download it here.", "履歴書が未保存です。ホーム画面でアップロードするとここから保存できます。")}</p>`}
+    <button type="button" class="btn ghost sm" id="sheetClose" style="margin-top:8px;width:100%">${tx("Close", "閉じる")}</button>
+  </div>`;
+  document.body.appendChild(el);
+  el.addEventListener("click", e => { if (e.target === el) closeApplySheet(); });
+  document.getElementById("sheetClose").addEventListener("click", closeApplySheet);
+  document.getElementById("sheetCV").addEventListener("click", () => downloadMyCV());
+  document.getElementById("sheetCopy").addEventListener("click", async () => {
+    const ok = navigator.clipboard?.writeText ? await navigator.clipboard.writeText(note).then(() => true).catch(() => false) : false;
+    if (!ok) { const box = document.getElementById("applyNoteBox"); box?.focus(); box?.select(); }
+    say(ok ? tx("Note copied", "応募文をコピーしました") : tx("Press and hold the text, then choose Copy", "テキストを長押ししてコピーしてください"), ok ? 1 : 0);
+  });
+  document.getElementById("sheetApplied").addEventListener("click", () => { markJobApplied(job); closeApplySheet(); });
+}
+
 function applyNowFlow(job) {
   if (!job) return;
   const url = safeUrl(job.url);
   // Open during the original tap so iOS Safari is less likely to block the new tab.
   if (url && url !== "#") window.open(url, "_blank", "noopener,noreferrer");
   copyApplicationNoteForJob(job).then(copied => {
-    if (!copied) {
-      STATE._jobsTab = "easy";
-      render();
-    }
-    say(copied
-      ? tx("Note copied. Complete the application on the employer page. If no new tab appeared, open the vacancy from this card.", "応募文をコピーしました。雇用主のページで応募を完了してください。新しいタブが開かない場合は、このカードから求人を開いてください。")
-      : tx("Clipboard unavailable. Your note is ready in the Job boards tab. Open the vacancy page from this card.", "クリップボードを利用できません。応募文は求人サイトタブに準備しました。このカードから求人ページを開いてください。"), copied ? 1 : 0);
+    showApplySheet(job, copied);
   });
 }
 function renderJobCard(job) {
@@ -1483,6 +1528,19 @@ function wireJobs() {
     });
   });
   $$("[data-dl-cv]").forEach(btn => btn.addEventListener("click", () => downloadMyCV()));
+  $("btnDismissVerify")?.addEventListener("click", () => {
+    STATE.settings = STATE.settings || {};
+    STATE.settings.verifyBannerDismissed = true;
+    persist(); render();
+  });
+  $("btnClearFilters")?.addEventListener("click", () => {
+    STATE._jf = { visa: false, noJa: false, remote: false, min: 0 };
+    render();
+  });
+  $("btnAllFilters")?.addEventListener("click", () => {
+    STATE._jf = { visa: true, noJa: true, remote: true, min: 60 };
+    render();
+  });
   $$("[data-save-job]").forEach(btn => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.saveJob;
@@ -1907,6 +1965,45 @@ function liveInfoLine() {
     <p class="sub" style="margin:5px 0 0">${tx("Board search links are separate from public-feed results.", "求人サイトの検索リンクは、公開フィードの結果とは別です。")}</p>
   </div>`;
 }
+
+/* ---------- V9.3.0: CV status, verify banner, broaden search ---------- */
+function renderCvStatus() {
+  const m = STATE.cvFileMeta;
+  if (m && m.stored !== false) {
+    return `<div class="card" style="margin-bottom:12px;padding:10px 12px">
+      <div style="font-size:13px;font-weight:700">📄 ${tx("CV saved on this device", "履歴書をこの端末に保存済み")}</div>
+      <p class="sub" style="margin:2px 0 6px">${esc(m.name || "resume")} · ${tx("You can download it from any job card (My CV).", "各求人カードの「履歴書」から保存できます。")}</p>
+      <button type="button" class="btn ghost sm" data-dl-cv>📄 ${tx("Download my CV", "履歴書を保存")}</button>
+    </div>`;
+  }
+  return `<div class="card" style="margin-bottom:12px;padding:10px 12px">
+    <div style="font-size:13px;font-weight:700">📄 ${tx("No CV saved yet", "履歴書は未保存です")}</div>
+    <p class="sub" style="margin:2px 0 0">${tx("Upload your CV once from Start over / Home. It stays on this device.", "ホームから一度アップロードすると、この端末内に保存されます。")}</p>
+  </div>`;
+}
+function renderVerifyBanner() {
+  if (STATE.settings?.verifyBannerDismissed) return "";
+  return `<div class="card accent" style="margin:10px 0;padding:10px 12px;display:flex;gap:8px;align-items:flex-start">
+    <span aria-hidden="true">ℹ️</span>
+    <div style="flex:1;font-size:12px">${tx("Results are from public feeds. Always verify the vacancy on the employer’s page.", "結果は公開フィードからのものです。必ず雇用主のページで求人を確認してください。")}</div>
+    <button type="button" class="btn ghost sm" id="btnDismissVerify" aria-label="${tx("Dismiss", "閉じる")}" style="min-height:28px">✕</button>
+  </div>`;
+}
+function renderBroadenCard(role, count) {
+  const enc = encodeURIComponent(role || "jobs");
+  const ids = ["careercross", "daijob", "gaijinpot"];
+  const links = ids.map(id => JAPAN_BOARDS.find(b => b.id === id)).filter(Boolean)
+    .map(b => `<a class="chip" href="${esc(safeUrl(b.q + enc))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">${esc(b.name)}</a>`).join("");
+  return `<div class="card accent" style="margin-top:12px">
+    <div style="font-size:13px;font-weight:700">🔭 ${tx("Broaden your search", "検索範囲を広げる")}</div>
+    <p class="sub" style="margin:2px 0 6px">${count === 0
+      ? tx(`No Japan-eligible feed results for “${role}”. These open each site’s own search with your role filled in.`, `「${role}」の公開フィード結果はありません。各サイトの検索ページを開きます。`)
+      : tx(`Only ${count} feed result${count === 1 ? "" : "s"}. These open each site’s own search with your role filled in.`, `フィード結果は${count}件のみです。各サイトの検索ページを開きます。`)}</p>
+    <div class="chip-row">${links}</div>
+    <p class="sub" style="margin:4px 0 0;font-size:11px">${tx("Search pages are not vacancy records. Check each listing yourself.", "検索ページは求人情報ではありません。各求人はご自身で確認してください。")}</p>
+  </div>`;
+}
+
 function renderMatchesTab() {
   const roles = getSearchRoles();
   const all = (STATE.jobs || []).filter(j => j.source !== "Seed" && !(STATE.reportedJobs || {})[j.id]);
@@ -1921,6 +2018,7 @@ function renderMatchesTab() {
     : `<div class="chip-row">${searchButtons(active, true)}</div>`;
 
   return `
+  ${renderCvStatus()}
   <div class="card" style="margin-bottom:12px">
     <div style="font-size:12px;font-weight:700;color:var(--mu);margin-bottom:6px">${tx("Your target roles", "希望職種")}</div>
     ${renderRolePicker(true)}
@@ -1937,11 +2035,13 @@ function renderMatchesTab() {
     <button type="button" class="btn primary" id="btnSearchJobs" ${STATE._liveBusy ? "disabled" : ""}>${STATE._liveBusy ? tx("Searching…", "検索中…") : tx("Refresh live matches", "ライブマッチを更新")}</button>
   </div>
   ${liveInfoLine()}
+  ${renderVerifyBanner()}
   ${renderJobFilters()}
   ${list.length ? `
     <p class="sub" style="margin:10px 0 6px">${tx("Results returned by connected public feeds — check each employer page", "接続した公開フィードの結果 — 各雇用主のページで確認してください")} · ${list.length}${list.length !== byRole.length ? "/" + byRole.length : ""}</p>
-    ${list.map(renderJobCard).join("")}`
-  : `<div class="card" style="text-align:center;padding:20px">
+    ${list.map(renderJobCard).join("")}
+    ${!STATE._liveBusy && list.length < 3 ? renderBroadenCard(active, list.length) : ""}`
+  : `${!STATE._liveBusy ? renderBroadenCard(active, 0) : ""}<div class="card" style="text-align:center;padding:20px">
       <p class="muted">${byRole.length ? tx("No jobs match the current filters. Try broadening the filters.", "現在の条件に一致する求人はありません。条件を広げてください。") : tx("No Japan-eligible results matched these roles in the connected feeds. This does not mean there are no Japan vacancies.", "接続済みフィードでは条件に合う日本対象の求人がありませんでした。日本に求人がないという意味ではありません。")}</p>
       <p class="sub" style="margin-top:8px">${tx("Try related titles or search Japan job boards directly below. Search links are not counted as vacancy listings.", "関連職種で検索するか、下の日本求人サイトを直接検索してください。検索リンクは求人件数に含みません。")}</p>
       <div class="chip-row">${searchButtons(active, true)}</div>
@@ -2357,6 +2457,8 @@ function renderJobFilters() {
     ${chip("noJa", "🇬🇧 " + tx("No Japanese needed", "日本語不要"), f.noJa)}
     ${chip("remote", "🏠 " + tx("Remote", "リモート"), f.remote)}
     ${chip("min", "⭐ 60%+", f.min === 60)}
+    <button type="button" class="chip" id="btnAllFilters">${tx("All", "すべて")}</button>
+    <button type="button" class="chip" id="btnClearFilters">${tx("Clear", "クリア")}</button>
   </div>`;
 }
 function renderJobFlags(job) {
@@ -3212,6 +3314,7 @@ async function handleFile(f) {
     }
     STATE.cvFileMeta = meta;
     persist();
+    if (meta.stored) say(tx("CV saved on this device. Download it from any job card.", "履歴書をこの端末に保存しました。各求人カードから保存できます。"), 1);
 
     let text = "";
     if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) text = await extractPdfText(f);
@@ -3294,7 +3397,9 @@ function renderOnboarding() {
         <button type="button" class="btn secondary" id="btnSelectAllRoles" style="flex:1">${tx("Select All", "すべて選択")}</button>
         <button type="button" class="btn ghost" id="btnClearRoles" style="flex:1">${tx("Clear", "クリア")}</button>
       </div>
-      <p class="sub" style="margin-top:8px">${tx("Selected:", "選択中:")} <strong id="roleCount">${selected.length || 0}</strong></p>`;
+      <p class="sub" style="margin-top:8px">${tx("Selected:", "選択中:")} <strong id="roleCount">${selected.length || 0}</strong></p>
+      <button type="button" class="btn secondary" id="btnQuickStart" style="width:100%;margin-top:6px">⚡ ${tx("Quick start: show jobs now", "クイックスタート：今すぐ求人を見る")}</button>
+      <p class="sub" style="margin-top:4px;font-size:11px">${tx("Skips the other questions. You can add visa and Japanese level later to refine results.", "他の質問を省略します。ビザや日本語レベルは後から追加できます。")}</p>`;
   } else if (ws === 2) {
     body = `
       <h2>${t("wizard_industry")}</h2>
@@ -3302,6 +3407,10 @@ function renderOnboarding() {
         ${INDUSTRIES.map(ind =>
           `<button type="button" class="chip ${(o.desiredIndustries || []).includes(ind) ? "on" : ""}" data-ind="${esc(ind)}">${esc(ind)}</button>`
         ).join("")}
+      </div>
+      <div class="btn-row" style="margin-top:8px;gap:8px">
+        <button type="button" class="btn secondary" id="btnSelectAllInd" style="flex:1">${tx("Select All", "すべて選択")}</button>
+        <button type="button" class="btn ghost" id="btnClearInd" style="flex:1">${tx("Clear", "クリア")}</button>
       </div>
       <p class="sub" style="margin-top:8px">${tx("Tap to select one or more.", "複数選択できます。")} ${tx("Selected:", "選択中:")} <strong>${(o.desiredIndustries || []).length}</strong></p>`;
   } else if (ws === 3) {
@@ -3400,6 +3509,30 @@ function wireOnboarding() {
     STATE.targetJobs.industries = list;
     persist(); render();
   }));
+  $("btnSelectAllInd")?.addEventListener("click", () => {
+    o.desiredIndustries = [...INDUSTRIES];
+    o.desiredIndustry = o.desiredIndustries.join(" / ");
+    STATE.targetJobs.industries = o.desiredIndustries;
+    persist(); render();
+  });
+  $("btnClearInd")?.addEventListener("click", () => {
+    o.desiredIndustries = [];
+    o.desiredIndustry = "";
+    STATE.targetJobs.industries = [];
+    persist(); render();
+  });
+  $("btnQuickStart")?.addEventListener("click", () => {
+    let roles = Array.isArray(o.desiredRoles) ? o.desiredRoles.filter(Boolean) : [];
+    const typed = ($("wRole")?.value || "").trim();
+    if (typed) { const parts = typed.split(/[,/|]+/).map(x => x.trim()).filter(Boolean); if (parts.length) roles = parts; }
+    if (!roles.length) { say(t("pick_role"), 0); return; }
+    o.desiredRoles = roles; o.desiredRole = roles[0];
+    STATE.targetJobs.titles = roles.slice(0, 5);
+    if (!o.location) o.location = "Tokyo";
+    o.wizardStep = 3; // “Continue” later resumes at experience; visa and Japanese level are never guessed
+    persist();
+    finalizeWizard();
+  });
   $$("[data-exp]").forEach(b => b.addEventListener("click", () => {
     o.experience = b.dataset.exp;
     persist(); render();
@@ -3769,6 +3902,8 @@ function render() {
     backButton.title = STATE.settings.lang === "jp" ? "戻る" : "Back";
   }
   $("btnJp")?.classList.toggle("active", STATE.settings.lang === "jp");
+  const pl = $("privacyLine");
+  if (pl) pl.textContent = STATE.settings.lang === "jp" ? "🔒 アカウント不要 · 履歴書はこの端末内に保存" : "🔒 No account · CV stored on this device";
 
   if (v === "landing" || (v === "onboarding" && STATE.onboarding?.step === 1 && !STATE.profile && !STATE.cvText)) {
     main.innerHTML = renderLanding();
