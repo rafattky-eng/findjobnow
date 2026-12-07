@@ -874,3 +874,39 @@ details > summary { list-style: revert; }
   .next-engine .next-cta { width: 100%; min-height: 48px; }
   .funnel-n { font-size: 16px; }
 }
+
+/* ========== V9.7.1 Job recommendations ========== */
+.rec-card { border-color: rgba(244,180,0,0.35); }
+.rec-tier { margin-top: 12px; }
+.rec-tier-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  border-left: 3px solid var(--ac);
+  background: rgba(255,255,255,0.04);
+  border-radius: 0 10px 10px 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.rec-list { display: flex; flex-direction: column; gap: 8px; }
+.rec-item {
+  padding: 10px 12px;
+  background: var(--card2);
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+}
+.rec-title {
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.rec-boards { gap: 6px; }
+.board-chip {
+  font-size: 11px !important;
+  padding: 4px 10px !important;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none !important;
+}

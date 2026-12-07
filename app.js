@@ -1,6 +1,6 @@
-// FindJob Now V9.7.0 — guided UX: Next Step engine, Apply Wizard, trust badges, clearer dashboard — smarter notes, dynamic interview prep, stronger Japan-board path, CSP-ready
+// FindJob Now V9.7.1 — resume-based High/Medium/Low job recommendations + stronger Japan apply path — guided UX: Next Step engine, Apply Wizard, trust badges, clearer dashboard — smarter notes, dynamic interview prep, stronger Japan-board path, CSP-ready
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "9.7.0";
+const APP_VERSION = "9.7.1";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -942,6 +942,163 @@ function buildTargetDNA(ana) {
 }
 
 /** V7 scoring weights */
+
+/* ---------- Resume → Japan job recommendations (High / Medium / Low) ---------- */
+/* Honest model: we do not invent vacancies. We recommend searchable role titles
+   matched to the resume, each linked to real Japan job-board search pages. */
+
+const JP_BOARD_SEARCH = [
+  { id: "gaijinpot", name: "GaijinPot", q: "https://jobs.gaijinpot.com/en/job?keywords=" },
+  { id: "careercross", name: "CareerCross", q: "https://www.careercross.com/en/job-search?keywords=" },
+  { id: "daijob", name: "Daijob", q: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=" },
+  { id: "jobsinjapan", name: "Jobs in Japan", q: "https://jobsinjapan.com/?s=" },
+  { id: "linkedin", name: "LinkedIn Japan", q: "https://www.linkedin.com/jobs/search/?location=Japan&keywords=" },
+  { id: "indeed", name: "Indeed Japan", q: "https://jp.indeed.com/jobs?q=" }
+];
+
+// Role catalog: keyword patterns from resume → recommended Japan-searchable titles
+const ROLE_CATALOG = [
+  // High-fit patterns (strong skill overlap typical for foreigners in Japan)
+  { keys: /customer success|client success|account manag|cs manager|retention/i, high: ["Customer Success Manager", "Customer Success Specialist", "Account Manager (SaaS)", "Client Success Associate", "Customer Support Lead", "Onboarding Specialist", "Technical Account Manager", "Customer Experience Manager", "Renewals Manager", "Implementation Specialist"], med: ["Sales Support Specialist", "Business Operations Coordinator", "CRM Administrator", "Support Engineer (Customer-facing)", "Partner Success Manager"], low: ["Inside Sales Representative", "Call Center Supervisor", "Office Administrator", "Reception / Front Desk", "General Affairs Assistant"] },
+  { keys: /sales|business development|bd\b|account executive|hunter|closer/i, high: ["Sales Representative (English)", "Business Development Representative", "Account Executive", "Sales Manager", "Enterprise Sales", "Inside Sales (B2B)", "Channel Sales Manager", "Partnership Manager", "Key Account Manager", "SDR / BDR"], med: ["Sales Coordinator", "Pre-Sales Consultant", "Sales Operations Analyst", "Retail Store Manager", "Field Sales"], low: ["Telemarketing", "Door-to-door Sales", "Commission-only Sales", "Event Promoter", "Cashier"] },
+  { keys: /marketing|content|seo|sem|social media|campaign|brand|growth marketing/i, high: ["Digital Marketing Specialist", "Content Marketing Manager", "SEO Specialist", "Social Media Manager", "Growth Marketing Manager", "Marketing Coordinator", "Performance Marketing Specialist", "Brand Manager", "Product Marketing Manager", "Email Marketing Specialist"], med: ["Marketing Assistant", "Campaign Coordinator", "Community Manager", "Copywriter (English)", "Event Marketing Coordinator"], low: ["Flyer Distribution", "Street Promoter", "Unpaid Internship Marketing", "General Office Clerk", "Data Entry"] },
+  { keys: /software|developer|engineer|frontend|backend|full.?stack|react|python|java|typescript|node/i, high: ["Software Engineer", "Full Stack Developer", "Frontend Engineer", "Backend Engineer", "Mobile Engineer", "DevOps Engineer", "QA Engineer", "SRE", "Platform Engineer", "Engineering Manager"], med: ["Technical Support Engineer", "IT Support Specialist", "Systems Administrator", "Data Analyst", "Scrum Master"], low: ["Help Desk (L1 only)", "Manual Tester (no automation)", "IT Intern", "Hardware Assembly", "Cable Technician"] },
+  { keys: /project manager|scrum|agile|pmo|program manager|delivery manager/i, high: ["Project Manager", "Technical Project Manager", "Agile Project Manager", "Scrum Master", "Delivery Manager", "Program Manager", "PMO Analyst", "Implementation Project Manager", "IT Project Coordinator", "Product Delivery Lead"], med: ["Business Analyst", "Operations Project Lead", "Change Manager", "Vendor Manager", "Process Improvement Specialist"], low: ["Administrative Assistant", "Meeting Scheduler only", "Document Controller", "Reception", "General Coordinator"] },
+  { keys: /hospitality|hotel|guest|front desk|fnb|f&b|restaurant|concierge|resort/i, high: ["Hotel Front Desk (English)", "Guest Relations Officer", "Hotel Operations Supervisor", "Restaurant Manager", "Concierge", "Duty Manager", "Food & Beverage Supervisor", "Reservations Agent", "Guest Experience Manager", "Banquet Coordinator"], med: ["Hotel Sales Coordinator", "Housekeeping Supervisor", "Event Coordinator", "Tour Desk Staff", "Spa Reception"], low: ["Room Attendant only", "Dishwasher", "Bellhop only", "Night Auditor (no English path)", "Kitchen Helper"] },
+  { keys: /travel|tour|tourism|ota|tour guide|airline|flight attendant|ticketing/i, high: ["Travel Consultant", "Tour Coordinator", "Travel Product Specialist", "Airline Ground Staff", "Ticketing Agent", "Tour Guide (English)", "OTA Operations Specialist", "Travel Sales Consultant", "Destination Specialist", "Group Tour Coordinator"], med: ["Travel Agency Staff", "Visa Support Desk", "Customer Support (Travel)", "Operations Assistant (Tourism)", "Reservation Clerk"], low: ["Luggage Handler only", "Airport Cleaner", "Unpaid Tour Assistant", "Flyer Handout", "Seasonal Event Staff only"] },
+  { keys: /hr|recruit|talent|people ops|hiring|sourcer|recruiter/i, high: ["Recruiter", "Talent Acquisition Specialist", "HR Generalist", "HR Coordinator", "Technical Recruiter", "People Operations Specialist", "HR Business Partner", "Sourcing Specialist", "Recruitment Consultant", "Onboarding Specialist (HR)"], med: ["HR Assistant", "Payroll Assistant", "Training Coordinator", "Employee Relations Associate", "HRIS Administrator"], low: ["Office Receptionist only", "Filing Clerk", "Temp Dispatch Admin", "Event Staff", "Survey Caller"] },
+  { keys: /finance|accounting|bookkeep|controller|fp&a|audit|tax/i, high: ["Accountant", "Financial Analyst", "FP&A Analyst", "Staff Accountant", "Accounts Payable / Receivable", "Management Accountant", "Audit Associate", "Finance Manager", "Treasury Analyst", "Tax Associate"], med: ["Bookkeeper", "Billing Specialist", "Finance Coordinator", "Credit Analyst", "Payroll Specialist"], low: ["Cash Counter", "Invoice Scanner only", "Unskilled Admin", "Reception", "Data Entry Clerk"] },
+  { keys: /teacher|instructor|eikaiwa|english teacher|esl|efl|tutor|education/i, high: ["English Teacher (Eikaiwa)", "ALT / Assistant Language Teacher", "Corporate English Trainer", "IELTS / TOEFL Instructor", "Private Tutor (English)", "Curriculum Developer (English)", "Online English Teacher", "Kindergarten English Teacher", "Business English Trainer", "Academic Advisor"], med: ["Teaching Assistant", "School Administrator", "Education Coordinator", "Student Support Staff", "Test Prep Coach"], low: ["Unpaid Teaching Intern", "Babysitter only", "School Cleaner", "Cafeteria Staff", "Crossing Guard"] },
+  { keys: /design|ui|ux|figma|graphic|product design|visual design/i, high: ["UI/UX Designer", "Product Designer", "Graphic Designer", "Visual Designer", "Interaction Designer", "Design System Designer", "Web Designer", "Brand Designer", "Motion Designer", "UX Researcher"], med: ["Design Intern (paid)", "Presentation Designer", "Marketing Designer", "Illustrator", "Production Designer"], low: ["Print Shop Operator", "Sign Maker only", "Unpaid Design Intern", "Photo Booth Staff", "Flyer Folder"] },
+  { keys: /data|analyst|sql|tableau|power bi|analytics|business intelligence/i, high: ["Data Analyst", "Business Analyst", "BI Analyst", "Data Engineer", "Analytics Engineer", "Marketing Analyst", "Product Analyst", "Operations Analyst", "Reporting Analyst", "Insights Analyst"], med: ["Junior Data Analyst", "Excel Specialist", "Reporting Coordinator", "CRM Data Specialist", "Research Assistant"], low: ["Data Entry Clerk", "Survey Coder", "Filing", "Scanner Operator", "Reception"] },
+  { keys: /operations|ops|logistics|supply chain|vendor|process improvement|warehouse/i, high: ["Operations Manager", "Operations Coordinator", "Supply Chain Coordinator", "Logistics Specialist", "Process Improvement Analyst", "Vendor Manager", "Operations Analyst", "Fulfillment Manager", "Inventory Controller", "Business Operations Manager"], med: ["Ops Assistant", "Warehouse Supervisor", "Procurement Assistant", "Shipping Coordinator", "Quality Control Staff"], low: ["Picker / Packer only", "Loader", "Janitor", "Security Guard", "Unskilled Labor"] },
+  { keys: /translator|interpreter|localization|bilingual|japanese.?english/i, high: ["Translator (EN/JP)", "Interpreter", "Localization Specialist", "Bilingual Customer Support", "Bilingual Coordinator", "Localization Project Manager", "Bilingual Sales Support", "Document Translator", "Conference Interpreter", "Content Localizer"], med: ["Bilingual Admin", "Language Checker", "Subtitle Editor", "Bilingual Reception", "Language School Staff"], low: ["Unpaid Translation Intern", "Flyer Translator only", "Casual Interpreter", "Street Survey", "Event Helper"] },
+  { keys: /nurse|care|caregiver|介護|healthcare|medical|clinic/i, high: ["Care Worker", "Caregiver", "Nurse (if licensed)", "Clinic Reception (English)", "Healthcare Coordinator", "Medical Interpreter", "Patient Support Staff", "Elder Care Specialist", "Home Care Worker", "Healthcare Admin"], med: ["Care Assistant", "Hospital Guide", "Medical Billing", "Pharmacy Assistant", "Health Check Staff"], low: ["Facility Cleaner", "Meal Delivery only", "Unskilled Helper", "Laundry Staff", "Driver only"] }
+];
+
+const DEFAULT_HIGH = [
+  "Customer Success Specialist", "English Teacher (Eikaiwa)", "Sales Representative (English)",
+  "Hotel Front Desk (English)", "Marketing Coordinator", "Recruitment Consultant",
+  "Business Development Representative", "Project Coordinator", "Bilingual Customer Support",
+  "Operations Coordinator", "Travel Consultant", "Account Manager"
+];
+const DEFAULT_MED = [
+  "Office Administrator", "HR Assistant", "Sales Support", "Content Writer (English)",
+  "Event Coordinator", "Data Entry Specialist", "Reception (English-friendly)",
+  "Logistics Coordinator", "Junior Accountant", "IT Support Specialist",
+  "Tour Desk Staff", "Community Manager"
+];
+const DEFAULT_LOW = [
+  "General Office Clerk", "Retail Sales Associate", "Restaurant Hall Staff",
+  "Warehouse Staff", "Cleaning Staff", "Security Guard",
+  "Delivery Driver", "Factory Line Worker", "Call Center Agent (JP-only)",
+  "Kitchen Assistant", "Parking Attendant", "Seasonal Event Staff"
+];
+
+function buildJobRecommendations() {
+  const profile = STATE.profile || {};
+  const skills = (profile.skills || []).join(" ");
+  const cv = String(STATE.cvText || "");
+  const roleHint = String(STATE.onboarding?.desiredRole || STATE.targetDNA?.targetIdentity || "");
+  const blob = (skills + " " + cv + " " + roleHint).slice(0, 12000);
+
+  const high = [];
+  const med = [];
+  const low = [];
+  const seen = new Set();
+
+  const add = (arr, title) => {
+    const k = title.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    arr.push(title);
+  };
+
+  // Match catalog patterns against resume
+  for (const cat of ROLE_CATALOG) {
+    if (cat.keys.test(blob)) {
+      (cat.high || []).forEach(t => add(high, t));
+      (cat.med || []).forEach(t => add(med, t));
+      (cat.low || []).forEach(t => add(low, t));
+    }
+  }
+
+  // Always include user's chosen role at top of high if set
+  if (roleHint && roleHint !== "jobs in Japan") add(high, roleHint);
+
+  // Fill from defaults if thin
+  DEFAULT_HIGH.forEach(t => { if (high.length < 12) add(high, t); });
+  DEFAULT_MED.forEach(t => { if (med.length < 12) add(med, t); });
+  DEFAULT_LOW.forEach(t => { if (low.length < 12) add(low, t); });
+
+  // Language / visa awareness: if low Japanese, prefer English-friendly titles in high
+  const ja = STATE.onboarding?.japanese || 0;
+  if (ja < 3) {
+    const engBoost = ["English Teacher (Eikaiwa)", "Customer Success Specialist", "Bilingual Customer Support",
+      "Hotel Front Desk (English)", "Sales Representative (English)", "Technical Support Engineer"];
+    engBoost.reverse().forEach(t => {
+      if (!seen.has(t.toLowerCase())) high.unshift(t);
+      seen.add(t.toLowerCase());
+    });
+  }
+
+  return {
+    high: high.slice(0, 14),
+    medium: med.slice(0, 12),
+    low: low.slice(0, 12),
+    boards: JP_BOARD_SEARCH
+  };
+}
+
+function boardSearchLinks(title) {
+  const q = encodeURIComponent(title + " Japan");
+  return JP_BOARD_SEARCH.map(b => {
+    const href = b.q + (b.id === "indeed" ? encodeURIComponent(title) : encodeURIComponent(title));
+    // LinkedIn already has location=Japan in base
+    const url = b.id === "linkedin"
+      ? b.q + encodeURIComponent(title)
+      : b.id === "indeed"
+        ? b.q + encodeURIComponent(title + " 東京")
+        : b.q + encodeURIComponent(title);
+    return `<a class="chip board-chip" href="${esc(safeUrl(url))}" target="_blank" rel="noopener noreferrer">${esc(b.name)}</a>`;
+  }).join("");
+}
+
+function renderJobRecommendations(opts) {
+  const rec = buildJobRecommendations();
+  const compact = !!(opts && opts.compact);
+  const tierBlock = (key, label, color, list) => `
+    <div class="rec-tier" data-tier="${key}">
+      <div class="rec-tier-head" style="border-color:${color}">
+        <strong>${label}</strong>
+        <span class="sub">${list.length} ${tx("roles", "職種")}</span>
+      </div>
+      <div class="rec-list">
+        ${list.map(title => `
+          <div class="rec-item">
+            <div class="rec-title">${esc(title)}</div>
+            <div class="chip-row rec-boards">${boardSearchLinks(title)}</div>
+          </div>`).join("")}
+      </div>
+    </div>`;
+
+  return `
+  <div class="card rec-card" style="margin-top:12px">
+    <div style="font-size:15px;font-weight:800">🎯 ${tx("Recommended jobs for you", "あなたへの求人おすすめ")}</div>
+    <p class="sub" style="margin:4px 0 10px">${tx(
+      "Based on your resume skills, experience and language. Each title opens real Japan job-board searches — check openings and apply on those sites.",
+      "履歴書のスキル・経験・語学に基づくおすすめです。各職種は日本の求人サイト検索を開きます。募集を確認し、各サイトで応募してください。"
+    )}</p>
+    ${tierBlock("high", tx("High match — apply first", "高マッチ — 優先応募"), "var(--ok)", rec.high)}
+    ${tierBlock("medium", tx("Medium match — strong options", "中マッチ — 有力候補"), "var(--ac)", rec.medium)}
+    ${!compact ? tierBlock("low", tx("Lower match — backup options", "低マッチ — 候補"), "var(--mu)", rec.low) : ""}
+    <p class="sub" style="margin-top:10px;font-size:11px">${tx(
+      "These are role recommendations, not live vacancy counts. Open a board, review each listing, and submit the employer’s form yourself.",
+      "職種のおすすめであり、募集件数ではありません。求人サイトを開き、各求人を確認し、雇用主のフォームで応募してください。"
+    )}</p>
+  </div>`;
+}
+
 function scoreJobMatch(job, profile, targetDNA, onboarding) {
   const text = `${job.title || ""} ${job.company || ""} ${job.description || ""}`.toLowerCase();
   const skills = profile?.skills || [];
@@ -2333,17 +2490,15 @@ function renderVerifyBanner() {
   </div>`;
 }
 function renderBroadenCard(role, count) {
-  const enc = encodeURIComponent(role || "jobs");
-  const ids = ["careercross", "daijob", "gaijinpot"];
-  const links = ids.map(id => JAPAN_BOARDS.find(b => b.id === id)).filter(Boolean)
-    .map(b => `<a class="chip" href="${esc(safeUrl(b.q + enc))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">${esc(b.name)}</a>`).join("");
+  const title = role && role !== "jobs in Japan" ? role : (STATE.profile?.skills?.[0] ? STATE.profile.skills[0] + " jobs" : "jobs");
+  const links = boardSearchLinks(title);
   return `<div class="card accent" style="margin-top:12px">
-    <div style="font-size:13px;font-weight:700">🔭 ${tx("Broaden your search", "検索範囲を広げる")}</div>
+    <div style="font-size:13px;font-weight:700">🔭 ${tx("Search Japan job boards now", "今すぐ日本の求人サイトを検索")}</div>
     <p class="sub" style="margin:2px 0 6px">${count === 0
-      ? tx(`No Japan-eligible feed results for “${role}”. These open each site’s own search with your role filled in.`, `「${role}」の公開フィード結果はありません。各サイトの検索ページを開きます。`)
-      : tx(`Only ${count} feed result${count === 1 ? "" : "s"}. These open each site’s own search with your role filled in.`, `フィード結果は${count}件のみです。各サイトの検索ページを開きます。`)}</p>
+      ? tx(`No Japan-eligible feed results for “${title}”. Open a board below — each link searches that site for this role.`, `「${title}」の公開フィード結果はありません。下のリンクで各サイトを検索します。`)
+      : tx(`Only ${count} feed result${count === 1 ? "" : "s"}. Search Japan boards directly for more openings.`, `フィード結果は${count}件のみです。日本の求人サイトで直接検索してください。`)}</p>
     <div class="chip-row">${links}</div>
-    <p class="sub" style="margin:4px 0 0;font-size:11px">${tx("Search pages are not vacancy records. Check each listing yourself.", "検索ページは求人情報ではありません。各求人はご自身で確認してください。")}</p>
+    <p class="sub" style="margin:4px 0 0;font-size:11px">${tx("Search pages are not vacancy records. Check each listing and apply on the employer site.", "検索ページは求人情報ではありません。各求人を確認し、雇用主サイトで応募してください。")}</p>
   </div>`;
 }
 
@@ -2410,7 +2565,8 @@ function renderMatchesTab() {
     ${list.map(renderJobCard).join("")}
 `
   : `<div class="card" style="text-align:center;padding:20px">
-      <p class="muted">${byRole.length ? tx("No jobs match the current filters. Try broadening the filters.", "現在の条件に一致する求人はありません。条件を広げてください。") : tx("No Japan-eligible results matched these roles in the connected feeds. This does not mean there are no Japan vacancies.", "接続済みフィードでは条件に合う日本対象の求人がありませんでした。日本に求人がないという意味ではありません。")}</p>
+      <p class="muted">${byRole.length ? tx("No jobs match the current filters. Try broadening the filters.", "現在の条件に一致する求人はありません。条件を広げてください。") : tx("Public feeds returned no Japan-eligible hits for these roles. That does not mean Japan has no openings — use the recommendations and job-board searches below.", "公開フィードでは条件に合う日本対象の求人がありませんでした。求人がないという意味ではありません。下のおすすめと求人サイト検索を使ってください。")}</p>
+      ${!byRole.length ? renderJobRecommendations({ compact: true }) : ""}
       <p class="sub" style="margin-top:8px">${tx("Try related titles or search Japan job boards directly below. Search links are not counted as vacancy listings.", "関連職種で検索するか、下の日本求人サイトを直接検索してください。検索リンクは求人件数に含みません。")}</p>
       <div class="chip-row">${searchButtons(active, true)}</div>
     </div>`}
@@ -4400,6 +4556,8 @@ function renderDashboard() {
       <li class="${((STATE.applications?.applied||[]).length >= 3) ? "done" : "todo"}"><span class="flow-n">5</span> ${tx("Track & follow up", "記録とフォローアップ")}</li>
     </ol>
   </div>
+
+  ${(STATE.cvText || STATE.profile?.skills?.length) ? renderJobRecommendations({ compact: false }) : ""}
 
   <!-- Primary actions -->
   <h3 style="margin:16px 0 8px">${tx("Go", "進む")}</h3>
