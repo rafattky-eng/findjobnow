@@ -749,3 +749,128 @@ body.no-nav .app-footer {
 .kit-step { margin: 14px 0 6px; font-size: 13px; font-weight: 800; display: flex; gap: 8px; align-items: center; }
 .kit-step b { background: var(--ac); color: #071B35; border-radius: 50%; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex: none; }
 details > summary { list-style: revert; }
+
+/* ========== V9.7.0 Guided UX ========== */
+.next-engine {
+  border: 1px solid rgba(244,180,0,0.45);
+  background: linear-gradient(180deg, rgba(244,180,0,0.12), rgba(16,42,76,0.6));
+  box-shadow: 0 8px 28px rgba(0,0,0,0.28);
+}
+.next-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--ac);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+}
+.next-engine .next-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.next-engine .next-cta {
+  flex-shrink: 0;
+  min-width: 110px;
+  min-height: 44px;
+}
+.next-engine.compact .next-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.next-engine.compact .next-text { flex: 1; font-size: 13px; }
+
+/* Trust indicators on job cards */
+.trust-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+.trust {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--bd);
+  background: rgba(255,255,255,0.04);
+  color: var(--mu);
+}
+.trust.live { border-color: rgba(56,189,248,0.5); color: #38bdf8; background: rgba(56,189,248,0.1); }
+.trust.verify { border-color: rgba(250,204,21,0.45); color: var(--warn); }
+.trust.good { border-color: rgba(74,222,128,0.45); color: var(--ok); background: rgba(74,222,128,0.1); }
+.trust.risk { border-color: rgba(248,113,113,0.45); color: var(--er); }
+.trust.muted { opacity: 0.85; }
+
+/* Application funnel strip */
+.funnel-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  background: var(--card);
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-sm);
+  padding: 10px 6px;
+}
+.funnel-cell { text-align: center; }
+.funnel-n { font-size: 18px; font-weight: 900; color: var(--ac); line-height: 1.1; }
+.funnel-l { font-size: 10px; color: var(--mu); margin-top: 2px; }
+
+/* Apply Wizard steps */
+.apply-wizard .honesty-line {
+  font-size: 12px;
+  color: var(--mu);
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255,255,255,0.04);
+  border: 1px dashed var(--bd);
+}
+.wiz-progress {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 14px;
+  justify-content: center;
+}
+.wiz-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.15);
+}
+.wiz-dot.on { background: var(--ac); }
+.wiz-step {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--bd);
+}
+.wiz-step:last-of-type { border-bottom: none; }
+.wiz-n {
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  background: var(--ac);
+  color: #071B35;
+  font-weight: 900;
+  font-size: 13px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.wiz-step.muted-step .wiz-n {
+  background: rgba(255,255,255,0.12);
+  color: var(--mu);
+}
+.wiz-body { flex: 1; min-width: 0; }
+.wiz-title { font-size: 13px; font-weight: 800; margin-bottom: 6px; }
+.ok-line { color: var(--ok); font-weight: 600; }
+
+/* Larger primary CTA on mobile */
+@media (max-width: 420px) {
+  .next-engine .next-body { flex-direction: column; align-items: stretch; }
+  .next-engine .next-cta { width: 100%; min-height: 48px; }
+  .funnel-n { font-size: 16px; }
+}

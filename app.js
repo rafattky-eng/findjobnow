@@ -1,6 +1,6 @@
-// FindJob Now V9.6.1 — smarter notes, dynamic interview prep, stronger Japan-board path, CSP-ready
+// FindJob Now V9.7.0 — guided UX: Next Step engine, Apply Wizard, trust badges, clearer dashboard — smarter notes, dynamic interview prep, stronger Japan-board path, CSP-ready
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "9.6.1";
+const APP_VERSION = "9.7.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1434,32 +1434,83 @@ function showApplySheet(job, copied) {
   el.setAttribute("role", "dialog");
   el.setAttribute("aria-modal", "true");
   const canShareFiles = !!(navigator.canShare && navigator.share);
+  const hasCv = !!(STATE.cvFileMeta && (STATE.cvFileMeta.stored === true || !!STATE.cvFileB64));
+  // Guided 7-step Apply Wizard (visual progress, one primary action per step area)
   el.innerHTML = `
-  <div class="sheet">
-    <div class="sheet-title">📋 ${tx("Apply kit: CV + note", "応募キット：履歴書＋応募文")}</div>
-    <p class="sub" style="margin:2px 0 8px"><strong>${esc(role || tx("Your application", "応募"))}</strong>${company ? " · " + esc(company) : ""}</p>
-    <p class="sub" style="margin:0 0 8px">${copied ? tx("Note copied. ", "応募文をコピーしました。") : ""}${tx("Nothing has been sent. You submit the employer’s form yourself.", "まだ何も送信されていません。フォームの送信はご自身で行います。")}</p>
+  <div class="sheet apply-wizard">
+    <div class="sheet-title">📋 ${tx("Apply Wizard", "応募ウィザード")}</div>
+    <p class="sub" style="margin:2px 0 6px"><strong>${esc(role || tx("Your application", "応募"))}</strong>${company ? " · " + esc(company) : ""}</p>
+    <p class="honesty-line">${tx("Nothing is sent by this app. You complete the employer’s form yourself.", "このアプリから送信はしません。応募は雇用主のページで行います。")}</p>
 
-    <div class="kit-step"><b>1</b> ${tx("Your note (edit if you like)", "応募文（自由に編集できます）")}</div>
-    ${name ? "" : `<input class="input" id="kitName" placeholder="${tx("Your name (added to the note)", "お名前（応募文に入ります）")}" autocomplete="name" style="margin-bottom:6px">`}
-    <textarea class="input" id="applyNoteBox" rows="6" style="font-size:13px"></textarea>
-    <div class="btn-row" style="margin-top:6px;gap:6px">
-      <button type="button" class="btn primary sm" style="flex:1" id="sheetCopy">📋 ${tx("Copy note", "応募文をコピー")}</button>
-      <button type="button" class="btn secondary sm" style="flex:1" id="sheetNoteFile">📝 ${tx("Save note file", "応募文をファイル保存")}</button>
+    <div class="wiz-progress" aria-hidden="true">
+      <span class="wiz-dot on"></span><span class="wiz-dot on"></span><span class="wiz-dot"></span><span class="wiz-dot"></span><span class="wiz-dot"></span><span class="wiz-dot"></span><span class="wiz-dot"></span>
     </div>
-    <p class="sub" style="margin:4px 0 0;font-size:11px">${tx("Save note file helps when a site asks you to upload a cover letter.", "カバーレターのアップロードを求められる場合に便利です。")}</p>
 
-    <div class="kit-step"><b>2</b> ${tx("Open the vacancy page", "求人ページを開く")}</div>
-    ${url ? `<a class="btn secondary sm" style="width:100%;text-decoration:none;text-align:center;display:block" href="${esc(url)}" target="_blank" rel="noopener noreferrer">🔗 ${tx("Open vacancy page", "求人ページを開く")}</a>`
+    <div class="wiz-step">
+      <div class="wiz-n">1</div>
+      <div class="wiz-body">
+        <div class="wiz-title">${tx("Review application note", "応募文を確認")}</div>
+        ${name ? "" : `<input class="input" id="kitName" placeholder="${tx("Your name (added to the note)", "お名前（応募文に入ります）")}" autocomplete="name" style="margin-bottom:6px">`}
+        <textarea class="input" id="applyNoteBox" rows="5" style="font-size:13px"></textarea>
+        <div class="btn-row" style="margin-top:6px;gap:6px">
+          <button type="button" class="btn primary sm" style="flex:1" id="sheetCopy">📋 ${tx("Copy note", "応募文をコピー")}</button>
+          <button type="button" class="btn secondary sm" style="flex:1" id="sheetNoteFile">📝 ${tx("Save as file", "ファイル保存")}</button>
+        </div>
+        ${copied ? `<p class="sub ok-line" style="margin:4px 0 0">✓ ${tx("Note copied to clipboard", "応募文をコピーしました")}</p>` : ""}
+      </div>
+    </div>
+
+    <div class="wiz-step">
+      <div class="wiz-n">2</div>
+      <div class="wiz-body">
+        <div class="wiz-title">${tx("Download your resume", "履歴書をダウンロード")}</div>
+        <div id="kitCvBox"></div>
+      </div>
+    </div>
+
+    <div class="wiz-step">
+      <div class="wiz-n">3</div>
+      <div class="wiz-body">
+        <div class="wiz-title">${tx("Open employer website", "雇用主のページを開く")}</div>
+        ${url
+          ? `<a class="btn primary" style="display:block;text-align:center;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener noreferrer" id="sheetOpenUrl">🔗 ${tx("Open vacancy page", "求人ページを開く")}</a>`
           : `<p class="sub" style="margin:0">${tx("Open the job page on the site where you found it, then come back here.", "求人を見つけたサイトで応募ページを開き、ここに戻ってください。")}</p>`}
+      </div>
+    </div>
 
-    <div class="kit-step"><b>3</b> ${tx("Attach your CV", "履歴書を添付")}</div>
-    <div id="kitCvBox"></div>
-    <p class="sub" style="margin:6px 0 0;font-size:11px">${tx("On the employer page: paste the note into the message box, tap the upload field and choose your CV from Files / Downloads.", "雇用主のページで応募文を貼り付け、アップロード欄から「ファイル／ダウンロード」の履歴書を選びます。")}</p>
+    <div class="wiz-step muted-step">
+      <div class="wiz-n">4</div>
+      <div class="wiz-body">
+        <div class="wiz-title">${tx("Upload resume on their form", "先方のフォームに履歴書をアップロード")}</div>
+        <p class="sub" style="margin:0">${tx("On the employer page, use the file upload field and choose your CV from Downloads / Files.", "雇用主のページのアップロード欄から、ダウンロード／ファイルの履歴書を選びます。")}</p>
+      </div>
+    </div>
 
-    <div class="kit-step"><b>4</b> ${tx("After you submit", "送信後")}</div>
-    <button type="button" class="btn primary sm" style="width:100%" id="sheetApplied">✅ ${tx("Mark applied", "応募済みにする")}</button>
-    <button type="button" class="btn ghost sm" id="sheetClose" style="margin-top:8px;width:100%">${tx("Close", "閉じる")}</button>
+    <div class="wiz-step muted-step">
+      <div class="wiz-n">5</div>
+      <div class="wiz-body">
+        <div class="wiz-title">${tx("Paste application note", "応募文を貼り付け")}</div>
+        <p class="sub" style="margin:0">${tx("Paste the note into the message / cover-letter box on the employer form.", "メッセージまたはカバーレター欄に応募文を貼り付けます。")}</p>
+      </div>
+    </div>
+
+    <div class="wiz-step muted-step">
+      <div class="wiz-n">6</div>
+      <div class="wiz-body">
+        <div class="wiz-title">${tx("Submit on their website", "先方のサイトで送信")}</div>
+        <p class="sub" style="margin:0">${tx("Complete any remaining fields and submit the form yourself. This app never sends applications.", "残りの項目を入力し、ご自身で送信してください。このアプリは応募を送信しません。")}</p>
+      </div>
+    </div>
+
+    <div class="wiz-step">
+      <div class="wiz-n">7</div>
+      <div class="wiz-body">
+        <div class="wiz-title">${tx("Mark as applied", "応募済みにする")}</div>
+        <button type="button" class="btn primary" style="width:100%" id="sheetApplied">✅ ${tx("I submitted — mark applied", "送信したので応募済みにする")}</button>
+      </div>
+    </div>
+
+    <button type="button" class="btn ghost sm" id="sheetClose" style="margin-top:10px;width:100%">${tx("Close", "閉じる")}</button>
   </div>`;
   document.body.appendChild(el);
   const box = document.getElementById("applyNoteBox");
@@ -1481,53 +1532,40 @@ function showApplySheet(job, copied) {
       host.innerHTML = `<p class="sub" style="margin:0 0 6px">📄 ${esc(m.name || "resume")} · ${tx("saved on this device", "この端末に保存済み")}</p>
         <div class="btn-row" style="gap:6px">
           ${canShareFiles ? `<button type="button" class="btn secondary sm" style="flex:1" id="kitShare">📤 ${tx("Share CV + note", "履歴書＋応募文を共有")}</button>` : ""}
-          <button type="button" class="btn secondary sm" style="flex:1" id="kitDl">⬇️ ${tx("Download CV", "履歴書を保存")}</button>
+          <button type="button" class="btn primary sm" style="flex:1" id="kitDl">⬇️ ${tx("Download CV", "履歴書をダウンロード")}</button>
         </div>`;
-      document.getElementById("kitDl").addEventListener("click", () => downloadMyCV());
+      document.getElementById("kitDl")?.addEventListener("click", () => downloadMyCV());
       document.getElementById("kitShare")?.addEventListener("click", async () => {
         try {
-          const blob = await getCvBlob();
-          if (!blob) throw new Error("no cv");
-          const file = new File([blob], m.name || "resume.pdf", { type: m.type || blob.type || "application/pdf" });
-          const data = { files: [file], text: noteText(), title: role || "Application" };
-          if (!navigator.canShare(data)) throw new Error("unsupported");
-          await navigator.share(data);
-        } catch (e) {
-          if (e && e.name === "AbortError") return;
-          say(tx("Sharing is not supported here. Use Download CV and Copy note instead.", "この端末では共有できません。「履歴書を保存」と「応募文をコピー」をご利用ください。"), 0);
-        }
+          const files = [];
+          if (STATE.cvFileMeta?.stored) {
+            const blob = await getCvBlob();
+            if (blob) files.push(new File([blob], STATE.cvFileMeta.name || "resume.pdf", { type: STATE.cvFileMeta.type || "application/pdf" }));
+          }
+          const noteBlob = new Blob([noteText()], { type: "text/plain" });
+          files.push(new File([noteBlob], "application-note.txt", { type: "text/plain" }));
+          if (navigator.canShare && navigator.canShare({ files })) {
+            await navigator.share({ files, title: "Application", text: role });
+          } else {
+            downloadMyCV();
+            saveBlobAs(noteBlob, "application-note.txt");
+          }
+        } catch (_) { downloadMyCV(); }
       });
     } else {
-      host.innerHTML = `<p class="sub" style="margin:0 0 6px">${tx("No CV saved yet. Choose your CV file once. It stays on this device.", "履歴書が未保存です。ファイルを1回選ぶと、この端末内に保存されます。")}</p>
-        <label class="btn secondary sm" style="display:block;text-align:center;cursor:pointer">📄 ${tx("Choose CV file", "履歴書ファイルを選ぶ")}
-          <input type="file" id="kitFile" accept=".pdf,.doc,.docx,.txt,application/pdf" style="display:none"></label>`;
-      document.getElementById("kitFile").addEventListener("change", async e => {
-        const f = e.target.files && e.target.files[0];
-        if (!f) return;
-        if (f.size > 10 * 1024 * 1024) { say(tx("Please use a file smaller than 10 MB.", "10 MB未満のファイルを選んでください。"), 0); return; }
-        const meta = { name: f.name || "resume.pdf", type: f.type || "application/pdf", size: f.size, stored: false };
-        try { await storeResumeFile(f); meta.stored = true; delete STATE.cvFileB64; }
-        catch (_) {
-          if (f.size < 1800000) {
-            const bytes = new Uint8Array(await f.arrayBuffer()); let bin = "";
-            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-            STATE.cvFileB64 = btoa(bin); meta.stored = true;
-          }
-        }
-        STATE.cvFileMeta = meta; persist();
-        say(meta.stored ? tx("CV saved on this device.", "履歴書をこの端末に保存しました。") : tx("Could not store the file in this browser. Keep your own copy.", "このブラウザでは保存できませんでした。元ファイルをお手元に保管してください。"), meta.stored ? 1 : 0);
-        drawCvBox();
-      });
+      host.innerHTML = `<p class="sub" style="margin:0 0 6px;color:var(--warn)">⚠ ${tx("No resume file on this device yet.", "この端末に履歴書ファイルがありません。")}</p>
+        <button type="button" class="btn secondary sm" id="kitGoUpload">${tx("Upload resume first", "先に履歴書をアップロード")}</button>`;
+      document.getElementById("kitGoUpload")?.addEventListener("click", () => { closeApplySheet(); setView("landing"); });
     }
   }
   drawCvBox();
 
+  document.getElementById("sheetClose")?.addEventListener("click", closeApplySheet);
   el.addEventListener("click", e => { if (e.target === el) closeApplySheet(); });
-  document.getElementById("sheetClose").addEventListener("click", closeApplySheet);
-  document.getElementById("sheetCopy").addEventListener("click", async () => {
-    const ok = navigator.clipboard?.writeText ? await navigator.clipboard.writeText(noteText()).then(() => true).catch(() => false) : false;
-    if (!ok) { box.focus(); box.select(); }
-    say(ok ? tx("Note copied", "応募文をコピーしました") : tx("Press and hold the text, then choose Copy", "テキストを長押ししてコピーしてください"), ok ? 1 : 0);
+  document.getElementById("sheetCopy").addEventListener("click", () => {
+    const t = noteText();
+    if (!navigator.clipboard?.writeText) { say(tx("Copy not available — select the text manually", "コピー不可。テキストを手動選択してください"), 0); return; }
+    navigator.clipboard.writeText(t).then(() => say(tx("Note copied", "応募文をコピーしました"), 1)).catch(() => say(tx("Could not copy", "コピーできませんでした"), 0));
   });
   document.getElementById("sheetNoteFile").addEventListener("click", () => {
     saveBlobAs(new Blob([noteText()], { type: "text/plain;charset=utf-8" }), "application-note.txt");
@@ -1574,20 +1612,29 @@ function renderJobCard(job) {
   const visaStatus = job.visaStatus || (job.visa ? "yes" : "unknown");
   const japanLanguage = job.japaneseRequirement || "unknown";
   const postedDate = job.posted ? String(job.posted).slice(0, 10) : "";
+  const isJapan = /japan|日本|tokyo|東京|osaka|大阪/i.test(String(job.location || "") + " " + String(job.title || ""));
+  const engFriendly = japanLanguage === "none" || japanLanguage === "not_required" || /no japanese|english only|日本語不要/i.test(String(job.description || ""));
+  const trust = [];
+  trust.push(`<span class="trust live">${tx("Live feed", "ライブフィード")}</span>`);
+  trust.push(`<span class="trust verify">${tx("Verify on site", "サイトで要確認")}</span>`);
+  if (visaStatus === "yes") trust.push(`<span class="trust good">${tx("Visa signal", "ビザ記載あり")}</span>`);
+  else if (visaStatus === "no") trust.push(`<span class="trust risk">${tx("No visa signal", "ビザ支援なし")}</span>`);
+  else trust.push(`<span class="trust muted">${tx("Visa unknown", "ビザ不明")}</span>`);
+  if (engFriendly) trust.push(`<span class="trust good">${tx("English-friendly signal", "英語可の記載")}</span>`);
+  if (job.remote) trust.push(`<span class="trust good">${tx("Remote", "リモート")}</span>`);
+  if (isJapan) trust.push(`<span class="trust good">${tx("Japan-based", "日本拠点")}</span>`);
   return `
   <article class="job-card">
     <div class="job-title">${esc(job.title)}</div>
     <div class="job-company">${esc(job.company)} · ${esc(job.location || "")}</div>
+    <div class="trust-row">${trust.join("")}</div>
     <div class="job-meta">
-      <span class="badge source">${tx("Public feed result · verify status", "公開フィードの結果・掲載状況を要確認")}</span>
       <span class="badge source">${esc(job.source || "Web")}</span>
       ${postedDate ? `<span class="badge source">${tx("Posted", "掲載日")}: ${esc(postedDate)}</span>` : ""}
       <span class="badge ${visaStatus === "yes" ? "visa" : visaStatus === "no" ? "risk" : "source"}">${esc(visaStatusLabel(visaStatus))}</span>
       <span class="badge source">${esc(japaneseRequirementLabel(japanLanguage))}</span>
-      ${job.remote ? `<span class="badge source">Remote</span>` : ""}
-      <span class="badge source">${esc(job.applicationMethod || "Application method not verified")}</span>
     </div>
-    <p class="sub" style="margin:6px 0">${tx("The feed returned this listing; FindJob Now has not confirmed that the vacancy is still open. Check the employer’s page and requirements before applying.", "求人フィードから取得した情報です。現在も募集中かどうかは確認していません。応募前に雇用主のページと条件を確認してください。")}</p>
+    <p class="sub" style="margin:6px 0">${tx("Public-feed listing — confirm it is still open on the employer page before applying.", "公開フィードの求人です。応募前に雇用主ページで募集中か確認してください。")}</p>
     ${job.language === "Japanese" || job.language === "English / Unknown" ? `<p class="sub" style="margin:6px 0">${tx("Listing language is not the same as the required working language. Use the job description to confirm.", "掲載ページの言語と必要な業務言語は別です。求人内容で確認してください。")}</p><a class="chip" href="${esc(safeUrl("https://translate.google.com/translate?sl=auto&tl=" + (STATE.settings.lang === "jp" ? "ja" : "en") + "&u=" + encodeURIComponent(job.url)))}" target="_blank" rel="noopener noreferrer">${STATE.settings.lang === "jp" ? "日本語に翻訳（外部）" : "Translate page (external)"}</a>` : ""}
     <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:8px 0 2px">
       <span class="muted">${t("match")}</span>
@@ -4211,23 +4258,30 @@ function getNextStep() {
 function renderNextPointer(compact) {
   const n = getNextStep();
   if (!n) return "";
-  const finger = "👉";
+  // Always show a clear "YOUR NEXT STEP" label so a new user knows what to do in <5s
+  const label = tx("YOUR NEXT STEP", "次にやること");
   if (compact) {
-    return `<div class="next-pointer compact" data-next-go="${esc(n.view)}" data-next-tab="${esc(n.jobsTab || "")}" data-next-tool="${esc(n.tool || "")}">
-      <span class="next-finger">${finger}</span>
-      <span class="next-text"><strong>${esc(n.title)}</strong></span>
-      <button type="button" class="btn primary sm next-cta">${esc(n.cta)}</button>
+    return `<div class="next-pointer compact next-engine" data-next-go="${esc(n.view)}" data-next-tab="${esc(n.jobsTab || "")}" data-next-tool="${esc(n.tool || "")}">
+      <div class="next-label">${esc(label)}</div>
+      <div class="next-row">
+        <span class="next-finger">${esc(n.icon || "👉")}</span>
+        <span class="next-text"><strong>${esc(n.title.replace(/^Next:\s*/i, "").replace(/^次：/, ""))}</strong></span>
+        <button type="button" class="btn primary sm next-cta">${esc(n.cta)}</button>
+      </div>
     </div>`;
   }
-  return `<div class="next-pointer" data-next-go="${esc(n.view)}" data-next-tab="${esc(n.jobsTab || "")}" data-next-tool="${esc(n.tool || "")}">
-    <div class="next-left">
-      <span class="next-finger">${finger}</span>
-      <div>
-        <div class="next-title">${esc(n.icon)} ${esc(n.title)}</div>
-        <div class="next-detail">${esc(n.detail)}</div>
+  return `<div class="next-pointer next-engine" data-next-go="${esc(n.view)}" data-next-tab="${esc(n.jobsTab || "")}" data-next-tool="${esc(n.tool || "")}">
+    <div class="next-label">${esc(label)}</div>
+    <div class="next-body">
+      <div class="next-left">
+        <span class="next-finger">${esc(n.icon || "👉")}</span>
+        <div>
+          <div class="next-title">${esc(n.title.replace(/^Next:\s*/i, "").replace(/^次：/, ""))}</div>
+          <div class="next-detail">${esc(n.detail)}</div>
+        </div>
       </div>
+      <button type="button" class="btn primary next-cta">${esc(n.cta)}</button>
     </div>
-    <button type="button" class="btn primary sm next-cta">${esc(n.cta)}</button>
   </div>`;
 }
 
@@ -4323,9 +4377,18 @@ function renderDashboard() {
     `}
   </div>
 
-  <!-- What to do next — primary control -->
-  <h3 style="margin:16px 0 8px">${tx("What to do next", "次にやること")}</h3>
+  <!-- Section 1: YOUR NEXT STEP (always primary) -->
   ${renderNextPointer(false)}
+
+  <!-- Section 2: Application funnel at a glance -->
+  <div class="funnel-row" style="margin-top:12px">
+    <div class="funnel-cell"><div class="funnel-n">${(STATE.jobs||[]).length}</div><div class="funnel-l">${tx("Found", "発見")}</div></div>
+    <div class="funnel-cell"><div class="funnel-n">${(STATE.applications?.saved||[]).length}</div><div class="funnel-l">${tx("Saved", "保存")}</div></div>
+    <div class="funnel-cell"><div class="funnel-n">${(STATE.applications?.applied||[]).length}</div><div class="funnel-l">${tx("Applied", "応募")}</div></div>
+    <div class="funnel-cell"><div class="funnel-n">${(STATE.applications?.interview||[]).length}</div><div class="funnel-l">${tx("Interview", "面接")}</div></div>
+    <div class="funnel-cell"><div class="funnel-n">${(STATE.applications?.offer||[]).length}</div><div class="funnel-l">${tx("Offer", "内定")}</div></div>
+  </div>
+  <p class="sub" style="margin:6px 0 0;text-align:center">${tx("You submit applications on employer sites. This app only helps you prepare and track.", "応募の送信は雇用主サイトで行います。このアプリは準備と記録を支援します。")}</p>
 
   <div class="card" style="margin-top:12px">
     <div style="font-size:13px;font-weight:700;margin-bottom:8px">${tx("Your path", "あなたの流れ")}</div>
@@ -4338,8 +4401,8 @@ function renderDashboard() {
     </ol>
   </div>
 
-  <!-- Action Center -->
-  <h3 style="margin:16px 0 8px">${tx("Control Center", "コントロールセンター")}</h3>
+  <!-- Primary actions -->
+  <h3 style="margin:16px 0 8px">${tx("Go", "進む")}</h3>
   <div class="action-grid">
     <button type="button" class="action-card" data-go="jobs">
       <div class="action-icon">🚀</div>
