@@ -1,6 +1,6 @@
-// FindJob Now V9.5.0 — single-file bundle (IndexedDB CV storage, honest job status, tracker)
+// FindJob Now V9.6.0 — smarter notes, dynamic interview prep, stronger Japan-board path, CSP-ready
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "9.5.0";
+const APP_VERSION = "9.6.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1353,12 +1353,25 @@ async function downloadMyCV() {
     say(tx("CV file is not available. Please upload it again on this device.", "履歴書ファイルがありません。この端末で再アップロードしてください。"), 0);
   }
 }
+function jobNoteContext(job) {
+  if (!job) return {};
+  const text = `${job.title || ""} ${job.description || ""} ${job.company || ""}`;
+  let jlpt = job.jlptLevel || "";
+  if (!jlpt && typeof detectJlpt === "function") {
+    const n = detectJlpt(text);
+    if (n && n >= 1 && n <= 5) jlpt = "N" + n;
+  }
+  const visaRaw = typeof detectVisaSupport === "function" ? detectVisaSupport(text) : "";
+  const visa = job.visaSupport === true || visaRaw === "yes" || visaRaw === true;
+  const engOnly = job.englishOnly === true || /no japanese (required|needed)|english only|japanese not required|日本語不要/i.test(text);
+  return { jlptLevel: jlpt, visaSupport: !!visa, englishOnly: !!engOnly };
+}
 function copyApplicationNoteForJob(job) {
   const role = job?.title || (STATE.onboarding?.desiredRole || "");
   const company = job?.company || "";
   const name = STATE.profile?.name || "";
   const lang = STATE.settings?.lang === "jp" ? "jp" : "en";
-  const text = buildApplicationNote(lang, role, company, name);
+  const text = buildApplicationNote(lang, role, company, name, jobNoteContext(job));
   STATE._noteRole = role;
   STATE._noteCo = company;
   STATE._noteLang = lang;
@@ -1370,7 +1383,7 @@ function emailApplyForJob(job) {
   const company = job?.company || "";
   const name = STATE.profile?.name || "";
   const lang = STATE.settings?.lang === "jp" ? "jp" : "en";
-  const body = buildApplicationNote(lang, role, company, name);
+  const body = buildApplicationNote(lang, role, company, name, jobNoteContext(job));
   const subject = lang === "jp"
     ? (role ? `【応募】${role}${company ? " / " + company : ""}` : "求人への応募")
     : (role ? `Application: ${role}${company ? " at " + company : ""}` : "Job application");
@@ -1451,7 +1464,7 @@ function showApplySheet(job, copied) {
   document.body.appendChild(el);
   const box = document.getElementById("applyNoteBox");
   let dirty = false;
-  const rebuild = () => { if (!dirty) box.value = buildApplicationNote(lang, role, company, name); };
+  const rebuild = () => { if (!dirty) box.value = buildApplicationNote(lang, role, company, name, jobNoteContext(job)); };
   rebuild();
   box.addEventListener("input", () => { dirty = true; });
   document.getElementById("kitName")?.addEventListener("input", e => {
@@ -1992,10 +2005,10 @@ const mapAshby = (d, site) => (d.jobs || []).filter(j => j.isListed !== false).m
   employmentType: j.employmentType || "",
   source: "Ashby · " + site
 }));
-const LEVER_SITES = ["palantir","spotify","wealthsimple","mujin","kinto"];
-const ASHBY_SITES = ["openai","notion","ramp","linear","cohere","supabase","replit","vanta","mercury"];
-function leverCompanyName(s) { return ({ palantir: "Palantir", spotify: "Spotify", wealthsimple: "Wealthsimple", mujin: "Mujin", kinto: "KINTO" })[s] || s; }
-function ashbyCompanyName(s) { return ({ openai: "OpenAI", notion: "Notion", ramp: "Ramp", linear: "Linear", cohere: "Cohere", supabase: "Supabase", replit: "Replit", vanta: "Vanta", mercury: "Mercury" })[s] || s; }
+const LEVER_SITES = ["palantir","spotify","wealthsimple","mujin","kinto","netflix","shopify","atlassian"];
+const ASHBY_SITES = ["openai","notion","ramp","linear","cohere","supabase","replit","vanta","mercury","cursor","anthropic","perplexity"];
+function leverCompanyName(s) { return ({ palantir: "Palantir", spotify: "Spotify", wealthsimple: "Wealthsimple", mujin: "Mujin", kinto: "KINTO", netflix: "Netflix", shopify: "Shopify", atlassian: "Atlassian" })[s] || s; }
+function ashbyCompanyName(s) { return ({ openai: "OpenAI", notion: "Notion", ramp: "Ramp", linear: "Linear", cohere: "Cohere", supabase: "Supabase", replit: "Replit", vanta: "Vanta", mercury: "Mercury", cursor: "Cursor", anthropic: "Anthropic", perplexity: "Perplexity" })[s] || s; }
 const JOBICY_TTL = 6 * 60 * 60 * 1000; // refresh far less often than once/hour
 const REMOTIVE_TTL = 6 * 60 * 60 * 1000; // Remotive advises no more than 4 requests/day
 
@@ -2186,13 +2199,14 @@ async function searchLiveJobs() {
 }
 /* ---------- per-role search shortcuts (real result pages) ---------- */
 const SEARCH_SITES = [
+  // GaijinPot first — most relevant for foreigners needing visa sponsorship
+  { n: "GaijinPot Jobs", q: "https://jobs.gaijinpot.com/en/job?keywords=", main: true, foreign: true },
+  { n: "Jobs in Japan", q: "https://jobsinjapan.com/?s=", main: true, foreign: true },
+  { n: "CareerCross", q: "https://www.careercross.com/en/job-search?keywords=", main: true, foreign: true },
+  { n: "Daijob", q: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=", main: true, foreign: true },
+  { n: "WeXpats Jobs", q: "https://we-xpats.com/en/job/as/jp/?occupation=", main: true, foreign: true },
   { n: "LinkedIn Easy Apply (filter)", q: "https://www.linkedin.com/jobs/search/?location=Japan&f_AL=true&keywords=", main: true },
   { n: "Indeed Japan", q: "https://jp.indeed.com/jobs?q=", main: true },
-  { n: "CareerCross", q: "https://www.careercross.com/en/job-search?keywords=", main: true },
-  { n: "Daijob", q: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=", main: true },
-  { n: "GaijinPot Jobs", q: "https://jobs.gaijinpot.com/en/job?keywords=", main: true },
-  { n: "Jobs in Japan", q: "https://jobsinjapan.com/?s=", main: true },
-  { n: "WeXpats Jobs", q: "https://we-xpats.com/en/job/as/jp/?occupation=", main: true },
   { n: "Wantedly", q: "https://www.wantedly.com/projects?q=", main: true },
   { n: "Green Japan", q: "https://www.green-japan.com/search_key/1?key=", main: true },
   { n: "BizReach", q: "https://www.bizreach.jp/job/?keyword=", main: true },
@@ -2464,24 +2478,56 @@ const STEPS = [
 ];
 
 /* ---------- Application note ---------- */
-function buildApplicationNote(lang, role, company, name) {
+function buildApplicationNote(lang, role, company, name, jobCtx) {
   const r = (role || "").trim(), co = (company || "").trim(), n = (name || "").trim();
+  const ctx = jobCtx || {};
+  const userJlpt = (STATE.profile && STATE.profile.jlpt) || (STATE.onboarding && STATE.onboarding.japanese) || "";
+  const reqLevel = ctx.jlptLevel || ""; // e.g. "N2", "N3"
+  const needsVisa = ctx.visaSupport === true;
+  const englishOnly = ctx.englishOnly === true;
+
+  // Extra lines that adapt to the job + user profile
+  let extraEn = [];
+  let extraJp = [];
+
+  if (reqLevel && /N[1-5]/i.test(String(reqLevel))) {
+    const need = parseInt(String(reqLevel).replace(/\D/g, ""), 10) || 0;
+    const have = parseInt(String(userJlpt).replace(/\D/g, ""), 10) || 0;
+    if (have && have <= need) {
+      extraEn.push(`I am currently studying for JLPT ${reqLevel} and am committed to reaching the required level.`);
+      extraJp.push(`現在JLPT ${reqLevel}の取得に向けて学習を進めており、必要なレベル到達に向けて取り組んでおります。`);
+    } else if (!have && need) {
+      extraEn.push(`I am actively studying Japanese and aiming for JLPT ${reqLevel}.`);
+      extraJp.push(`日本語を積極的に学習中で、JLPT ${reqLevel}の取得を目指しております。`);
+    }
+  }
+  if (englishOnly) {
+    extraEn.push("I am comfortable working in a fully English-speaking environment.");
+    extraJp.push("英語のみの環境での業務に問題なく対応できます。");
+  }
+  if (needsVisa) {
+    extraEn.push("I would be grateful for any visa sponsorship support available for this role.");
+    extraJp.push("就労ビザのスポンサーシップについてご支援いただけますと幸いです。");
+  }
+
   if (lang === "jp") {
+    const bodyExtra = extraJp.length ? "\n" + extraJp.join("\n") + "\n" : "";
     return `採用ご担当者様
 
 ${co ? co + "の" : "貴社の"}${r ? "「" + r + "」" : "求人"}に応募させていただきたく、ご連絡いたしました。
 これまでの経験とスキルを活かし、貴社の事業に貢献できると考えております。
-
+${bodyExtra}
 履歴書を添付いたしました。ご都合のよい日時に面接の機会をいただけますと幸いです。
 
 ご検討のほど、よろしくお願いいたします。
 
 ${n}`;
   }
+  const bodyExtra = extraEn.length ? "\n" + extraEn.join(" ") + "\n" : "";
   return `Dear Hiring Manager,
 
 I am writing to apply for ${r ? "the " + r + " position" : "this position"}${co ? " at " + co : ""}.
-
+${bodyExtra}
 Please find my resume attached. I would welcome the opportunity to discuss how my experience can contribute to your team.
 
 I am available for an interview at your convenience.
@@ -3203,11 +3249,36 @@ function scoreAnswer(ans) {
   return { communication, structure, confidence, results, overall, tip };
 }
 
+function japanInterviewQuestions(company, role) {
+  const co = (company || "the company").trim() || "the company";
+  const r = (role || "this role").trim() || "this role";
+  // Generic Japan-culture + role-aware questions (no invented company facts)
+  return [
+    {
+      en: `Why do you want to work at ${co}, and what do you know about our business in Japan?`,
+      jp: `${co}で働きたい理由と、日本での事業について知っていることを教えてください。`
+    },
+    {
+      en: `Tell us about a time you adapted to a new culture or communication style. How would you work with a Japanese team on ${r}?`,
+      jp: `新しい文化やコミュニケーションスタイルに適応した経験を教えてください。${r}で日本のチームとどう協働しますか？`
+    },
+    {
+      en: `What is your Japanese level, and how do you plan to keep improving it while working full-time?`,
+      jp: `日本語レベルと、フルタイム勤務しながらどう上達させる計画ですか？`
+    }
+  ];
+}
+
 function renderInterviewPrep() {
-  const role = STATE.onboarding?.desiredRole || "the role";
-  const company = (STATE.targetCompanies || [])[0]
-    ? (FOREIGNER_FRIENDLY_COMPANIES.find(c => c.id === STATE.targetCompanies[0])?.name || "the company")
-    : "the company";
+  const role = STATE.onboarding?.desiredRole || STATE._noteRole || "the role";
+  let company = STATE._noteCo || "";
+  if (!company && (STATE.targetCompanies || [])[0]) {
+    company = (typeof FOREIGNER_FRIENDLY_COMPANIES !== "undefined"
+      ? FOREIGNER_FRIENDLY_COMPANIES.find(c => c.id === STATE.targetCompanies[0])?.name
+      : null) || "the company";
+  }
+  if (!company) company = "the company";
+  const qs = japanInterviewQuestions(company, role);
   const template = `Dear [Hiring Manager],
 
 Thank you for the opportunity to interview for the ${role} position at ${company}.
@@ -3220,7 +3291,7 @@ Best regards,
 [Your Name]`;
   return `
   <h3>${t("interview_prep")}</h3>
-  <p class="sub">${tx("Checklist + follow-up email template for Japan interviews.", "日本の面接向けチェックリストとフォローアップメール。")}</p>
+  <p class="sub">${tx("Checklist, likely questions, and follow-up template for Japan interviews.", "日本の面接向けチェックリスト・想定質問・フォローアップメール。")}</p>
   <div class="card">
     <strong>${tx("Before the interview", "面接前")}</strong>
     <ul style="margin:8px 0 0 18px;font-size:13px;color:var(--mu)">
@@ -3230,6 +3301,13 @@ Best regards,
       <li>${tx("Arrive 10 minutes early; bring extra copies of resume", "10分前到着、履歴書の予備を持参")}</li>
       <li>${tx("Have questions ready (role, team, next steps)", "質問を用意（役割・チーム・次のステップ）")}</li>
     </ul>
+  </div>
+  <div class="card" style="margin-top:10px">
+    <strong>${tx("3 questions likely asked at", "想定される3つの質問")} ${esc(company)}</strong>
+    <p class="sub" style="margin:4px 0 8px">${tx("Based on common Japan interview culture. Adapt to the real job description.", "日本の面接文化に基づく一般例。実際の求人に合わせて調整してください。")}</p>
+    <ol style="margin:0 0 0 18px;font-size:13px;color:var(--tx);line-height:1.5">
+      ${qs.map(q => `<li style="margin-bottom:10px"><div>${esc(q.en)}</div><div class="sub" style="margin-top:2px">${esc(q.jp)}</div></li>`).join("")}
+    </ol>
   </div>
   <div class="card" style="margin-top:10px">
     <strong>${t("follow_up_template")}</strong>
