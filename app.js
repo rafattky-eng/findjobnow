@@ -1,6 +1,6 @@
-// FindJob Now V9.7.1 — resume-based High/Medium/Low job recommendations + stronger Japan apply path — guided UX: Next Step engine, Apply Wizard, trust badges, clearer dashboard — smarter notes, dynamic interview prep, stronger Japan-board path, CSP-ready
+// FindJob Now V9.8.0 — Resume Results screen post-upload; optional wizard; stronger Japan apply path — resume-based High/Medium/Low job recommendations + stronger Japan apply path — guided UX: Next Step engine, Apply Wizard, trust badges, clearer dashboard — smarter notes, dynamic interview prep, stronger Japan-board path, CSP-ready
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "9.7.1";
+const APP_VERSION = "9.8.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1196,7 +1196,21 @@ function runAnalysis(text, goWizard) {
   STATE.cvText = String(text).slice(0, 20000);
   STATE.onboarding = STATE.onboarding || defaultState().onboarding;
   STATE.onboarding.hasResume = !!(text && text.trim().length > 40);
-  if (goWizard) {
+  // Auto-set top recommended role from resume so job search can start without the wizard
+  try {
+    const rec = buildJobRecommendations();
+    const top = (rec.high && rec.high[0]) || "";
+    if (top) {
+      if (!STATE.onboarding.desiredRole) STATE.onboarding.desiredRole = top;
+      STATE.targetJobs = STATE.targetJobs || { titles: [], careerGoal: "" };
+      if (!(STATE.targetJobs.titles || []).length) STATE.targetJobs.titles = [top];
+    }
+    try { buildTargetDNA({ dna: STATE.dna, scores: STATE.scores, missing: STATE.profile?.missing, name: STATE.profile?.name }); } catch (_) {}
+  } catch (_) {}
+  // JF-972: show Resume Results immediately (wizard is optional)
+  STATE.view = "resume-results";
+  STATE._showResumeResults = true;
+  if (goWizard === "force-wizard") {
     STATE.onboarding.step = 2;
     STATE.onboarding.wizardStep = 1;
     STATE.view = "onboarding";
@@ -2184,7 +2198,7 @@ const mapGreenhouse = (d, board) => (d.jobs || []).map(j => {
     source: "Greenhouse · " + board
   };
 });
-const GREENHOUSE_BOARDS = ["moon","thenewyorktimes","klook","tablecheck","anthropic","databricks","mongodb","elastic","okta","pinterest","reddit","discord","robinhood","fastly","grafanalabs","amplitude","mixpanel","sentry","airbnb","stripe","figma","dropbox","gitlab","intercom","asana","remotecom","tripadvisor","lyft","coinbase","brex","ramp","gusto","lattice","cultureamp","webflow","contentful","datadog","twilio","smartsheet","airtable","vercel","netlify","cloudflare","nintendo","mercari"];
+const GREENHOUSE_BOARDS = ["moon","thenewyorktimes","klook","tablecheck","anthropic","databricks","mongodb","elastic","okta","pinterest","reddit","discord","robinhood","fastly","grafanalabs","amplitude","mixpanel","sentry","airbnb","stripe","figma","dropbox","gitlab","intercom","asana","remotecom","tripadvisor","lyft","coinbase","brex","ramp","gusto","lattice","cultureamp","webflow","contentful","datadog","twilio","smartsheet","airtable","vercel","netlify","cloudflare","nintendo","mercari","smartnews","preferred","sakana","lycorp","rakuten","cybozu","dena","gmo","freee","moneyforward","layerx","bitkey","andpad","smartbank"];
 const mapLever = (d, site) => (Array.isArray(d) ? d : []).map(j => {
   const cat = j.categories || {};
   const locs = [cat.location].concat(cat.allLocations || []).filter(Boolean);
@@ -2211,7 +2225,7 @@ const mapAshby = (d, site) => (d.jobs || []).filter(j => j.isListed !== false).m
   employmentType: j.employmentType || "",
   source: "Ashby · " + site
 }));
-const LEVER_SITES = ["palantir","spotify","wealthsimple","mujin","kinto","netflix","shopify","atlassian"];
+const LEVER_SITES = ["palantir","spotify","wealthsimple","mujin","kinto","netflix","shopify","atlassian","smartnews"];
 const ASHBY_SITES = ["openai","notion","ramp","linear","cohere","supabase","replit","vanta","mercury","cursor","anthropic","perplexity"];
 function leverCompanyName(s) { return ({ palantir: "Palantir", spotify: "Spotify", wealthsimple: "Wealthsimple", mujin: "Mujin", kinto: "KINTO", netflix: "Netflix", shopify: "Shopify", atlassian: "Atlassian" })[s] || s; }
 function ashbyCompanyName(s) { return ({ openai: "OpenAI", notion: "Notion", ramp: "Ramp", linear: "Linear", cohere: "Cohere", supabase: "Supabase", replit: "Replit", vanta: "Vanta", mercury: "Mercury", cursor: "Cursor", anthropic: "Anthropic", perplexity: "Perplexity" })[s] || s; }
@@ -2230,7 +2244,12 @@ function greenhouseCompanyName(slug) {
   const names = {
     airbnb: "Airbnb", stripe: "Stripe", figma: "Figma", dropbox: "Dropbox",
     gitlab: "GitLab", intercom: "Intercom", asana: "Asana",
-    remotecom: "Remote", tripadvisor: "Tripadvisor"
+    remotecom: "Remote", tripadvisor: "Tripadvisor", mercari: "Mercari",
+    smartnews: "SmartNews", preferred: "Preferred Networks", sakana: "Sakana AI",
+    lycorp: "LY Corporation", rakuten: "Rakuten", cybozu: "Cybozu",
+    dena: "DeNA", gmo: "GMO", freee: "freee", moneyforward: "Money Forward",
+    layerx: "LayerX", bitkey: "Bitkey", andpad: "ANDPAD", smartbank: "SmartBank",
+    nintendo: "Nintendo", klook: "Klook", tablecheck: "TableCheck"
   };
   return names[slug] || slug;
 }
@@ -4636,6 +4655,88 @@ function renderOpportunity(dna) {
 }
 
 /* ========== RENDER ORCHESTRATOR ========== */
+
+/* ---------- Resume Results (post-upload, wizard optional) ---------- */
+function renderResumeResults() {
+  const p = STATE.profile || {};
+  const s = STATE.scores || {};
+  const skills = (p.skills || []).slice(0, 8);
+  const strengths = (p.strengths || []).slice(0, 4);
+  const yrs = p.yrs || 0;
+  const jlpt = p.jlpt || (STATE.onboarding?.japanese ? (JA_LABELS[STATE.onboarding.japanese] || "") : "");
+  const topRole = (buildJobRecommendations().high || [])[0] || STATE.onboarding?.desiredRole || "";
+  return `
+  <div class="card hero" style="padding:18px 16px;margin-top:8px">
+    <div class="step-badge">${tx("RESUME RESULTS", "履歴書分析結果")}</div>
+    <h1 class="hero-title" style="font-size:22px;margin:6px 0 4px">${tx("Your profile is ready", "プロフィール準備完了")}</h1>
+    <p class="sub" style="margin:0">${tx("Based only on your resume. No filters required — pick a role below and apply on Japan job boards.", "履歴書のみに基づきます。条件設定なしで、下の職種から日本の求人サイトで応募できます。")}</p>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <div style="font-size:13px;font-weight:800;margin-bottom:8px">📊 ${tx("Analysis summary", "分析サマリー")}</div>
+    <div class="score-grid" style="margin-bottom:8px">
+      <div class="score-card"><div class="score-val" style="font-size:18px">${yrs || "—"}</div><div class="score-lbl">${tx("Years exp.", "経験年数")}</div></div>
+      <div class="score-card"><div class="score-val" style="font-size:18px">${esc(jlpt || "—")}</div><div class="score-lbl">${tx("Japanese", "日本語")}</div></div>
+      <div class="score-card"><div class="score-val" style="font-size:18px">${s.resume || "—"}</div><div class="score-lbl">${tx("Resume score", "履歴書スコア")}</div></div>
+    </div>
+    ${p.name ? `<p class="sub" style="margin:0 0 6px"><strong>${tx("Name", "氏名")}:</strong> ${esc(p.name)}</p>` : ""}
+    ${skills.length ? `<div style="margin-top:6px"><div class="sub" style="font-weight:700;margin-bottom:4px">${tx("Top skills", "主なスキル")}</div><div class="chip-row">${skills.map(x => `<span class="chip" style="cursor:default">${esc(x)}</span>`).join("")}</div></div>` : ""}
+    ${strengths.length ? `<div style="margin-top:8px"><div class="sub" style="font-weight:700;margin-bottom:4px">${tx("Strengths", "強み")}</div><div class="chip-row">${strengths.map(x => `<span class="chip" style="cursor:default">${esc(x)}</span>`).join("")}</div></div>` : ""}
+  </div>
+
+  ${renderJobRecommendations({ compact: false })}
+
+  <div class="card accent" style="margin-top:12px">
+    <div style="font-size:14px;font-weight:800">🚀 ${tx("Apply online now", "今すぐオンライン応募")}</div>
+    <p class="sub" style="margin:4px 0 10px">${tx(
+      topRole
+        ? `Top match from your resume: “${topRole}”. Search live feeds or open Japan job boards with this role pre-filled.`
+        : "Search live feeds or open Japan job boards using roles recommended from your resume.",
+      topRole
+        ? `履歴書からの最有力候補：「${topRole}」。ライブフィード検索、またはこの職種で日本の求人サイトを開きます。`
+        : "履歴書のおすすめ職種でライブフィード検索、または日本の求人サイトを開きます。"
+    )}</p>
+    <button type="button" class="btn primary btn-lg" id="btnSearchFromResume" style="width:100%;margin-bottom:8px">
+      🔎 ${tx("See matching jobs now", "マッチする求人を見る")}
+    </button>
+    <div class="chip-row" style="margin-bottom:8px">${boardSearchLinks(topRole || "jobs in Japan")}</div>
+    <p class="sub" style="margin:0;font-size:11px">${tx("Board links open real searchable listings. You apply on those sites.", "求人サイトのリンクは実際の検索結果を開きます。応募は各サイトで行います。")}</p>
+  </div>
+
+  <div class="btn-row" style="margin-top:12px">
+    <button type="button" class="btn secondary" id="btnRefineWizard" style="width:100%">
+      🧭 ${tx("Refine with career target (optional)", "キャリア目標で絞り込み（任意）")}
+    </button>
+    <button type="button" class="btn ghost" id="btnResumeToDash" style="width:100%">
+      ${tx("Go to Home", "ホームへ")}
+    </button>
+  </div>
+  <p class="honesty" style="margin-top:12px">${tx("FindJob Now prepares notes and tracks applications. You submit applications yourself on employer websites.", "FindJob Nowは応募文の準備と記録を支援します。応募の送信は雇用主のサイトでご自身が行います。")}</p>
+  `;
+}
+
+function wireResumeResults() {
+  $("btnSearchFromResume")?.addEventListener("click", () => {
+    const rec = buildJobRecommendations();
+    const topRole = (rec.high && rec.high[0]) || STATE.onboarding?.desiredRole || "jobs in Japan";
+    STATE.onboarding = STATE.onboarding || {};
+    STATE.onboarding.desiredRole = topRole;
+    STATE.targetJobs = STATE.targetJobs || { titles: [], careerGoal: "" };
+    STATE.targetJobs.titles = [topRole];
+    STATE._jobsTab = "matches";
+    setView("jobs");
+    // Kick off live search after navigation paints
+    setTimeout(() => { try { searchLiveJobs(); } catch (_) {} }, 50);
+  });
+  $("btnRefineWizard")?.addEventListener("click", () => {
+    STATE.onboarding = STATE.onboarding || {};
+    STATE.onboarding.step = 2;
+    STATE.onboarding.wizardStep = STATE.onboarding.wizardStep || 1;
+    setView("onboarding");
+  });
+  $("btnResumeToDash")?.addEventListener("click", () => setView("dashboard"));
+}
+
 function render() {
   const main = $("main");
   if (!main) return;
@@ -4646,7 +4747,7 @@ function render() {
   $("btnEn")?.classList.toggle("active", STATE.settings.lang !== "jp");
   const backButton = $("btnBack");
   if (backButton) {
-    backButton.classList.toggle("hidden", !["jobs", "tools", "tracker", "onboarding"].includes(v));
+    backButton.classList.toggle("hidden", !["jobs", "tools", "tracker", "onboarding", "resume-results"].includes(v));
     backButton.setAttribute("aria-label", STATE.settings.lang === "jp" ? "戻る" : "Back");
     backButton.title = STATE.settings.lang === "jp" ? "戻る" : "Back";
   }
@@ -4672,6 +4773,14 @@ function render() {
       if ($("progressFill")) $("progressFill").style.width = Math.round((ws / 6) * 100) + "%";
     }
     wireOnboarding();
+  } else if (v === "resume-results") {
+    if (nav) nav.style.display = "";
+    document.body.classList.remove("no-nav");
+    if (progress) progress.classList.add("hidden");
+    main.innerHTML = renderResumeResults();
+    wireResumeResults();
+    wireCommon();
+    wireNextPointer();
   } else {
     if (nav) nav.style.display = "";
     document.body.classList.remove("no-nav");
