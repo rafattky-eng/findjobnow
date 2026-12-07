@@ -1,6 +1,6 @@
-// FindJob Now V9.6.0 — smarter notes, dynamic interview prep, stronger Japan-board path, CSP-ready
+// FindJob Now V9.6.1 — smarter notes, dynamic interview prep, stronger Japan-board path, CSP-ready
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "9.6.0";
+const APP_VERSION = "9.6.1";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1663,6 +1663,7 @@ function renderJobs() {
     <button type="button" class="tab ${tab === "sme" ? "on" : ""}" data-jtab="sme">${tx("🏢 SME", "🏢 中小企業")}</button>
     <button type="button" class="tab ${tab === "plan" ? "on" : ""}" data-jtab="plan">${tx("🎯 Plan", "🎯 計画")}</button>
     <button type="button" class="tab ${tab === "prep" ? "on" : ""}" data-jtab="prep">${tx("🎤 Prep", "🎤 面接準備")}</button>
+    <button type="button" class="tab ${tab === "tokyo" ? "on" : ""}" data-jtab="tokyo">${tx("🏛️ Tokyo Public", "🏛️ 東京公的機関")}</button>
     <button type="button" class="tab ${tab === "boards" ? "on" : ""}" data-jtab="boards">${tx("Japan Boards", "日本ボード")}</button>
     <button type="button" class="tab ${tab === "companies" ? "on" : ""}" data-jtab="companies">${t("company_directory")}</button>
   </div>
@@ -1677,6 +1678,7 @@ function renderJobs() {
   : tab === "sme" ? renderSmeTab()
   : tab === "plan" ? renderPlanTab()
   : tab === "prep" ? renderPrepTab()
+  : tab === "tokyo" ? renderTokyoPublicTab()
   : tab === "boards" ? renderBoardsTab()
   : `
   <div class="tabs" style="margin-bottom:10px">
@@ -2626,6 +2628,105 @@ function renderNoteCard() {
     <textarea id="noteText" class="textarea" rows="9" style="width:100%">${esc(text)}</textarea>
     <button type="button" class="btn secondary sm" id="copyNote" style="margin-top:8px">${tx("Copy note", "コピー")}</button>
   </div>`;
+}
+
+
+/* ---------- Tokyo Public & Institutional (official sources) ---------- */
+const TOKYO_PUBLIC_SOURCES = [
+  {
+    id: "mofa",
+    name: "Ministry of Foreign Affairs (MOFA)",
+    nameJp: "外務省（採用情報）",
+    url: "https://www.mofa.go.jp/mofaj/annai/saiyo/index.html",
+    en: "Official recruitment page for permanent staff, mid-career / experienced hires, and fixed-term posts. Open the page to see currently open positions and apply through the MOFA application process (often via their my-page system).",
+    jp: "総合職・専門職・一般職、社会人経験者採用、任期付職員などの公式採用ページ。現在の募集はサイトで確認し、外務省の応募手続き（マイページ等）で応募してください。",
+    tags: ["public", "tokyo", "midcareer"]
+  },
+  {
+    id: "jetro",
+    name: "JETRO (Japan External Trade Organization)",
+    nameJp: "ジェトロ（採用情報）",
+    url: "https://www.jetro.go.jp/recruit/",
+    en: "Recruitment for full-time staff, fixed-term / contract staff, advisors and specialists. Check the current openings on the official recruit page and apply via the method listed for each post.",
+    jp: "正規職員・常勤嘱託・非常勤・アドバイザー・専門家などの採用情報。公式採用ページで募集中のポストを確認し、各募集要項の方法で応募してください。",
+    tags: ["public", "tokyo", "midcareer", "foreign"]
+  },
+  {
+    id: "jica",
+    name: "JICA — Mid-career / Career Recruitment",
+    nameJp: "JICA（社会人採用）",
+    url: "https://www.jica.go.jp/recruit/shokuin/mid-career/",
+    en: "Mid-career and fixed-term positions at the Japan International Cooperation Agency. Register on the JICA recruit my-page, check open posts, and apply online when a recruitment window is open.",
+    jp: "国際協力機構の社会人採用（総合職・有期雇用職制）。採用マイページに登録し、募集中のポストを確認してオンラインで応募します。",
+    tags: ["public", "tokyo", "midcareer", "foreign"]
+  },
+  {
+    id: "embassies",
+    name: "Foreign Embassies in Tokyo",
+    nameJp: "駐日外国公館（大使館）",
+    url: "https://www.mofa.go.jp/about/emb_cons/protocol/",
+    en: "Official list of foreign missions in Japan (MOFA protocol pages). Many embassies post local staff and specialist vacancies on their own websites or LinkedIn. Use this directory to find the embassy, then open its careers / recruitment page to check openings and apply.",
+    jp: "外務省の駐日外国公館リスト。多くの大使館は自国サイトやLinkedInで現地スタッフ・専門職を募集します。リストから大使館を探し、各公館の採用ページで募集を確認して応募してください。",
+    tags: ["public", "tokyo", "foreign"]
+  },
+  {
+    id: "tokyo_foreigner_center",
+    name: "Tokyo Employment Service Center for Foreigners",
+    nameJp: "東京外国人雇用サービスセンター",
+    url: "https://jsite.mhlw.go.jp/tokyo-foreigner/",
+    en: "Public employment service (Hello Work system) for foreign residents and international students seeking full-time work in professional categories. Visit in person (Yotsuya / FRESC) or use the centre’s guidance pages; job counselling and placement are free. English support available by appointment.",
+    jp: "専門的・技術的分野での就職を目指す外国人・留学生向けの公的職業紹介（ハローワーク系統）。四ツ谷のセンター（FRESC）で無料の職業相談・紹介を利用できます。英語対応は予約制。",
+    tags: ["public", "tokyo", "foreign", "free"]
+  }
+];
+
+function renderTokyoPublicTab() {
+  const role = (typeof getActiveRole === "function" ? getActiveRole() : "") || "";
+  return `
+  <div class="card" style="border-color:rgba(212,179,106,0.45)">
+    <div style="font-size:14px;font-weight:700">🏛️ ${tx("Tokyo Public & Institutional", "東京の公的・国際機関")}</div>
+    <p class="sub" style="margin-top:6px">${tx(
+      "These are official recruitment channels (not third-party job boards). Open each site to see currently open positions and complete the application on that organisation’s page. FindJob Now does not submit applications for you.",
+      "第三者の求人サイトではなく、各機関の公式採用窓口です。サイトを開いて募集中のポストを確認し、各機関の手続きで応募してください。FindJob Nowは代理応募しません。"
+    )}</p>
+  </div>
+  ${TOKYO_PUBLIC_SOURCES.map(s => {
+    const title = STATE.settings?.lang === "jp" ? (s.nameJp || s.name) : s.name;
+    const desc = STATE.settings?.lang === "jp" ? s.jp : s.en;
+    const tagHtml = (s.tags || []).map(t => {
+      const map = {
+        public: ["🏛️ Official", "🏛️ 公式"],
+        tokyo: ["📍 Tokyo", "📍 東京"],
+        midcareer: ["🧑‍💼 Mid-career", "🧑‍💼 社会人"],
+        foreign: ["🌐 Foreigner-friendly path", "🌐 外国人向けルート"],
+        free: ["🆓 Free service", "🆓 無料"]
+      };
+      const lab = map[t] || [t, t];
+      return `<span class="chip" style="font-size:10px;padding:2px 6px">${STATE.settings?.lang === "jp" ? lab[1] : lab[0]}</span>`;
+    }).join("");
+    return `
+    <div class="card" style="margin-top:10px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+        <div style="font-weight:700;font-size:14px">${esc(title)}</div>
+      </div>
+      <div class="chip-row" style="margin:6px 0">${tagHtml}</div>
+      <p class="sub" style="margin:0 0 10px">${esc(desc)}</p>
+      <a class="btn primary sm" style="display:inline-block;text-decoration:none" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">
+        🔗 ${tx("Open official page · check openings · apply there", "公式ページを開く · 募集を確認 · そこで応募")}
+      </a>
+    </div>`;
+  }).join("")}
+  <div class="card" style="margin-top:12px;padding:12px;border-style:dashed">
+    <div style="font-size:13px;font-weight:700">${tx("How to use this section", "このセクションの使い方")}</div>
+    <ol style="margin:8px 0 0 18px;font-size:13px;color:var(--mu);line-height:1.55">
+      <li>${tx("Open the official page for the organisation that interests you.", "興味のある機関の公式ページを開く。")}</li>
+      <li>${tx("Check whether any positions are currently open (recruitment windows open and close).", "現在募集中のポストがあるか確認する（募集期間は限られます）。")}</li>
+      <li>${tx("Follow that organisation’s application instructions (often a my-page or email).", "各機関の応募方法（マイページやメールなど）に従う。")}</li>
+      <li>${tx("After you apply, mark it in the Tracker tab and set a follow-up reminder.", "応募後はTrackerタブに記録し、フォローアップを設定する。")}</li>
+    </ol>
+  </div>
+  ${typeof renderNoteCard === "function" ? renderNoteCard() : ""}
+  `;
 }
 
 function renderEasyTab() {
