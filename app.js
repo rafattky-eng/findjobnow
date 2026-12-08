@@ -1,7 +1,7 @@
 // FindJob Now V9.9.0 — Real-job-first ranking: Easy Apply + Freshness + Company Quality + Interview Chance scores; redesigned job cards & dashboard sections; stronger semantic role groups; foreigner-focused filters
 // FindJob Now V9.8.0 — Resume Results screen post-upload; optional wizard; stronger Japan apply path
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "10.0.0";
+const APP_VERSION = "11.0.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1293,13 +1293,16 @@ function runAnalysis(text, goWizard) {
     if (top) {
       if (!STATE.onboarding.desiredRole) STATE.onboarding.desiredRole = top;
       STATE.targetJobs = STATE.targetJobs || { titles: [], careerGoal: "" };
-      if (!(STATE.targetJobs.titles || []).length) STATE.targetJobs.titles = [top];
+      STATE.targetJobs.titles = (rec.high || []).slice(0, 3);
     }
     try { buildTargetDNA({ dna: STATE.dna, scores: STATE.scores, missing: STATE.profile?.missing, name: STATE.profile?.name }); } catch (_) {}
   } catch (_) {}
   // JF-972: show Resume Results immediately (wizard is optional)
-  STATE.view = "resume-results";
+  STATE.view = "jobs";
+  STATE._jobsSection = "apply";
   STATE._showResumeResults = true;
+  STATE._jobRole = null;
+  setTimeout(() => { try { searchLiveJobs(); } catch (_) {} }, 300);
   if (goWizard === "force-wizard") {
     STATE.onboarding.step = 2;
     STATE.onboarding.wizardStep = 1;
@@ -2066,7 +2069,7 @@ function renderCompanyCard(c) {
   </article>`;
 }
 
-function renderJobs() {
+function renderJobsLegacy() {
   const jobs = STATE.jobs || [];
   const roles = getSearchRoles();
   const q = encodeURIComponent(roles[0] || "jobs");
@@ -2119,7 +2122,95 @@ function renderJobs() {
   `;
 }
 
+const CHECK_EXTRA = [
+  { id: "gjobs", name: "Google Jobs (many sites at once)", q: "https://www.google.com/search?ibp=htl;jobs&hl=en&gl=jp&q=", suffix: "%20Japan", url: "https://www.google.com/", en: "Collects listings from many sites; each result links to the employer or board.", jp: "多数のサイトの求人をまとめて表示。各結果は雇用主・求人サイトへ。" }
+];
+function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } }
+
+function renderJobLite(job) {
+  const fit = job.fit || 0, days = job.daysPosted;
+  const col = fit >= 70 ? "var(--ok)" : "var(--ac)";
+  return `<article class="job-card" style="padding:12px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+      <div style="min-width:0"><div class="job-title" style="font-size:15px">${esc(job.title)}</div>
+        <div class="job-company">${esc(job.company)} · ${esc(job.location || "")}</div></div>
+      <div style="text-align:center;flex-shrink:0"><div style="font-size:20px;font-weight:800;color:${col}">${fit}%</div><div class="sub" style="font-size:10px;margin:0">${tx("Fit", "適合")}</div></div>
+    </div>
+    ${(job.fitWhy || []).length ? `<ul class="why-list" style="margin:6px 0">${job.fitWhy.slice(0, 2).map(w => `<li class="good">✓ ${esc(w)}</li>`).join("")}</ul>` : ""}
+    <div class="job-meta" style="margin-bottom:8px"><span class="badge source">${esc(job.source || "Feed")}</span>${days != null ? `<span class="badge source">${days === 0 ? tx("Today", "本日") : days + tx("d ago", "日前")}</span>` : ""}<span class="badge visa">${tx("Live feed", "ライブ")}</span></div>
+    <button type="button" class="btn primary" style="width:100%" data-apply-now="${esc(job.id)}">⚡ ${tx("Apply now — CV + note ready", "今すぐ応募 — 履歴書と応募文を準備済み")}</button>
+    <div class="btn-row" style="margin-top:6px;gap:6px">
+      <button type="button" class="btn ghost sm" data-save-job="${esc(job.id)}">${t("save")}</button>
+      <button type="button" class="btn ghost sm" data-job-applied="${esc(job.id)}">✅ ${tx("Applied", "応募済み")}</button>
+      <button type="button" class="btn ghost sm" data-report-job="${esc(job.id)}">🚫 ${tx("Not relevant", "不要")}</button>
+    </div>
+  </article>`;
+}
+
+function renderApplySection() {
+  const active = getActiveRole();
+  const all = (STATE.jobs || []).filter(j => j.source !== "Seed" && !(STATE.reportedJobs || {})[j.id]);
+  const ranked = [...all].sort((a, b) => (b.fit || 0) - (a.fit || 0));
+  const strong = ranked.filter(j => (j.fit || 0) >= 40);
+  const best = strong.slice(0, STATE._moreList ? 40 : 10);
+  const close = strong.length < 3 ? ranked.filter(j => (j.fit || 0) >= 25 && (j.fit || 0) < 40).slice(0, 5) : [];
+  const p = STATE.profile || {};
+  const langs = (p.languages || []).filter(l => l.rank >= 3).map(l => l.lang + (l.rank === 5 ? " (native)" : "")).join(" · ");
+  const info = STATE._liveInfo;
+  const techOk = typeof TECH_RE !== "undefined" && TECH_RE.test(active);
+  const boards = JAPAN_JOB_BOARD_SOURCES.filter(b => (b.tags || []).some(x => x === "easy" || x === "upload") && b.q && (techOk || !["tokyodev", "japandev"].includes(b.id)));
+  const chips = boards.map(b => { const u = b.q + encodeURIComponent(active); return claimLink(u) ? linkChip(b.name, u) : ""; }).join("");
+  return `
+  <div class="card" style="margin-top:8px;padding:12px">
+    <div style="font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--ac)">${tx("FROM YOUR RESUME", "履歴書から")}</div>
+    <p class="sub" style="margin:4px 0 8px">${p.yrs ? `<strong>${p.yrs}${p.yrs >= 30 ? "+" : ""} ${tx("yrs", "年")}</strong>` : ""}${langs ? " · " + esc(langs) : ""}${p.seniority ? " · " + esc(p.seniority) : ""}</p>
+    ${renderRolePicker(false)}
+    <button type="button" class="btn primary" id="btnSearchJobs" style="width:100%" ${STATE._liveBusy ? "disabled" : ""}>${STATE._liveBusy ? tx(`Checking sources… ${STATE._liveProgress?.done || 0}/${STATE._liveProgress?.total || 0}`, `確認中… ${STATE._liveProgress?.done || 0}/${STATE._liveProgress?.total || 0}`) : tx("🔄 Refresh real openings", "🔄 最新の求人を更新")}</button>
+    ${info ? `<p class="sub" style="margin:6px 0 0;font-size:11px">${tx(`Checked ${info.successCount}/${info.sourceCount} company career feeds · ${new Date(info.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, `${info.successCount}/${info.sourceCount} の採用フィードを確認 · ${new Date(info.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`)}</p>` : ""}
+  </div>
+
+  <h3 style="margin:14px 0 4px;font-size:16px">🎯 ${tx("Best matches — real openings", "おすすめ — 実際の募集")} ${strong.length ? `(${strong.length})` : ""}</h3>
+  ${best.length ? best.map(renderJobLite).join("") : `<div class="card" style="padding:14px"><p class="sub" style="margin:0">${STATE._liveBusy ? tx("Checking company career pages for openings that fit your resume…", "あなたの履歴書に合う募集を確認中…") : tx("No open listing fits your resume in the connected company feeds right now. Use the apply-online sites below — they list many more openings and accept your CV directly.", "接続中の企業フィードには、現在あなたの履歴書に合う募集がありません。下の応募サイトでは多くの求人があり、履歴書を直接アップロードできます。")}</p></div>`}
+  ${strong.length > best.length ? `<button type="button" class="btn secondary" id="btnMoreList" style="width:100%;margin-top:6px">${tx("Show all", "すべて表示")} (${strong.length})</button>` : ""}
+  ${close.length ? `<p class="sub" style="margin:12px 0 4px;font-weight:700">${tx("Closest available (partial fit)", "近い募集（一部一致）")}</p>${close.map(renderJobLite).join("")}` : ""}
+
+  <div class="card accent" style="margin-top:14px">
+    <div style="font-size:14px;font-weight:800">📤 ${tx("Apply online with your CV", "履歴書をアップロードして応募")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx(`Searches for “${active}”. On each site: open a job → Apply → upload your CV → paste your note.`, `「${active}」で検索。各サイトで求人を開く→応募→履歴書をアップロード→応募文を貼り付け。`)}</p>
+    <div class="chip-row">${chips}</div>
+  </div>
+  ${cvReadyBar()}
+  <details class="card" style="margin-top:10px"><summary style="font-weight:700;cursor:pointer">✍️ ${tx("Default application note (auto-filled)", "標準の応募文（自動入力）")}</summary>${renderNoteCard()}</details>`;
+}
+
+function renderCheckSection() {
+  const applyHosts = new Set(JAPAN_JOB_BOARD_SOURCES.map(b => hostOf(b.url)));
+  const rest = list => list.filter(x => !applyHosts.has(hostOf(x.url || x.q)));
+  const blk = (title, body, open) => `<details class="card" ${open ? "open" : ""} style="margin-top:10px"><summary style="font-weight:700;cursor:pointer">${title}</summary>${body}</details>`;
+  return `
+  <p class="sub" style="margin:8px 0">${tx("These sites need you to open them and look for openings. Nothing here is a confirmed vacancy. Each link appears once and is remembered after you open it.", "これらのサイトは、開いて募集を確認する必要があります。確定した求人ではありません。リンクは1回のみ表示され、開いた後は記憶されます。")}</p>
+  ${renderRolePicker(false)}
+  ${blk("🔎 " + tx("Search many sites at once", "複数サイトを一括検索"), renderSourceGroups(CHECK_EXTRA, "sme", true), true)}
+  ${blk("🤝 " + tx("Recruiters & agencies", "エージェント"), renderSourceGroups(AGENCY_SOURCES, "agency", true))}
+  ${blk("🏢 " + tx("Startups, SMEs & Hello Work", "中小企業・ハローワーク"), renderSourceGroups(rest(SME_SOURCES), "sme", true))}
+  ${blk("🏛️ " + tx("Tokyo public & institutional", "東京の公的機関"), renderTokyoPublicTab())}
+  <button type="button" class="btn secondary" data-jsec="legacy" style="width:100%;margin-top:12px">${tx("More tools: plan, interview prep, company list", "その他: 計画・面接準備・企業リスト")}</button>`;
+}
+
+function renderJobs() {
+  const sec = STATE._jobsSection || "apply";
+  if (sec === "legacy") return `<button type="button" class="btn ghost sm" data-jsec="apply" style="margin:8px 0">← ${tx("Back", "戻る")}</button>${renderJobsLegacy()}`;
+  return `
+  <h2 style="margin-top:10px">${t("find_jobs")}</h2>
+  <div class="tabs" style="margin:6px 0 4px">
+    <button type="button" class="tab ${sec === "apply" ? "on" : ""}" data-jsec="apply">⚡ ${tx("Apply now", "今すぐ応募")}</button>
+    <button type="button" class="tab ${sec === "check" ? "on" : ""}" data-jsec="check">🔎 ${tx("Search & check", "探して確認")}</button>
+  </div>
+  ${sec === "check" ? renderCheckSection() : renderApplySection()}`;
+}
+
 function wireJobs() {
+  $$("[data-jsec]").forEach(b => b.addEventListener("click", () => { STATE._jobsSection = b.dataset.jsec; render(); window.scrollTo(0, 0); }));
   $("btnMoreList")?.addEventListener("click", () => { STATE._moreList = true; render(); });
   wireApplyKit();
   $$("[data-jtab]").forEach(b => b.addEventListener("click", () => {
@@ -2410,7 +2501,7 @@ const mapGreenhouse = (d, board) => (d.jobs || []).map(j => {
     source: "Greenhouse · " + board
   };
 });
-const GREENHOUSE_BOARDS = ["moon","thenewyorktimes","klook","tablecheck","anthropic","databricks","mongodb","elastic","okta","pinterest","reddit","discord","robinhood","fastly","grafanalabs","amplitude","mixpanel","sentry","airbnb","stripe","figma","dropbox","gitlab","intercom","asana","remotecom","tripadvisor","lyft","coinbase","brex","ramp","gusto","lattice","cultureamp","webflow","contentful","datadog","twilio","smartsheet","airtable","vercel","netlify","cloudflare","nintendo","mercari","smartnews","preferred","sakana","lycorp","rakuten","cybozu","dena","gmo","freee","moneyforward","layerx","bitkey","andpad","smartbank"];
+const GREENHOUSE_BOARDS = ["getyourguide","viator","tourradar","hostelworld","cloudbeds","mews","sevenrooms","fareharbor","peek","trivago","skyscanner","hopper","moon","thenewyorktimes","klook","tablecheck","anthropic","databricks","mongodb","elastic","okta","pinterest","reddit","discord","robinhood","fastly","grafanalabs","amplitude","mixpanel","sentry","airbnb","stripe","figma","dropbox","gitlab","intercom","asana","remotecom","tripadvisor","lyft","coinbase","brex","ramp","gusto","lattice","cultureamp","webflow","contentful","datadog","twilio","smartsheet","airtable","vercel","netlify","cloudflare","nintendo","mercari","smartnews","preferred","sakana","lycorp","rakuten","cybozu","dena","gmo","freee","moneyforward","layerx","bitkey","andpad","smartbank"];
 const mapLever = (d, site) => (Array.isArray(d) ? d : []).map(j => {
   const cat = j.categories || {};
   const locs = [cat.location].concat(cat.allLocations || []).filter(Boolean);
@@ -2465,6 +2556,64 @@ function greenhouseCompanyName(slug) {
   };
   return names[slug] || slug;
 }
+/* ---------- V11 resume-fit engine: ranks every feed job against THIS resume (any field) ---------- */
+const FIT_FAMILIES = [
+  { id: "travel", re: /inbound|touris|travel|\btours?\b|hospitality|hotel|ryokan|resort|destination|visitor|guest|\bdmc\b|airline|cruise|concierge|itinerar|\bota\b|booking|reservation|旅行|観光|ホテル|インバウンド/i },
+  { id: "tech", re: /software|developer|engineer|programmer|devops|backend|frontend|full[- ]?stack|\bqa\b|sre|mobile|firmware|embedded|システム|エンジニア/i },
+  { id: "data", re: /\bdata\b|analyst|analytics|machine learning|\bai\b|\bbi\b|データ/i },
+  { id: "marketing", re: /marketing|\bseo\b|content|brand|social media|growth|campaign|advertis|\bpr\b|マーケ/i },
+  { id: "sales", re: /\bsales\b|account (manager|executive)|business development|partnership|revenue|customer success|営業/i },
+  { id: "finance", re: /financ|account(ing|ant)|audit|\btax\b|controller|treasury|derivativ|経理|財務/i },
+  { id: "ops", re: /operations|logistic|supply chain|procurement|project manage|program manage|プロジェクト/i },
+  { id: "support", re: /customer (support|service)|help ?desk|technical support|サポート|カスタマー/i },
+  { id: "hr", re: /recruit|talent|human resources|\bhr\b|people (ops|partner)|人事|採用/i },
+  { id: "design", re: /design|\bux\b|\bui\b|creative|illustrat|デザイン/i },
+  { id: "education", re: /teach|instruct|tutor|trainer|educat|lecturer|講師|教育/i },
+  { id: "language", re: /translat|interpret|locali[sz]|bilingual|通訳|翻訳/i },
+  { id: "health", re: /nurs|care ?giver|medical|clinic|pharma|health|介護|看護/i }
+];
+const FIT_GENERIC = new Set(["manager","senior","junior","lead","specialist","officer","staff","assistant","director","head","associate","coordinator","executive","japan","japanese","english","bilingual","general","consultant","advisor","representative","jobs"]);
+function buildFitContext() {
+  const roles = getSearchRoles().filter(r => r && r !== "jobs in Japan");
+  const skills = (STATE.profile?.skills || []);
+  const text = (roles.join(" ") + " " + skills.join(" ") + " " + (STATE.onboarding?.desiredRole || "")).toLowerCase();
+  const words = str => [...new Set(String(str).toLowerCase().split(/[^a-z0-9+#]+/).filter(w => w.length >= 4 && !FIT_GENERIC.has(w)))];
+  return {
+    roles,
+    // earlier roles = better fit for this resume, so they weigh more
+    info: roles.map((r, i) => ({ r, w: [1, 0.7, 0.5][i] || 0.4, bonus: i === 0 ? 10 : 0, toks: words(r), fams: FIT_FAMILIES.filter(f => f.re.test(r)) })),
+    fams: FIT_FAMILIES.filter(f => f.re.test(text)),
+    skillToks: words(skills.join(" ")).slice(0, 24),
+    senior: (STATE.dna?.seniority === "executive") || (STATE.dna?.yrs || 0) >= 12,
+    ja: STATE.dna?.ja || 0
+  };
+}
+function jobFit(job, ctx) {
+  const title = normalizeWords(job.title), desc = normalizeWords(job.description);
+  const rawT = String(job.title || ""), rawD = String(job.description || ""), rawC = String(job.company || "");
+  let best = 0, bestRole = "", fieldHit = false;
+  ctx.info.forEach(ri => {
+    const hit = jobRelevantTo({ title: job.title, description: job.description }, ri.r);
+    const tok = Math.min(16, ri.toks.filter(w => title.includes(w)).length * 8);
+    const fam = ri.fams.some(f => f.re.test(rawT));
+    const raw = (hit ? 35 : 0) + tok + (fam ? 50 : 0);
+    if (!raw) return;
+    const v = raw * ri.w + ri.bonus;
+    if (v > best) { best = v; bestRole = hit ? ri.r : ""; fieldHit = fam; }
+  });
+  let sc = best; const why = [];
+  if (bestRole) why.push(tx("Matches your target role: ", "希望職種に一致：") + bestRole);
+  else if (fieldHit) why.push(tx("Same field as your resume", "履歴書と同じ分野"));
+  if (!best && ctx.fams.some(f => f.re.test(rawD) || f.re.test(rawC))) sc += 12;
+  const sk = ctx.skillToks.filter(w => desc.includes(w));
+  if (sk.length) { sc += Math.min(15, sk.length * 5); why.push(tx("Uses your skills: ", "あなたのスキル：") + sk.slice(0, 3).join(", ")); }
+  if (ctx.senior && /manager|director|head|lead|chief|principal|senior|general manager|部長|マネージャー/i.test(rawT)) { sc += 8; why.push(tx("Senior-level role", "シニア向けポジション")); }
+  else if (ctx.senior && /intern|junior|assistant|entry|part[- ]?time|clerk|trainee/i.test(rawT)) sc -= 20;
+  if (job.language === "Japanese" && ctx.ja < 3) sc -= 25;
+  if (job.daysPosted != null && job.daysPosted <= 14) sc += 4;
+  return { fit: Math.max(0, Math.min(100, Math.round(sc))), why };
+}
+
 async function searchLiveJobs() {
   if (STATE._liveBusy) return;
   STATE._liveBusy = true;
@@ -2551,6 +2700,7 @@ async function searchLiveJobs() {
       }
     }));
 
+    const FITCTX = buildFitContext();
     const targetRoles = roles.length ? roles : [""];
     const byKey = new Map();
     raw.forEach(({ x, src }) => {
@@ -2570,6 +2720,7 @@ async function searchLiveJobs() {
       job.location = x.location || "Not specified";
       job.language = /[\u3000-\u30ff\u3400-\u9fff]/.test((x.title || "") + " " + (x.description || "")) ? "Japanese" : "English / Unknown";
       job.applicationMethod = "Application method not verified";
+      { const ft = jobFit(job, FITCTX); job.fit = ft.fit; job.fitWhy = ft.why; if (ft.fit >= 40 && !job.roles.length && FITCTX.roles[0]) job.roles = [FITCTX.roles[0]]; }
       byKey.set(key, job);
     });
 
@@ -2588,6 +2739,7 @@ async function searchLiveJobs() {
     // V9.9.0: drop low-value / scam / very old jobs, then rank by final multi-factor score
     list = list.filter(j => !isLowValueJob(j));
     list.sort((a, b) => {
+      if ((b.fit || 0) !== (a.fit || 0)) return (b.fit || 0) - (a.fit || 0);
       // Real role-matched jobs first
       const roleA = (a.roles || []).length ? 1 : 0;
       const roleB = (b.roles || []).length ? 1 : 0;
@@ -2625,7 +2777,7 @@ async function searchLiveJobs() {
     if (keepPrevious) {
       jobSay(tx("Sources are unavailable. Previous results are retained; check each employer page before applying.", "ソースに接続できません。前回の結果を保持しています。応募前に雇用主のページを確認してください。"), 0);
     } else if (list.length) {
-      jobSay(tx(`${list.length} jobs found · ${diag.roleMatched} match your roles`, `求人 ${list.length}件 · 希望職種に一致 ${diag.roleMatched}件`), 1);
+      jobSay(tx(`${diag.roleMatched} good matches · ${list.length} jobs checked`, `良い一致 ${diag.roleMatched}件 · 確認 ${list.length}件`), 1);
     } else if (!successCount) {
       jobSay(tx("Job feeds could not be reached. Check the source errors below and try again.", "求人フィードに接続できませんでした。下のエラーを確認して再試行してください。"), 0);
     } else {
@@ -2928,12 +3080,11 @@ const PRIORITY_ORDER = [
 ];
 
 const STEPS = [
-  ["1 · Upload your CV once (stays on this device) and review your Profile: years, languages, skills, seniority.", "1 · 履歴書を一度アップロード（端末内のみ）。経験年数・語学・スキル・シニアリティを確認。"],
-  ["2 · Confirm 3 target roles — start with the best-fit ones, not everything.", "2 · 希望職種を3つ確定 — まず最も合うものから。"],
-  ["3 · Review your Top 10 picks (live feeds first), then your target employers’ career pages. Each link is shown once.", "3 · 上位10件（ライブフィード優先）と志望企業の採用ページを確認。各リンクは1回のみ表示。"],
-  ["4 · Prepare a tailored note, apply on the employer’s own form, and attach your CV yourself.", "4 · 応募文を調整し、雇用主のフォームで応募。履歴書はご自身で添付。"],
-  ["5 · Reach out to 1–2 recruiters or hiring managers a week (agencies listed under Agencies).", "5 · 週1〜2件、エージェントや採用担当へ直接連絡。"],
-  ["6 · Log every application in Tracker and follow up after 5–7 days.", "6 · 応募はTrackerに記録し、5〜7日後にフォロー。"]
+  ["1 · Upload your CV once (stays on this device). Roles are chosen for you from the resume.", "1 · 履歴書を一度アップロード（端末内のみ）。職種は履歴書から自動選択。"],
+  ["2 · Apply now: open your best-matched real openings and tap Apply — your CV and note are ready.", "2 · 今すぐ応募：最適な実際の募集を開き「応募」をタップ。履歴書と応募文は準備済み。"],
+  ["3 · Apply online: use the sites where you upload your CV and paste the note.", "3 · オンライン応募：履歴書をアップロードし応募文を貼り付けられるサイトを利用。"],
+  ["4 · Search & check: open agencies, company and public sites for openings.", "4 · 探して確認：エージェント・企業・公的サイトを開いて募集を確認。"],
+  ["5 · Mark applied, then follow up after 5–7 days in Tracker.", "5 · 応募済みにして、5〜7日後にTrackerでフォロー。"]
 ];
 
 /* ---------- Application note ---------- */
@@ -3039,7 +3190,7 @@ function cvReadyBar() {
 }
 
 function renderSourceCard(s, kind) {
-  const href = s.q ? s.q + srcQuery() : s.url;
+  const href = s.q ? s.q + srcQuery() + (s.suffix || "") : s.url;
   const tags = (s.tags || []).map(k => `<span class="badge ${k === "top" ? "ready" : "source"}">${tx(TAG_LABEL[k][0], TAG_LABEL[k][1])}</span>`).join("");
   return `
   <article class="job-card" style="padding:12px">
@@ -3058,14 +3209,14 @@ function renderSourceCard(s, kind) {
   </article>`;
 }
 
-function renderSourceGroups(list, kind) {
+function renderSourceGroups(list, kind, noPicker) {
   const vis = visibleSources(list);
-  const hrefOf = x => x.q ? x.q + srcQuery() : x.url;
+  const hrefOf = x => x.q ? x.q + srcQuery() + (x.suffix || "") : x.url;
   const todo = [], done = [];
   vis.forEach(x => { const h = hrefOf(x); if (!claimLink(h)) return; (wasOpened(h) ? done : todo).push(x); });
   const withQ = todo.filter(x => x.q), noQ = todo.filter(x => !x.q);
   const head = (t0) => `<p class="sub" style="margin:14px 0 6px;font-weight:700">${t0}</p>`;
-  return `${renderRolePicker(false)}
+  return `${noPicker ? "" : renderRolePicker(false)}
   ${withQ.length ? head(tx("🔎 Search with your role", "🔎 職種で検索")) + withQ.map(x => renderSourceCard(x, kind)).join("") : ""}
   ${noQ.length ? head(tx("🔗 Website links only", "🔗 ウェブサイトリンクのみ")) + noQ.map(x => renderSourceCard(x, kind)).join("") : ""}
   ${done.length ? `<details style="margin-top:12px"><summary class="sub" style="cursor:pointer">✓ ${tx("Already opened this week", "今週すでに開いた")} (${done.length})</summary>${done.map(x => renderSourceCard(x, kind)).join("")}</details>` : ""}
