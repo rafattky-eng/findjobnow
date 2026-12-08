@@ -910,3 +910,8 @@ details > summary { list-style: revert; }
   align-items: center;
   text-decoration: none !important;
 }
+
+/* V10: next-step card never overflows on small phones */
+.next-pointer.compact .next-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.next-pointer.compact .next-text { flex:1 1 150px; min-width:0; }
+.next-pointer.compact .next-cta { flex:0 0 auto; width:auto; position:static; margin:0; }
