@@ -1,7 +1,7 @@
 // FindJob Now V9.9.0 — Real-job-first ranking: Easy Apply + Freshness + Company Quality + Interview Chance scores; redesigned job cards & dashboard sections; stronger semantic role groups; foreigner-focused filters
 // FindJob Now V9.8.0 — Resume Results screen post-upload; optional wizard; stronger Japan apply path
 // FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "11.0.0";
+const APP_VERSION = "16.0.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1498,85 +1498,93 @@ function japaneseRequirementLabel(level) {
 
 /* ---------- V9.9.0 scoring: Easy Apply, Freshness, Company Quality, Interview Chance ---------- */
 function computeEasyApplyScore(job) {
-  const src = String(job.source || "").toLowerCase();
-  const url = String(job.url || "").toLowerCase();
-  // ATS platforms with typically fast apply flows
-  if (/greenhouse|lever|ashby|smartrecruiters/.test(src) || /greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com/.test(url)) return 85;
-  if (/linkedin/.test(src) || /linkedin\.com\/jobs/.test(url)) return 90;
-  if (/remotive|jobicy/.test(src)) return 55;
-  if (/indeed|gaijinpot|careercross|daijob/.test(src)) return 50;
-  return 40;
+  // Only label Easy Apply when the listing itself explicitly identifies that workflow.
+  const text = `${job.title || ""} ${job.description || ""} ${job.url || ""}`;
+  if (/linkedin\.com\/jobs\/view|easy apply|簡単応募|ワンクリック応募/i.test(text) && /easy apply|簡単応募|ワンクリック応募/i.test(text)) return 100;
+  return 0; // ATS brand/domain alone does not prove a short application.
 }
 
 function computeFreshnessScore(job) {
   const posted = job.posted || job.publication_date || "";
-  if (!posted) return 40;
-  const d = new Date(String(posted).slice(0, 10));
-  if (isNaN(d.getTime())) return 40;
-  const days = Math.floor((Date.now() - d.getTime()) / 86400000);
-  if (days <= 3) return 100;
-  if (days <= 7) return 90;
-  if (days <= 14) return 75;
-  if (days <= 30) return 50;
+  if (!posted) return 0;
+  const d = new Date(String(posted).slice(0, 10) + (String(posted).length === 10 ? "T00:00:00" : ""));
+  if (isNaN(d.getTime())) return 0;
+  const days = Math.max(0, Math.floor((Date.now() - d.getTime()) / 86400000));
+  if (days <= 1) return 100;
+  if (days <= 3) return 90;
+  if (days <= 7) return 80;
+  if (days <= 14) return 60;
+  if (days <= 30) return 40;
   return 10;
 }
 
 function computeCompanyQualityScore(job) {
-  const company = String(job.company || "").toLowerCase();
-  const text = `${job.title || ""} ${job.description || ""} ${job.company || ""}`.toLowerCase();
-  let score = 50;
-  // Known foreigner-friendly companies
-  const friendly = (typeof FOREIGNER_FRIENDLY_COMPANIES !== "undefined" ? FOREIGNER_FRIENDLY_COMPANIES : [])
-    .filter(c => c.type === "foreign-friendly")
-    .map(c => c.name.toLowerCase());
-  if (friendly.some(n => company.includes(n.split(" ")[0]) || n.includes(company.split(" ")[0]))) score += 25;
-  if (job.visaStatus === "yes" || job.visa) score += 15;
-  if (job.japaneseRequirement === "not_required" || job.japaneseRequirement === "english_only") score += 10;
-  if (/international|global team|english.?speaking|foreigner.?friendly|visa sponsorship/i.test(text)) score += 8;
-  // Risk signals
-  if (/commission only|unpaid internship|no salary|volunteer only/i.test(text)) score -= 30;
-  return Math.max(10, Math.min(100, score));
+  // This is a listing-evidence score, not a factual employer reputation rating.
+  const url = String(job.url || "");
+  const source = String(job.source || "").toLowerCase();
+  let score = 35;
+  if (/greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com/.test(url)) score += 25;
+  else if (/jobicy|remotive/.test(source)) score += 10;
+  if (/^https:\/\//i.test(url)) score += 10;
+  if (job.company && job.title) score += 10;
+  if (/commission only|unpaid internship|no salary|volunteer only|pay to apply/i.test(`${job.title} ${job.description}`)) score -= 35;
+  return Math.max(0, Math.min(100, score));
 }
 
 function computeInterviewChance(job, matchScore) {
-  const m = matchScore || job.matchScore || 50;
-  const easy = job.easyApplyScore || 40;
-  const visa = job.visaStatus === "yes" ? 15 : (job.visaStatus === "no" ? -10 : 0);
-  const jaFit = (job.japaneseRequirement === "not_required" || job.japaneseRequirement === "english_only") ? 10
-    : (job.japaneseRequirement === "unknown" ? 0 : -5);
-  const fresh = (job.freshnessScore || 40) >= 75 ? 8 : 0;
-  const raw = m * 0.55 + easy * 0.15 + (job.companyQualityScore || 50) * 0.15 + visa + jaFit + fresh;
-  return Math.max(5, Math.min(98, Math.round(raw)));
+  // Heuristic fit index, not a statistically validated probability of interview.
+  const resume = Math.max(0, Math.min(100, Number(matchScore || job.matchScore || 0)));
+  const profile = STATE.profile || {};
+  const years = parseInt(profile.yrs, 10) || 0;
+  const title = String(job.title || "");
+  const seniorRole = /manager|director|head|lead|chief|senior|マネージャー|部長/i.test(title);
+  const juniorRole = /intern|junior|assistant|entry|trainee|インターン|アシスタント/i.test(title);
+  const experience = seniorRole ? (years >= 5 ? 100 : years >= 2 ? 65 : 35) : juniorRole ? (years <= 5 ? 85 : 60) : (years >= 2 ? 85 : 60);
+  const visaNeeded = !!(STATE.dna && STATE.dna.visaNeeded);
+  const visa = !visaNeeded ? 100 : job.visaStatus === "yes" ? 100 : job.visaStatus === "no" ? 0 : 50;
+  const langs = Array.isArray(profile.languages) ? profile.languages : [];
+  const ja = (langs.find(x => /japanese|日本語/i.test(String(x.lang || ""))) || {}).rank || Number(STATE.onboarding?.japanese || 0);
+  const jr = job.japaneseRequirement || "unknown";
+  let language = 50;
+  if (["not_required", "english_only"].includes(jr)) language = 100;
+  else if (jr === "unknown") language = 50;
+  else if (/N1|N2|native|business_or_fluent/.test(jr)) language = ja >= 4 ? 100 : ja >= 3 ? 65 : 25;
+  else if (/N3/.test(jr)) language = ja >= 3 ? 100 : ja >= 2 ? 65 : 30;
+  else language = ja >= 2 ? 85 : 45;
+  const roles = getSearchRoles();
+  const industry = roles.some(r => jobRelevantTo({ title: job.title, description: job.description }, r)) ? 100 : 50;
+  const prefs = selectedLocations();
+  const location = !prefs.length || prefs.includes("Any") || (job.region === "japan" && prefs.includes("Japan")) ? 100 : job.region === "japan" ? 75 : 25;
+  return Math.round(resume * .35 + experience * .20 + visa * .15 + language * .15 + industry * .10 + location * .05);
 }
 
-function interviewChanceLabel(pct) {
-  if (pct >= 85) return { en: "Very Strong Match", jp: "非常に強いマッチ", cls: "excellent" };
-  if (pct >= 70) return { en: "Strong Match", jp: "強いマッチ", cls: "good" };
-  if (pct >= 50) return { en: "Possible Match", jp: "可能性あり", cls: "ok" };
-  return { en: "Long Shot", jp: "厳しい可能性", cls: "risk" };
+function applicationDifficulty(job) {
+  const text = String(job.description || "").toLowerCase();
+  let points = 0;
+  if (/assessment|aptitude test|coding test|case study|課題|適性検査/.test(text)) points += 2;
+  if (/cover letter|required documents|portfolio|職務経歴書|志望動機/.test(text)) points += 1;
+  if (/create an account|register|profile required|アカウント登録/.test(text)) points += 1;
+  if (/multiple interview|three rounds|4 rounds|複数回面接/.test(text)) points += 1;
+  return points >= 3 ? "Long" : points >= 1 ? "Moderate" : "Unknown";
 }
 
 function computeFinalRankScore(job) {
-  // New ranking formula (V9.9.0):
-  // 30% Resume Match · 20% Interview Chance · 15% Easy Apply · 15% Visa Support · 10% Freshness · 5% Japanese Fit · 5% Company Quality
-  const match = job.matchScore || 0;
-  const interview = job.interviewChance || 50;
-  const easy = job.easyApplyScore || 40;
-  const visa = job.visaStatus === "yes" ? 100 : (job.visaStatus === "no" ? 20 : 45);
-  const fresh = job.freshnessScore || 40;
-  let jaFit = 50;
-  const jr = job.japaneseRequirement || "unknown";
-  if (jr === "not_required" || jr === "english_only") jaFit = 95;
-  else if (jr === "unknown") jaFit = 55;
-  else if (jr === "conversational" || jr === "basic") jaFit = 60;
-  else if (/^N[3-5]/.test(jr)) jaFit = 50;
-  else if (/^N[1-2]/.test(jr) || jr === "business_or_fluent" || jr === "native") jaFit = 30;
-  const company = job.companyQualityScore || 50;
-  // V10: fit first. Visa weight only applies when the person actually needs sponsorship.
-  if (STATE.dna?.visaNeeded) {
-    return Math.round(match * 0.30 + interview * 0.15 + easy * 0.05 + visa * 0.20 + fresh * 0.10 + jaFit * 0.10 + company * 0.10);
-  }
-  return Math.round(match * 0.40 + interview * 0.15 + easy * 0.05 + fresh * 0.15 + jaFit * 0.15 + company * 0.10);
+  const interview = Number(job.interviewChance || 0);
+  const quality = Number(job.jobQualityScore || 0);
+  const freshness = Number(job.freshnessScore || 0);
+  const visa = job.visaStatus === "yes" ? 100 : job.visaStatus === "no" ? 0 : 35;
+  const easy = job.easyApply === true ? 100 : 0;
+  const trust = Number(job.employerTrustScore || 0);
+  const location = job.region === "japan" ? 100 : 0;
+  return Math.round(interview * .25 + quality * .20 + freshness * .20 + visa * .15 + easy * .10 + trust * .05 + location * .05);
+}
+
+function interviewChanceLabel(pct) {
+  if (pct >= 90) return { en: "Excellent fit", jp: "非常に高い適合", cls: "excellent" };
+  if (pct >= 75) return { en: "Strong fit", jp: "高い適合", cls: "good" };
+  if (pct >= 60) return { en: "Good fit", jp: "適合", cls: "ok" };
+  if (pct >= 40) return { en: "Stretch fit", jp: "挑戦的な適合", cls: "risk" };
+  return { en: "Low fit", jp: "適合度低", cls: "risk" };
 }
 
 function isLowValueJob(job) {
@@ -1607,6 +1615,13 @@ function enrichJob(raw, source) {
   };
   job.region = isJapanListing(job) ? "japan" : "overseas";
   job.visa = job.visaStatus === "yes"; // backwards compatibility for existing filters
+  job.easyApply = computeEasyApplyScore(job) === 100;
+  job.easyApplyStatus = job.easyApply ? "confirmed_signal" : "not_confirmed";
+  job.applicationDifficulty = applicationDifficulty(job);
+  job.employerTrustScore = computeCompanyQualityScore(job);
+  job.listingTrustLabel = job.employerTrustScore >= 75 ? "Stronger source evidence" : job.employerTrustScore >= 50 ? "Some source evidence" : "Verify employer";
+  job.jobQualityScore = Math.round((job.url && /^https:\/\//i.test(job.url) ? 25 : 0) + (job.title && job.company ? 20 : 0) + (job.description && job.description.length > 250 ? 20 : 0) + (job.posted || job.publication_date ? 20 : 0) + (job.location && job.location !== "Not specified" ? 15 : 0));
+  job.visaSupport = job.visaStatus === "yes" ? true : job.visaStatus === "no" ? false : "unknown";
   const scored = scoreJobMatch(job, STATE.profile, STATE.targetDNA, STATE.onboarding);
   job.matchScore = scored.score;
   job.targetScore = scored.targetScore;
@@ -1618,6 +1633,7 @@ function enrichJob(raw, source) {
   job.freshnessScore = computeFreshnessScore(job);
   job.companyQualityScore = computeCompanyQualityScore(job);
   job.interviewChance = computeInterviewChance(job, job.matchScore);
+  job.interviewChanceScore = job.interviewChance;
   job.finalRankScore = computeFinalRankScore(job);
   job.daysPosted = (() => {
     const p = job.posted || "";
@@ -1987,7 +2003,7 @@ function renderJobCard(job) {
   const days = job.daysPosted != null ? job.daysPosted : null;
   const isJapan = /japan|日本|tokyo|東京|osaka|大阪/i.test(String(job.location || "") + " " + String(job.title || ""));
   const engFriendly = japanLanguage === "not_required" || japanLanguage === "english_only" || /no japanese|english only|日本語不要/i.test(String(job.description || ""));
-  const easy = job.easyApplyScore != null ? job.easyApplyScore : computeEasyApplyScore(job);
+  const easy = job.easyApply === true ? 100 : 0;
   const interview = job.interviewChance != null ? job.interviewChance : computeInterviewChance(job, score);
   const icLabel = interviewChanceLabel(interview);
   const rank = job.finalRankScore != null ? job.finalRankScore : computeFinalRankScore(job);
@@ -1998,7 +2014,7 @@ function renderJobCard(job) {
   else if (visaStatus === "no") trust.push(`<span class="trust risk">${tx("No visa signal", "ビザ支援なし")}</span>`);
   else trust.push(`<span class="trust muted">${tx("Visa unknown", "ビザ不明")}</span>`);
   if (engFriendly) trust.push(`<span class="trust good">${tx("English-friendly", "英語可")}</span>`);
-  if (easy >= 80) trust.push(`<span class="trust good">${tx("Easy Apply", "簡単応募")}</span>`);
+  if (job.easyApply === true) trust.push(`<span class="trust good">${tx("Easy Apply signal", "簡単応募の記載")}</span>`);
   if (job.remote) trust.push(`<span class="trust good">${tx("Remote", "リモート")}</span>`);
   if (isJapan) trust.push(`<span class="trust good">${tx("Japan-based", "日本拠点")}</span>`);
   return `
@@ -2008,24 +2024,25 @@ function renderJobCard(job) {
     <div class="trust-row">${trust.join("")}</div>
     <div class="score-grid" style="margin:10px 0 6px;grid-template-columns:repeat(4,1fr);gap:6px">
       <div class="score-card" style="padding:8px 4px"><div class="score-val" style="font-size:16px;color:var(--ac)">${score}%</div><div class="score-lbl" style="font-size:10px">${tx("Match", "適合")}</div></div>
-      <div class="score-card" style="padding:8px 4px"><div class="score-val" style="font-size:16px">${interview}%</div><div class="score-lbl" style="font-size:10px">${tx("Interview", "面接確率")}</div></div>
+      <div class="score-card" style="padding:8px 4px"><div class="score-val" style="font-size:16px">${interview}%</div><div class="score-lbl" style="font-size:10px">${tx("Fit estimate", "適合目安")}</div></div>
       <div class="score-card" style="padding:8px 4px"><div class="score-val" style="font-size:16px">${easy}</div><div class="score-lbl" style="font-size:10px">${tx("Easy Apply", "簡単応募")}</div></div>
       <div class="score-card" style="padding:8px 4px"><div class="score-val" style="font-size:16px">${rank}</div><div class="score-lbl" style="font-size:10px">${tx("Rank", "総合")}</div></div>
     </div>
     <div style="font-size:11px;margin:2px 0 6px;color:var(--mu)">
-      <strong class="${icLabel.cls === "excellent" || icLabel.cls === "good" ? "good" : ""}">${tx(icLabel.en, icLabel.jp)}</strong>
+      <strong class="${icLabel.cls === "excellent" || icLabel.cls === "good" ? "good" : ""}">${tx("Profile fit estimate", "プロフィール適合目安")}</strong>
       ${days != null ? ` · ${days === 0 ? tx("Today", "本日") : days + tx("d ago", "日前")}` : (postedDate ? ` · ${esc(postedDate)}` : "")}
     </div>
     <div class="job-meta">
       <span class="badge source">${esc(job.source || "Web")}</span>
       <span class="badge ${visaStatus === "yes" ? "visa" : visaStatus === "no" ? "risk" : "source"}">${esc(visaStatusLabel(visaStatus))}</span>
       <span class="badge source">${esc(japaneseRequirementLabel(japanLanguage))}</span>
-      ${easy >= 80 ? `<span class="badge visa">${tx("Easy Apply", "簡単応募")}</span>` : ""}
+      ${job.easyApply === true ? `<span class="badge visa">${tx("Easy Apply", "簡単応募")}</span>` : `<span class="badge source">${tx("Apply method unverified", "応募方法未確認")}</span>`}
     </div>
-    <p class="sub" style="margin:6px 0">${tx("Public-feed listing — confirm it is still open on the employer page before applying.", "公開フィードの求人です。応募前に雇用主ページで募集中か確認してください。")}</p>
+    <p class="sub" style="margin:6px 0">${tx("Application difficulty", "応募の難易度")}: <strong>${esc(job.applicationDifficulty || applicationDifficulty(job))}</strong> · ${tx("Listing evidence", "掲載情報の信頼度")}: ${esc(job.listingTrustLabel || "Verify employer")}</p>
+    <p class="sub" style="margin:6px 0">${tx("Public-feed listing — active status, eligibility and visa policy must be confirmed on the employer page. This app cannot verify a vacancy by HTTP status alone.", "公開フィードの求人です。募集状況・応募資格・ビザ方針は雇用主ページで確認してください。このアプリはHTTPステータスだけで募集状況を確認できません。")}</p>
     ${job.language === "Japanese" || job.language === "English / Unknown" ? `<p class="sub" style="margin:6px 0">${tx("Listing language is not the same as the required working language. Use the job description to confirm.", "掲載ページの言語と必要な業務言語は別です。求人内容で確認してください。")}</p><a class="chip" href="${esc(safeUrl("https://translate.google.com/translate?sl=auto&tl=" + (STATE.settings.lang === "jp" ? "ja" : "en") + "&u=" + encodeURIComponent(job.url)))}" target="_blank" rel="noopener noreferrer">${STATE.settings.lang === "jp" ? "日本語に翻訳（外部）" : "Translate page (external)"}</a>` : ""}
     <div class="match-bar" style="margin-top:6px"><i style="width:${Math.min(100, rank)}%"></i></div>
-    <p class="sub" style="margin:4px 0">${tx("Scores are local rule-based estimates (match, interview chance, easy-apply ease). Not AI predictions or hiring guarantees.", "スコアは端末内ルールによる目安です。AI予測や採用保証ではありません。")}</p>
+    <p class="sub" style="margin:4px 0">${tx("Scores are local profile-fit and listing-evidence estimates, not a real interview probability, employer endorsement, or hiring guarantee.", "スコアは端末内ルールによる目安です。AI予測や採用保証ではありません。")}</p>
     <ul class="why-list" style="margin-top:8px"><li class="${job.workType === "part" || job.workType === "full" ? "good" : "miss"}">${job.workType === "part" || job.workType === "full" ? "✓" : "•"} ${esc(workTypeJobLabel(job.workType))}</li>${job.region === "overseas" ? `<li class="miss">🌏 ${tx("Outside Japan / overseas listing. Check where you may work and whether you are eligible.", "日本国外（海外）の求人です。勤務地と応募資格を確認してください。")}</li>` : ""}</ul>
     ${renderJobFlags(job)}
     ${(job.good?.length || job.miss?.length) ? `
@@ -2137,7 +2154,7 @@ function renderJobLite(job) {
       <div style="text-align:center;flex-shrink:0"><div style="font-size:20px;font-weight:800;color:${col}">${fit}%</div><div class="sub" style="font-size:10px;margin:0">${tx("Fit", "適合")}</div></div>
     </div>
     ${(job.fitWhy || []).length ? `<ul class="why-list" style="margin:6px 0">${job.fitWhy.slice(0, 2).map(w => `<li class="good">✓ ${esc(w)}</li>`).join("")}</ul>` : ""}
-    <div class="job-meta" style="margin-bottom:8px"><span class="badge source">${esc(job.source || "Feed")}</span>${days != null ? `<span class="badge source">${days === 0 ? tx("Today", "本日") : days + tx("d ago", "日前")}</span>` : ""}<span class="badge visa">${tx("Live feed", "ライブ")}</span></div>
+    <div class="job-meta" style="margin-bottom:8px"><span class="badge source">${esc(job.source || "Feed")}</span>${days != null ? `<span class="badge source">${days === 0 ? tx("Today", "本日") : days + tx("d ago", "日前")}</span>` : ""}<span class="badge source">${esc(job.visaStatus === "yes" ? "Visa signal found" : job.visaStatus === "no" ? "No visa support stated" : "Visa: unknown")}</span>${job.easyApply ? `<span class="badge visa">⚡ Easy Apply</span>` : ""}</div>
     <button type="button" class="btn primary" style="width:100%" data-apply-now="${esc(job.id)}">⚡ ${tx("Apply now — CV + note ready", "今すぐ応募 — 履歴書と応募文を準備済み")}</button>
     <div class="btn-row" style="margin-top:6px;gap:6px">
       <button type="button" class="btn ghost sm" data-save-job="${esc(job.id)}">${t("save")}</button>
@@ -2149,7 +2166,7 @@ function renderJobLite(job) {
 
 function renderApplySection() {
   const active = getActiveRole();
-  const all = (STATE.jobs || []).filter(j => j.source !== "Seed" && !(STATE.reportedJobs || {})[j.id]);
+  const all = filteredJobs((STATE.jobs || []).filter(j => j.source !== "Seed" && !(STATE.reportedJobs || {})[j.id]));
   const ranked = [...all].sort((a, b) => (b.fit || 0) - (a.fit || 0));
   const strong = ranked.filter(j => (j.fit || 0) >= 40);
   const best = strong.slice(0, STATE._moreList ? 40 : 10);
@@ -2169,6 +2186,16 @@ function renderApplySection() {
     ${info ? `<p class="sub" style="margin:6px 0 0;font-size:11px">${tx(`Checked ${info.successCount}/${info.sourceCount} company career feeds · ${new Date(info.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, `${info.successCount}/${info.sourceCount} の採用フィードを確認 · ${new Date(info.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`)}</p>` : ""}
   </div>
 
+  <div class="card" style="margin-top:10px;padding:10px">
+    <strong>${tx("Opportunity signals", "求人シグナル")}</strong>
+    <div class="score-grid" style="grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">
+      <div class="score-card"><div class="score-val">${all.length}</div><div class="score-lbl">${tx("Listings", "掲載数")}</div></div>
+      <div class="score-card"><div class="score-val">${all.filter(j=>j.easyApply===true).length}</div><div class="score-lbl">${tx("Easy Apply confirmed", "簡単応募確認")}</div></div>
+      <div class="score-card"><div class="score-val">${all.filter(j=>j.visaStatus==="yes").length}</div><div class="score-lbl">${tx("Visa signal", "ビザ記載")}</div></div>
+    </div>
+    <p class="sub" style="margin:6px 0 0">${tx("Unknown means the feed did not provide evidence. Interview fit is a heuristic, not a hiring probability. Job links must be checked before applying.", "不明はフィードに根拠がない状態です。面接適合度は目安であり採用確率ではありません。応募前に求人リンクを確認してください。")}</p>
+  </div>
+  ${renderJobFilters()}
   <h3 style="margin:14px 0 4px;font-size:16px">🎯 ${tx("Best matches — real openings", "おすすめ — 実際の募集")} ${strong.length ? `(${strong.length})` : ""}</h3>
   ${best.length ? best.map(renderJobLite).join("") : `<div class="card" style="padding:14px"><p class="sub" style="margin:0">${STATE._liveBusy ? tx("Checking company career pages for openings that fit your resume…", "あなたの履歴書に合う募集を確認中…") : tx("No open listing fits your resume in the connected company feeds right now. Use the apply-online sites below — they list many more openings and accept your CV directly.", "接続中の企業フィードには、現在あなたの履歴書に合う募集がありません。下の応募サイトでは多くの求人があり、履歴書を直接アップロードできます。")}</p></div>`}
   ${strong.length > best.length ? `<button type="button" class="btn secondary" id="btnMoreList" style="width:100%;margin-top:6px">${tx("Show all", "すべて表示")} (${strong.length})</button>` : ""}
@@ -2250,11 +2277,11 @@ function wireJobs() {
     searchLiveJobs();
   });
   $("btnClearFilters")?.addEventListener("click", () => {
-    STATE._jf = { visa: false, noJa: false, remote: false, easy: false, min: 0 };
+    STATE._jf = { visa: false, noJa: false, remote: false, easy: false, min: 0, week: false, tokyo: false };
     render();
   });
   $("btnAllFilters")?.addEventListener("click", () => {
-    STATE._jf = { visa: true, noJa: true, remote: true, easy: true, min: 60 };
+    STATE._jf = { visa: true, noJa: true, remote: true, easy: true, min: 60, week: true, tokyo: true };
     render();
   });
   $$("[data-save-job]").forEach(btn => {
@@ -2707,10 +2734,13 @@ async function searchLiveJobs() {
       const clean = { title: stripHtml(x.title), description: stripHtml(x.description) };
       const matched = targetRoles.filter(role => !role || jobRelevantTo(clean, role));
       const canonical = String(x.url || "").split("?")[0].replace(/\/$/, "");
-      const key = String(x.id || (clean.title + "|" + x.company + "|" + x.location + "|" + canonical)).toLowerCase();
+      const key = [String(x.company || "").toLowerCase().replace(/[^a-z0-9]/g,""), String(clean.title || "").toLowerCase().replace(/[^a-z0-9]/g,""), String(x.location || "").toLowerCase().replace(/[^a-z0-9]/g,"")].join("|") || canonical.toLowerCase();
       if (byKey.has(key)) {
         const existing = byKey.get(key);
-        matched.forEach(m => { if (m && !existing.roles.includes(m)) existing.roles.push(m); });
+        const oldDate = new Date(existing.publication_date || existing.posted || 0).getTime() || 0;
+        const newDate = new Date(x.publication_date || x.posted || 0).getTime() || 0;
+        if (newDate > oldDate) { const rolesKeep = [...new Set([...(existing.roles || []), ...matched.filter(Boolean)])]; const replacement = { ...x, roles: rolesKeep }; byKey.set(key, replacement); }
+        else matched.forEach(m => { if (m && !existing.roles.includes(m)) existing.roles.push(m); });
         return;
       }
       if (!x.title || !x.company || !/^https?:\/\//i.test(String(x.url || ""))) return;
@@ -2738,19 +2768,7 @@ async function searchLiveJobs() {
     };
     // V9.9.0: drop low-value / scam / very old jobs, then rank by final multi-factor score
     list = list.filter(j => !isLowValueJob(j));
-    list.sort((a, b) => {
-      if ((b.fit || 0) !== (a.fit || 0)) return (b.fit || 0) - (a.fit || 0);
-      // Real role-matched jobs first
-      const roleA = (a.roles || []).length ? 1 : 0;
-      const roleB = (b.roles || []).length ? 1 : 0;
-      if (roleB !== roleA) return roleB - roleA;
-      // Then by new final ranking formula
-      const fa = a.finalRankScore || 0;
-      const fb = b.finalRankScore || 0;
-      if (fb !== fa) return fb - fa;
-      // Tie-break: fresher first, then higher match
-      return (b.freshnessScore || 0) - (a.freshnessScore || 0) || (b.matchScore || 0) - (a.matchScore || 0);
-    });
+    list.sort((a, b) => (b.finalRankScore || 0) - (a.finalRankScore || 0) || (b.freshnessScore || 0) - (a.freshnessScore || 0) || (b.matchScore || 0) - (a.matchScore || 0));
     // Japan listings first, then overseas, so a big overseas pool cannot bury Japan results.
     list.sort((a, b) => (a.region === "japan" ? 0 : 1) - (b.region === "japan" ? 0 : 1));
     {
@@ -3509,7 +3527,7 @@ function jobFlags(job) {
   if (job.remote) out.push(["good", tx("Remote possible", "リモート可")]);
   return out;
 }
-function jobFilterState() { if (!STATE._jf) STATE._jf = { visa: false, noJa: false, remote: false, easy: false, min: 0 }; return STATE._jf; }
+function jobFilterState() { if (!STATE._jf) STATE._jf = { visa: false, noJa: false, remote: false, easy: false, min: 0, week: false, tokyo: false }; return STATE._jf; }
 function filteredJobs(jobs) {
   const f = jobFilterState();
   return jobs.filter(j => {
@@ -3517,7 +3535,9 @@ function filteredJobs(jobs) {
     if (f.remote && !j.remote) return false;
     const jr = j.japaneseRequirement || detectJapaneseRequirement(`${j.title || ""} ${j.description || ""}`);
     if (f.noJa && jr !== "not_required" && jr !== "english_only") return false;
-    if (f.easy && (j.easyApplyScore || computeEasyApplyScore(j)) < 80) return false;
+    if (f.easy && j.easyApply !== true) return false;
+    if (f.week && (j.daysPosted == null || j.daysPosted > 7)) return false;
+    if (f.tokyo && !/tokyo|東京/i.test(String(j.location || ""))) return false;
     if (f.min && (j.matchScore || 0) < f.min) return false;
     return true;
   });
@@ -3526,7 +3546,9 @@ function renderJobFilters() {
   const f = jobFilterState();
   const chip = (k, label, on) => `<button type="button" class="chip ${on ? "on" : ""}" data-jf="${k}">${label}</button>`;
   return `<div class="chip-row" style="margin:10px 0 4px">
-    ${chip("easy", "⚡ " + tx("Easy Apply", "簡単応募"), f.easy)}
+    ${chip("easy", "⚡ " + tx("Easy Apply confirmed", "簡単応募確認済み"), f.easy)}
+    ${chip("week", "🆕 " + tx("This week", "今週掲載"), f.week)}
+    ${chip("tokyo", "📍 Tokyo", f.tokyo)}
     ${chip("visa", "🛂 " + tx("Visa support", "ビザ支援"), f.visa)}
     ${chip("noJa", "🇬🇧 " + tx("No Japanese needed", "日本語不要"), f.noJa)}
     ${chip("remote", "🏠 " + tx("Remote", "リモート"), f.remote)}
@@ -3547,7 +3569,12 @@ function renderProgressCard() {
   const A = STATE.applications || {};
   const nApplied = (A.applied || []).length, nInt = (A.interview || []).length, nOff = (A.offer || []).length, nRej = (A.rejected || []).length;
   const sent = nApplied + nInt + nOff + nRej;
+  const saved = (A.saved || []).length;
+  const viewed = Number(STATE.jobsViewed || 0);
   const reply = sent ? Math.round((nInt + nOff + nRej) / sent * 100) : 0;
+  const interviewRate = sent ? Math.round(nInt / sent * 100) : 0;
+  const offerRate = sent ? Math.round(nOff / sent * 100) : 0;
+  const rejectionRate = sent ? Math.round(nRej / sent * 100) : 0;
   const streak = currentStreak();
   const wd = ["S", "M", "T", "W", "T", "F", "S"];
   return `
@@ -3563,9 +3590,11 @@ function renderProgressCard() {
     </div>
     <div style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px">
       <span>${tx("Applications (7d)", "応募数(7日)")}: <strong>${total7}</strong></span>
+      <span>${tx("Saved", "保存")}: <strong>${saved}</strong></span>
       <span>${tx("Interviews", "面接")}: <strong>${nInt}</strong></span>
-      <span>${tx("Reply rate", "返信率")}: <strong>${reply}%</strong></span>
+      <span>${tx("Interview rate", "面接率")}: <strong>${interviewRate}%</strong></span>
     </div>
+    <div class="sub" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">${tx("Offers", "内定")}: <strong>${nOff}</strong> · ${tx("Offer rate", "内定率")}: <strong>${offerRate}%</strong> · ${tx("Rejections", "不採用")}: <strong>${nRej}</strong> · ${tx("Rejection rate", "不採用率")}: <strong>${rejectionRate}%</strong></div>
     ${sent >= 10 && reply < 10 ? `<p class="sub" style="margin-top:8px">💡 ${tx("Low replies: try SME/Startup + agencies, and tailor your note per job.", "返信が少ない場合: 中小企業・エージェントを増やし、応募文を求人ごとに調整。")}</p>` : ""}
   </div>`;
 }
@@ -4152,7 +4181,7 @@ function renderTracker() {
   return `
   ${renderNextPointer(true)}
   <h2 style="margin-top:10px">${tx("Application Tracker", "応募管理")}</h2>
-  <p class="sub">${tx("Local only. Status buttons move items. Interview dates show countdown.", "端末内のみ。ステータスボタンで移動。面接日でカウントダウン。")}</p>
+  <p class="sub">${tx("Local only. Status buttons move items. Interview dates show countdown. Follow-up is suggested after 7 days; this app does not send reminders in the background.", "端末内のみ。ステータスボタンで移動。面接日を表示。7日後のフォローを提案しますが、バックグラウンド通知は送信しません。")}</p>
 
   ${interviewItems.length ? `
   <div class="card" style="margin-bottom:12px;border-color:var(--ac)">
@@ -5247,7 +5276,7 @@ function wireCommon() {
 function wireChrome() {
   if (!window.__fjTrack) {
     window.__fjTrack = true;
-    document.addEventListener("click", e => { const a = e.target.closest && e.target.closest("a[data-track-link],a[data-src-open]"); if (a && a.href) markOpened(a.href); }, true);
+    document.addEventListener("click", e => { const a = e.target.closest && e.target.closest("a[data-track-link],a[data-src-open]"); if (a && a.href) { markOpened(a.href); STATE.jobsViewed = (STATE.jobsViewed || 0) + 1; persist(); } }, true);
   }
   $("btnBack")?.addEventListener("click", () => {
     if (STATE.view === "onboarding") {

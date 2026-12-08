@@ -1,26 +1,33 @@
-# FindJob Now V11.0.0
+# FindJob Now V16.0.0
 
-Japan-focused job discovery platform for foreigners. Private, free, no sign-up.
+Japan-focused, mobile-first job discovery and application tracking PWA. Private, free, no sign-up.
 
-## V11.0.0 focus
-Two-section Jobs screen (Apply now / Search & check), resume-fit ranking of real openings, auto roles, one-tap apply kit. See CHANGELOG-V11.0.0.md.
+## V16.0.0 — JFU16 implementation
+- Evidence-led ranking: 25% profile-fit estimate, 20% listing quality, 20% freshness, 15% explicit visa signal, 10% confirmed Easy Apply signal, 5% source-evidence score, 5% Japan location.
+- Freshness bands: 0–1 day 100; 2–3 days 90; 4–7 days 80; 8–14 days 60; 15–30 days 40; 30+ days 10.
+- Deduplication by normalized company + title + location; newest dated listing replaces older duplicate.
+- Easy Apply is only shown when the listing itself explicitly says Easy Apply. Greenhouse/Lever/Ashby/SmartRecruiters are not automatically treated as Easy Apply.
+- Visa support is a text signal only. Unknown is not treated as supported. Confirm eligibility and immigration policy with the employer.
+- Interview figure is a local profile-fit estimate, NOT a statistically validated probability of receiving an interview.
+- Application difficulty is a heuristic based on listing text; unknown means insufficient evidence.
+- Job feed dashboard reports confirmed Easy Apply and visa signals, and application funnel rates.
+- Added this-week and Tokyo filters. Existing save/applied/interview/offer/rejected tracker and 7-day follow-up suggestions retained.
 
-## V10.0.0 focus
-Fewer, better results for ANY resume: deeper resume analysis, role recommendations scored from the resume itself, no repeated links, Top 10 picks, quality-first daily goal (3-5). See CHANGELOG-V10.0.0.md.
+## Sources and limitations
+The app queries public Jobicy, Remotive, Greenhouse, Lever, Ashby and SmartRecruiters feeds configured in `app.js`. Results are not a complete index of CareerCross, Daijob, LinkedIn, GaijinPot or Jobs in Japan; these remain separate search destinations where provided by the existing app. Feed access depends on provider availability and browser CORS.
 
-## V9.9.0 focus
-Real active jobs first. Multi-factor ranking (match · interview chance · easy apply · visa · freshness · Japanese fit · company quality). Redesigned job cards and dashboard sections for Easy Apply and visa sponsorship signals.
+A feed response does not prove a vacancy remains open. Browser-side checks cannot reliably test every employer URL because of CORS and anti-bot controls. The app therefore labels listings as requiring employer-page verification rather than falsely claiming to detect 404/expired jobs.
 
-See CHANGELOG-V9.9.0.md for the full list of changes.
+The app does not submit applications, upload CVs to employers, send email, or generate background push alerts. It prepares application material and opens the employer page; the user completes submission and updates the tracker.
+
+Employer trust is not objectively measurable from public feed data. The displayed score is explicitly a source/listing-evidence score, not an endorsement or a guarantee that an employer is safe. Watchlist push alerts are not implemented because GitHub Pages has no server-side scheduler in this project.
 
 ## Deploy
-Replace the files in the existing GitHub Pages site with the contents of this package. Hard-refresh the site. On an installed iPhone PWA, close and reopen the app; accept the update prompt when it appears.
+1. Unzip this package.
+2. Upload the **contents of `findjobnow/`** to the existing GitHub Pages repository root, replacing the previous files.
+3. Commit and push.
+4. Open `https://rafattky-eng.github.io/findjobnow/` and refresh. On iPhone, close and reopen the Home Screen app; accept the update prompt or reload Safari.
 
-Service-worker cache: `fj-v11.0.0`.
-
-## Scope
-- Public feeds (Greenhouse, Lever, Ashby, SmartRecruiters, Jobicy, Remotive) + Japan board search links.
-- Scores and labels are local rule-based estimates. Always verify vacancy status, visa support, and language requirements on the employer page.
-- The app prepares notes and tracks applications; it does not submit applications.
+Service-worker cache: `fj-v16.0.0`.
 
 Copyright © 2026 Rafat Kotaki.
