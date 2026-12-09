@@ -1,7 +1,7 @@
-// FindJob Now V17.0.0 — Smart Apply foundations: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
+// FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "17.0.0";
+const APP_VERSION = "17.0.1";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1654,14 +1654,25 @@ function applicationDifficulty(job) {
 }
 
 function computeFinalRankScore(job) {
+  // V17.0.1: role/fit match is the dominant signal so unrelated remote gigs cannot outrank real matches.
+  const fit = Number(job.fit != null ? job.fit : job.matchScore || 0);
   const interview = Number(job.interviewChance || 0);
   const quality = Number(job.jobQualityScore || 0);
   const freshness = Number(job.freshnessScore || 0);
   const visa = job.visaStatus === "yes" ? 100 : job.visaStatus === "no" ? 0 : 35;
-  const easy = job.easyApply === true ? 100 : 0;
+  const easy = job.easyApply === true ? 100 : (Number(job.easyApplyScore || 0) >= 80 ? 70 : 0);
   const trust = Number(job.employerTrustScore || 0);
   const location = job.region === "japan" ? 100 : 0;
-  return Math.round(interview * .25 + quality * .20 + freshness * .20 + visa * .15 + easy * .10 + trust * .05 + location * .05);
+  return Math.round(
+    fit * 0.40 +
+    interview * 0.12 +
+    quality * 0.10 +
+    freshness * 0.12 +
+    visa * 0.08 +
+    easy * 0.10 +
+    trust * 0.03 +
+    location * 0.05
+  );
 }
 
 function interviewChanceLabel(pct) {
@@ -1689,7 +1700,7 @@ function enrichJob(raw, source) {
     title: (typeof stripHtml === "function" ? stripHtml(raw.title || raw.name || "Role") : (raw.title || "Role")),
     company: raw.company || raw.company_name || raw.organization || "",
     url: raw.url || raw.job_url || raw.apply_url || "#",
-    location: raw.location || raw.candidate_required_location || "Japan",
+    location: raw.location || raw.candidate_required_location || "Not specified",
     description: fullDescription.slice(0, 600),
     source,
     visaStatus: detectVisaSupport(scanText),
@@ -2092,6 +2103,21 @@ function applyNowFlow(job) {
     showApplySheet(job, copied);
   });
 }
+function applicationRouteLabel(job) {
+  const url = String(job?.url || "");
+  const source = String(job?.source || "").toLowerCase();
+  if (/boards\.greenhouse\.io|greenhouse\.io\//i.test(url) ||
+      /jobs\.lever\.co|lever\.co\//i.test(url) ||
+      /ashbyhq\.com/i.test(url) ||
+      /jobs\.smartrecruiters\.com/i.test(url)) {
+    return tx("Employer ATS application page", "雇用主ATS応募ページ");
+  }
+  if (/jobicy|remotive/i.test(source) || /jobicy\.com|remotive\.com/i.test(url)) {
+    return tx("External listing — employer apply route not confirmed", "外部求人掲載 — 雇用主の応募先未確認");
+  }
+  return tx("Employer page — verify application route", "雇用主ページ — 応募方法を確認");
+}
+
 function renderJobCard(job) {
   const score = job.matchScore || 0;
   const visaStatus = job.visaStatus || (job.visa ? "yes" : "unknown");
@@ -2105,7 +2131,7 @@ function renderJobCard(job) {
   const icLabel = interviewChanceLabel(interview);
   const rank = job.finalRankScore != null ? job.finalRankScore : computeFinalRankScore(job);
   const trust = [];
-  trust.push(`<span class="trust live">${tx("Live feed", "ライブフィード")}</span>`);
+  trust.push(`<span class="trust live">${tx("Public feed", "公開求人フィード")}</span>`);
   trust.push(`<span class="trust verify">${tx("Verify on site", "サイトで要確認")}</span>`);
   if (visaStatus === "yes") trust.push(`<span class="trust good">${tx("Visa signal", "ビザ記載あり")}</span>`);
   else if (visaStatus === "no") trust.push(`<span class="trust risk">${tx("No visa signal", "ビザ支援なし")}</span>`);
@@ -2133,10 +2159,10 @@ function renderJobCard(job) {
       <span class="badge source">${esc(job.source || "Web")}</span>
       <span class="badge ${visaStatus === "yes" ? "visa" : visaStatus === "no" ? "risk" : "source"}">${esc(visaStatusLabel(visaStatus))}</span>
       <span class="badge source">${esc(japaneseRequirementLabel(japanLanguage))}</span>
-      ${job.easyApply === true ? `<span class="badge visa">${tx("Easy Apply", "簡単応募")}</span>` : `<span class="badge source">${tx("Apply method unverified", "応募方法未確認")}</span>`}
+      ${job.easyApply === true ? `<span class="badge visa">${tx("Easy Apply signal", "簡単応募シグナル")}</span>` : `<span class="badge source">${esc(applicationRouteLabel(job))}</span>`}
     </div>
     <p class="sub" style="margin:6px 0">${tx("Application difficulty", "応募の難易度")}: <strong>${esc(job.applicationDifficulty || applicationDifficulty(job))}</strong> · ${tx("Listing evidence", "掲載情報の信頼度")}: ${esc(job.listingTrustLabel || "Verify employer")}</p>
-    <p class="sub" style="margin:6px 0">${tx("Public-feed listing — active status, eligibility and visa policy must be confirmed on the employer page. This app cannot verify a vacancy by HTTP status alone.", "公開フィードの求人です。募集状況・応募資格・ビザ方針は雇用主ページで確認してください。このアプリはHTTPステータスだけで募集状況を確認できません。")}</p>
+    <p class="sub" style="margin:6px 0">${tx("Feed result, not a guaranteed active vacancy. Open the employer page to confirm it is still accepting applications. An ATS page is a direct application destination, not an API-based auto-apply integration.", "フィードの求人情報であり、募集中を保証するものではありません。応募受付中か雇用主ページで確認してください。ATSページは直接応募先ですが、APIによる自動応募連携ではありません。")}</p>
     ${job.language === "Japanese" || job.language === "English / Unknown" ? `<p class="sub" style="margin:6px 0">${tx("Listing language is not the same as the required working language. Use the job description to confirm.", "掲載ページの言語と必要な業務言語は別です。求人内容で確認してください。")}</p><a class="chip" href="${esc(safeUrl("https://translate.google.com/translate?sl=auto&tl=" + (STATE.settings.lang === "jp" ? "ja" : "en") + "&u=" + encodeURIComponent(job.url)))}" target="_blank" rel="noopener noreferrer">${STATE.settings.lang === "jp" ? "日本語に翻訳（外部）" : "Translate page (external)"}</a>` : ""}
     <div class="match-bar" style="margin-top:6px"><i style="width:${Math.min(100, rank)}%"></i></div>
     <p class="sub" style="margin:4px 0">${tx("Scores are local profile-fit and listing-evidence estimates, not a real interview probability, employer endorsement, or hiring guarantee.", "スコアは端末内ルールによる目安です。AI予測や採用保証ではありません。")}</p>
@@ -2540,10 +2566,26 @@ function roleTokens(role) {
 function jobRelevantTo(job, role) {
   const title = normalizeWords(job.title);
   const desc = normalizeWords(job.description);
+  const blob = title + " " + desc;
   const terms = roleTerms(role);
-  if (terms.some(term => title.includes(normalizeWords(term)))) return true;
+  // Full-phrase / synonym hit in TITLE is strong signal
+  if (terms.some(term => {
+    const t = normalizeWords(term);
+    return t.length >= 4 && title.includes(t);
+  })) return true;
   const tokens = roleTokens(role);
   if (!tokens.length) return false;
+  // Single short token roles (e.g. "Travel") must hit title with field context,
+  // not a random description mention or unrelated domain.
+  if (tokens.length === 1) {
+    const w = tokens[0];
+    if (!title.includes(w)) return false;
+    // Reject pure language/localization/content-review titles when role is travel/ops/hospitality
+    if (/travel|tour|hospitality|hotel|inbound|tourism|operations|customer|sales/i.test(role)) {
+      if (/english to |review lead|locali[sz]|translat|interpret|subtitle|proofread|content review|ui,? marketing/i.test(job.title || "")) return false;
+    }
+    return true;
+  }
   const titleHits = tokens.filter(w => title.includes(w)).length;
   const descHits = tokens.filter(w => desc.includes(w)).length;
   return titleHits >= 1 || (tokens.length >= 2 && descHits >= Math.max(2, Math.ceil(tokens.length * 0.6)));
@@ -2565,12 +2607,26 @@ function lcSet(k, v) {
     localStorage.setItem("fj_lc_" + k, JSON.stringify({ t: Date.now(), v }));
   } catch (_) {}
 }
+async function runWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  const count = Math.max(1, Math.min(Number(limit) || 1, items.length || 1));
+  await Promise.all(Array.from({ length: count }, async () => {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index], index);
+    }
+  }));
+  return results;
+}
+
 async function fetchCached(url, ttl, mapper) {
   const hit = lcGet(url, ttl);
   if (hit) return { list: hit, ok: true, cached: true, error: "" };
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 10000);
+    const timer = setTimeout(() => ctrl.abort(), 9000);
     try {
       const response = await fetch(url, { signal: ctrl.signal, headers: { Accept: "application/json" } });
       if (!response.ok) throw new Error("HTTP " + response.status);
@@ -2604,7 +2660,7 @@ const mapSmartRecruiters = (d, co) => (d.content || []).map(j => {
     title: j.name,
     company: (j.company && j.company.name) || co,
     url: "https://jobs.smartrecruiters.com/" + co + "/" + j.id,
-    location: [loc.city, loc.region, (loc.country || "").toUpperCase() === "JP" ? "Japan" : loc.country].filter(Boolean).join(", ") || "Japan",
+    location: [loc.city, loc.region, (loc.country || "").toUpperCase() === "JP" ? "Japan" : loc.country].filter(Boolean).join(", ") || "Not specified",
     description: String(j.name || "") + " " + String((j.department && j.department.label) || ""),
     publication_date: String(j.releasedDate || "").slice(0, 10),
     employmentType: (j.typeOfEmployment && j.typeOfEmployment.label) || "",
@@ -2661,11 +2717,25 @@ const REMOTIVE_TTL = 6 * 60 * 60 * 1000; // Remotive advises no more than 4 requ
 
 const JP_PLACE_RE = /japan|日本|tokyo|東京|osaka|大阪|kyoto|京都|nagoya|名古屋|fukuoka|福岡|yokohama|横浜|kawasaki|川崎|sapporo|札幌|kobe|神戸|hiroshima|広島|sendai|仙台|chiba|千葉|saitama|埼玉|okinawa|沖縄|aichi|愛知|kanagawa|神奈川|hyogo|兵庫|shizuoka|静岡|hokkaido|北海道|ibaraki|茨城|tochigi|栃木|gunma|群馬|niigata|新潟|nagano|長野|gifu|岐阜|mie|三重|shiga|滋賀|nara|奈良|wakayama|和歌山|okayama|岡山|yamaguchi|山口|kumamoto|熊本|kagoshima|鹿児島|nagasaki|長崎|oita|大分|miyazaki|宮崎|aomori|青森|iwate|岩手|akita|秋田|yamagata|山形|fukushima|福島|toyama|富山|ishikawa|石川|fukui|福井|tottori|鳥取|shimane|島根|tokushima|徳島|kagawa|香川|ehime|愛媛|kochi|高知|saga|佐賀/i;
 function isJapanEligibleListing(job) {
-  const location = String(job?.location || "");
+  const location = String(job?.location || "").trim();
   const detail = `${job?.title || ""} ${job?.description || ""}`;
-  if (JP_PLACE_RE.test(location)) return true;
-  // A remote / worldwide label alone is NOT proof that Japan applicants are eligible.
-  return /(remote|リモート|work from anywhere|worldwide|anywhere)/i.test(location) && JP_PLACE_RE.test(detail);
+  // Reject mega multi-country lists (e.g. Welo-style "Argentina, Australia, … Japan, … Vietnam") —
+  // these are global remote gigs, not Japan-focused roles.
+  const countryLike = (location.match(/,/g) || []).length;
+  if (countryLike >= 4 && /argentina|australia|brazil|canada|germany|india|mexico|philippines|poland|spain|turkey|vietnam|worldwide/i.test(location)) {
+    const japanFirst = /^(japan|日本|tokyo|東京)/i.test(location.replace(/^\s*remote[:\s-]*/i, ""));
+    if (!japanFirst) return false;
+  }
+  if (JP_PLACE_RE.test(location)) {
+    if (countryLike <= 2) return true;
+    if (/^(japan|日本|tokyo|東京)/i.test(location) || /japan\s*(remote|only)|remote\s*(in\s*)?japan|日本国内|日本在住/i.test(location + " " + detail)) return true;
+    return false;
+  }
+  // Remote / worldwide alone is NOT proof Japan applicants are eligible.
+  if (/(remote|リモート|work from anywhere|worldwide|anywhere)/i.test(location)) {
+    return /japan\s*(based|remote|only|eligible|applicants)|remote\s*(from\s*)?japan|日本在住|日本国内|東京(勤務|リモート)|candidates?\s*(in|from)\s*japan/i.test(detail);
+  }
+  return false;
 }
 function greenhouseCompanyName(slug) {
   const names = {
@@ -2720,7 +2790,7 @@ function jobFit(job, ctx) {
     const hit = jobRelevantTo({ title: job.title, description: job.description }, ri.r);
     const tok = Math.min(16, ri.toks.filter(w => title.includes(w)).length * 8);
     const fam = ri.fams.some(f => f.re.test(rawT));
-    const raw = (hit ? 35 : 0) + tok + (fam ? 50 : 0);
+    const raw = (hit ? 40 : 0) + tok + (fam ? 45 : 0);
     if (!raw) return;
     const v = raw * ri.w + ri.bonus;
     if (v > best) { best = v; bestRole = hit ? ri.r : ""; fieldHit = fam; }
@@ -2728,13 +2798,25 @@ function jobFit(job, ctx) {
   let sc = best; const why = [];
   if (bestRole) why.push(tx("Matches your target role: ", "希望職種に一致：") + bestRole);
   else if (fieldHit) why.push(tx("Same field as your resume", "履歴書と同じ分野"));
-  if (!best && ctx.fams.some(f => f.re.test(rawD) || f.re.test(rawC))) sc += 12;
-  const sk = ctx.skillToks.filter(w => desc.includes(w));
-  if (sk.length) { sc += Math.min(15, sk.length * 5); why.push(tx("Uses your skills: ", "あなたのスキル：") + sk.slice(0, 3).join(", ")); }
+  // Weak description-only family hits should not inflate fit for unrelated titles
+  if (!best && ctx.fams.some(f => f.re.test(rawT))) sc += 10;
+  const sk = ctx.skillToks.filter(w => desc.includes(w) || title.includes(w));
+  if (sk.length) { sc += Math.min(12, sk.length * 4); why.push(tx("Uses your skills: ", "あなたのスキル：") + sk.slice(0, 3).join(", ")); }
   if (ctx.senior && /manager|director|head|lead|chief|principal|senior|general manager|部長|マネージャー/i.test(rawT)) { sc += 8; why.push(tx("Senior-level role", "シニア向けポジション")); }
   else if (ctx.senior && /intern|junior|assistant|entry|part[- ]?time|clerk|trainee/i.test(rawT)) sc -= 20;
   if (job.language === "Japanese" && ctx.ja < 3) sc -= 25;
   if (job.daysPosted != null && job.daysPosted <= 14) sc += 4;
+  // Domain mismatch: localization / language-pair review roles vs travel/ops targets
+  const targetTravelOps = ctx.fams.some(f => f.id === "travel" || f.id === "ops" || f.id === "support" || f.id === "sales");
+  const isLangPair = /english to |to (ukrainian|german|french|spanish|portuguese|japanese|korean|chinese)|locali[sz]ation|translat|interpret|subtitle|proofread|content review|review lead for ui/i.test(rawT + " " + rawD);
+  if (targetTravelOps && isLangPair) {
+    sc -= 55;
+    why.push(tx("Different domain (language / localization)", "別分野（言語・ローカライズ）"));
+  }
+  // Pure marketing/UI content roles when target is travel
+  if (targetTravelOps && /\b(ui|ux)\b.*content|marketing & product content|product content/i.test(rawT) && !/travel|tour|hotel|hospitality|inbound/i.test(rawT)) {
+    sc -= 25;
+  }
   return { fit: Math.max(0, Math.min(100, Math.round(sc))), why };
 }
 
@@ -2775,7 +2857,7 @@ async function searchLiveJobs() {
     SMARTRECRUITERS_COS.forEach(co => requests.push({
       name: "SmartRecruiters · " + co,
       url: "https://api.smartrecruiters.com/v1/companies/" + co + "/postings?limit=100&country=jp",
-      ttl: GH_TTL, mapper: d => mapSmartRecruiters(d, co), filter: () => true
+      ttl: GH_TTL, mapper: d => mapSmartRecruiters(d, co), filter: isJapanEligibleListing
     }));
     LEVER_SITES.forEach(site => requests.push({
       name: "Lever · " + leverCompanyName(site),
@@ -2796,7 +2878,7 @@ async function searchLiveJobs() {
     if (STATE.view === "jobs") render();
 
     // Each source has its own timeout; one unavailable feed must never block the others.
-    const settled = await Promise.all(requests.map(async source => {
+    const settled = await runWithConcurrency(requests, 16, async source => {
       try {
         const r = await fetchCached(source.url, source.ttl, source.mapper);
         const accepted = (r.list || []).filter(source.filter);
@@ -2822,7 +2904,7 @@ async function searchLiveJobs() {
           jobSay(label, 1);
         }
       }
-    }));
+    });
 
     const FITCTX = buildFitContext();
     const targetRoles = roles.length ? roles : [""];
@@ -2847,7 +2929,11 @@ async function searchLiveJobs() {
       job.location = x.location || "Not specified";
       job.language = /[\u3000-\u30ff\u3400-\u9fff]/.test((x.title || "") + " " + (x.description || "")) ? "Japanese" : "English / Unknown";
       job.applicationMethod = "Application method not verified";
-      { const ft = jobFit(job, FITCTX); job.fit = ft.fit; job.fitWhy = ft.why; if (ft.fit >= 40 && !job.roles.length && FITCTX.roles[0]) job.roles = [FITCTX.roles[0]]; }
+      { const ft = jobFit(job, FITCTX); job.fit = ft.fit; job.fitWhy = ft.why;
+        // V17.0.1: NEVER force the user's target role onto unrelated jobs.
+        // Only keep roles that actually matched via jobRelevantTo.
+        if (ft.fit < 45) job.roles = [];
+      }
       byKey.set(key, job);
     });
 
@@ -2863,14 +2949,24 @@ async function searchLiveJobs() {
       roleMatched: list.filter(j => (j.roles || []).length).length,
       rawTotal: raw.length
     };
-    // V9.9.0: drop low-value / scam / very old jobs, then rank by final multi-factor score
+    // V9.9.0 / V17.0.1: drop low-value / scam / very old jobs, then rank by final multi-factor score
     list = list.filter(j => !isLowValueJob(j));
-    list.sort((a, b) => (b.finalRankScore || 0) - (a.finalRankScore || 0) || (b.freshnessScore || 0) - (a.freshnessScore || 0) || (b.matchScore || 0) - (a.matchScore || 0));
+    // Drop clear domain mismatches and very low fit so localization gigs never dominate a Travel search
+    const minFit = wantsOverseas ? 30 : 42;
+    list = list.filter(j => {
+      const f = Number(j.fit != null ? j.fit : j.matchScore || 0);
+      if (f >= minFit) return true;
+      // Keep explicit Easy Apply + Japan jobs even if fit is moderate, but never pure lang-pair roles for travel users
+      if (j.easyApply === true && j.region === "japan" && f >= 28) return true;
+      return false;
+    });
+    list.forEach(j => { if (j.finalRankScore == null) j.finalRankScore = computeFinalRankScore(j); });
+    list.sort((a, b) => (b.finalRankScore || 0) - (a.finalRankScore || 0) || (b.fit || 0) - (a.fit || 0) || (b.freshnessScore || 0) - (a.freshnessScore || 0));
     // Japan listings first, then overseas, so a big overseas pool cannot bury Japan results.
     list.sort((a, b) => (a.region === "japan" ? 0 : 1) - (b.region === "japan" ? 0 : 1));
     {
-      const matchedList = list.filter(j => (j.roles || []).length).slice(0, 120);
-      const otherList = list.filter(j => !(j.roles || []).length).slice(0, wantsOverseas ? 60 : 80);
+      const matchedList = list.filter(j => (j.roles || []).length || (j.fit || 0) >= 55).slice(0, 100);
+      const otherList = list.filter(j => !(j.roles || []).length && (j.fit || 0) < 55).slice(0, wantsOverseas ? 40 : 30);
       list = matchedList.concat(otherList);
     }
 
