@@ -1,7 +1,7 @@
-// FindJob Now V9.9.0 — Real-job-first ranking: Easy Apply + Freshness + Company Quality + Interview Chance scores; redesigned job cards & dashboard sections; stronger semantic role groups; foreigner-focused filters
-// FindJob Now V9.8.0 — Resume Results screen post-upload; optional wizard; stronger Japan apply path
-// FindJob Now V7.1 — Local storage & state
-const APP_VERSION = "16.0.0";
+// FindJob Now V17.0.0 — Smart Apply foundations: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
+// FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
+// FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
+const APP_VERSION = "17.0.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -11,6 +11,24 @@ const W = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch 
 function defaultState() {
   return {
     profile: null,
+    // V17 Master Application Profile (editable contact + preferences)
+    masterProfile: {
+      name: "",
+      email: "",
+      phone: "",
+      currentLocation: "",
+      nationality: "",
+      visaStatus: "",
+      currentCountry: "",
+      linkedin: "",
+      portfolio: "",
+      website: "",
+      preferredLocations: [],
+      preferredIndustries: [],
+      preferredRoles: []
+    },
+    // V17 Default / Master Application Note (base for job-specific notes)
+    masterNote: "",
     scores: null,
     matches: null,
     dna: null,
@@ -70,12 +88,79 @@ function migrate(raw) {
   if (s.onboarding.experience && !["entry","1-3","3-5","5-10","10+"].includes(s.onboarding.experience)) {
     if (s.onboarding.experience === "experienced") s.onboarding.experience = "3-5";
   }
+  // V17 Master Profile + Default Note migration
+  if (!s.masterProfile || typeof s.masterProfile !== "object") {
+    s.masterProfile = defaultState().masterProfile;
+  } else {
+    const d = defaultState().masterProfile;
+    for (const k of Object.keys(d)) {
+      if (s.masterProfile[k] === undefined) s.masterProfile[k] = d[k];
+    }
+  }
+  if (typeof s.masterNote !== "string") s.masterNote = "";
+  // Seed masterProfile name from existing profile / onboarding when empty
+  if (!s.masterProfile.name && s.profile?.name) s.masterProfile.name = s.profile.name;
+  if (!s.masterProfile.visaStatus && s.onboarding?.visaStatus) s.masterProfile.visaStatus = s.onboarding.visaStatus;
+  if (!s.masterProfile.preferredRoles?.length && s.onboarding?.desiredRoles?.length) {
+    s.masterProfile.preferredRoles = [...s.onboarding.desiredRoles];
+  }
+  if (!s.masterProfile.preferredLocations?.length && s.onboarding?.locations?.length) {
+    s.masterProfile.preferredLocations = [...s.onboarding.locations];
+  }
   return s;
 }
 
 let STATE = migrate(L(STORAGE_KEY, null));
 
 function persist() { W(STORAGE_KEY, STATE); }
+
+/* ---------- V17 Smart Apply: Master Profile + Readiness ---------- */
+function getMasterProfile() {
+  return STATE.masterProfile || defaultState().masterProfile;
+}
+
+function profileCompletionScore() {
+  const mp = getMasterProfile();
+  const fields = [
+    !!mp.name,
+    !!mp.email,
+    !!mp.phone,
+    !!mp.currentLocation || !!mp.currentCountry,
+    !!mp.nationality,
+    !!mp.visaStatus,
+    !!mp.linkedin || !!mp.portfolio || !!mp.website,
+    (mp.preferredLocations && mp.preferredLocations.length > 0) || !!STATE.onboarding?.location,
+    (mp.preferredRoles && mp.preferredRoles.length > 0) || !!STATE.onboarding?.desiredRole,
+    !!STATE.cvText || !!STATE.cvFileMeta,
+    !!STATE.masterNote || !!(STATE.profile && STATE.profile.name)
+  ];
+  const filled = fields.filter(Boolean).length;
+  return Math.round((filled / fields.length) * 100);
+}
+
+function applyReadinessScore(job) {
+  let score = 0;
+  const hasResume = !!(STATE.cvFileMeta || STATE.cvText);
+  const hasName = !!(getMasterProfile().name || STATE.profile?.name);
+  const hasContact = !!(getMasterProfile().email || getMasterProfile().phone);
+  const hasNote = !!(STATE.masterNote || (job && job.title));
+  const match = job ? (job.matchScore || 0) : 0;
+  const completion = profileCompletionScore();
+
+  if (hasResume) score += 30;
+  if (hasName) score += 15;
+  if (hasContact) score += 15;
+  if (hasNote) score += 15;
+  score += Math.round(completion * 0.15);
+  score += Math.round(Math.min(100, match) * 0.1);
+  return Math.min(100, Math.round(score));
+}
+
+function readinessLabel(score) {
+  if (score >= 85) return { en: "Ready to Apply", jp: "応募準備完了", cls: "ok" };
+  if (score >= 65) return { en: "Almost ready", jp: "ほぼ準備完了", cls: "warn" };
+  return { en: "Missing information", jp: "情報不足", cls: "bad" };
+}
 
 /* ---------- Resume file storage (IndexedDB; V9.2.0) ---------- */
 const CV_DB_NAME = "findjobnow-private-files";
@@ -1814,7 +1899,7 @@ function showApplySheet(job, copied) {
   const lang = STATE.settings?.lang === "jp" ? "jp" : "en";
   const role = job?.title || "";
   const company = job?.company || "";
-  let name = STATE.profile?.name || STATE.applicantName || "";
+  let name = getMasterProfile().name || STATE.profile?.name || STATE.applicantName || "";
   const url = (job.url && job.url !== "#") ? safeUrl(job.url) : "";
   const el = document.createElement("div");
   el.id = "applySheet";
@@ -1823,11 +1908,20 @@ function showApplySheet(job, copied) {
   el.setAttribute("aria-modal", "true");
   const canShareFiles = !!(navigator.canShare && navigator.share);
   const hasCv = !!(STATE.cvFileMeta && (STATE.cvFileMeta.stored === true || !!STATE.cvFileB64));
+  const readyScore = applyReadinessScore(job);
+  const readyLbl = readinessLabel(readyScore);
   // Guided 7-step Apply Wizard (visual progress, one primary action per step area)
   el.innerHTML = `
   <div class="sheet apply-wizard">
     <div class="sheet-title">📋 ${tx("Apply Wizard", "応募ウィザード")}</div>
     <p class="sub" style="margin:2px 0 6px"><strong>${esc(role || tx("Your application", "応募"))}</strong>${company ? " · " + esc(company) : ""}</p>
+    <div class="card" style="margin:6px 0 10px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div>
+        <div style="font-size:12px;font-weight:700">${tx("Apply Readiness", "応募準備度")}: <span style="color:var(--ac)">${readyScore}%</span></div>
+        <div class="sub" style="margin:0">${tx(readyLbl.en, readyLbl.jp)}</div>
+      </div>
+      <div class="progress-track" style="width:80px;height:6px"><i style="width:${readyScore}%;background:var(--ac)"></i></div>
+    </div>
     <p class="honesty-line">${tx("Nothing is sent by this app. You complete the employer’s form yourself.", "このアプリから送信はしません。応募は雇用主のページで行います。")}</p>
 
     <div class="wiz-progress" aria-hidden="true">
@@ -1965,9 +2059,12 @@ function showApplySheet(job, copied) {
 /* ---------- V9.4.0: apply kit for ANY job (found anywhere online) ---------- */
 function renderApplyKitCard() {
   const role = getActiveRole() === "jobs in Japan" ? "" : getActiveRole();
+  const ready = applyReadinessScore(null);
+  const lbl = readinessLabel(ready);
   return `<div class="card accent" style="margin:10px 0">
-    <div style="font-size:14px;font-weight:800">✍️ ${tx("Applying on any job site?", "どの求人サイトでも応募できます")}</div>
-    <p class="sub" style="margin:2px 0 8px">${tx("Get your CV and a ready note in one place, then paste and upload on the employer’s page.", "履歴書と応募文を1か所で準備し、雇用主のページで貼り付け・アップロードします。")}</p>
+    <div style="font-size:14px;font-weight:800">✍️ ${tx("Smart Apply Kit", "スマート応募キット")}</div>
+    <p class="sub" style="margin:2px 0 6px">${tx("Get your CV and a ready note in one place, then paste and upload on the employer’s page.", "履歴書と応募文を1か所で準備し、雇用主のページで貼り付け・アップロードします。")}</p>
+    <div class="sub" style="margin:0 0 8px">${tx("Apply Readiness", "応募準備度")}: <strong>${ready}%</strong> · ${tx(lbl.en, lbl.jp)} · <a href="#" data-tool="masterprofile" style="color:var(--ac)">${tx("Edit profile", "プロフィール編集")}</a></div>
     <input class="input" id="kitTitle" value="${esc(role)}" placeholder="${tx("Job title", "職種名")}" style="margin-bottom:6px">
     <input class="input" id="kitCompany" placeholder="${tx("Company (optional)", "会社名（任意）")}" style="margin-bottom:6px">
     <input class="input" id="kitUrl" inputmode="url" placeholder="${tx("Job page link (optional)", "求人ページのリンク（任意）")}" style="margin-bottom:8px">
@@ -3107,12 +3204,22 @@ const STEPS = [
 
 /* ---------- Application note ---------- */
 function buildApplicationNote(lang, role, company, name, jobCtx) {
-  const r = (role || "").trim(), co = (company || "").trim(), n = (name || "").trim();
+  const r = (role || "").trim(), co = (company || "").trim();
+  const mp = getMasterProfile();
+  const n = (name || mp.name || STATE.profile?.name || "").trim();
   const ctx = jobCtx || {};
   const userJlpt = (STATE.profile && STATE.profile.jlpt) || (STATE.onboarding && STATE.onboarding.japanese) || "";
   const reqLevel = ctx.jlptLevel || ""; // e.g. "N2", "N3"
   const needsVisa = ctx.visaSupport === true;
   const englishOnly = ctx.englishOnly === true;
+
+  // Prefer user-authored master note as base when present and role is generic
+  const master = (STATE.masterNote || "").trim();
+  if (master && master.length > 40 && !r) {
+    // Append name if missing
+    if (n && !master.includes(n)) return master + "\n\n" + n;
+    return master;
+  }
 
   // Extra lines that adapt to the job + user profile
   let extraEn = [];
@@ -3133,9 +3240,18 @@ function buildApplicationNote(lang, role, company, name, jobCtx) {
     extraEn.push("I am comfortable working in a fully English-speaking environment.");
     extraJp.push("英語のみの環境での業務に問題なく対応できます。");
   }
-  if (needsVisa) {
+  if (needsVisa || /need_sponsorship|student|wh/i.test(mp.visaStatus || STATE.onboarding?.visaStatus || "")) {
     extraEn.push("I would be grateful for any visa sponsorship support available for this role.");
     extraJp.push("就労ビザのスポンサーシップについてご支援いただけますと幸いです。");
+  }
+
+  // Light personalization from master note if present
+  if (master && master.length > 40 && r) {
+    // Use first meaningful paragraph of master note as skill summary
+    const firstPara = master.split(/\n\n+/)[0].replace(/^Dear[^\n]+/i, "").trim().slice(0, 280);
+    if (firstPara.length > 30) {
+      extraEn.unshift(firstPara);
+    }
   }
 
   if (lang === "jp") {
@@ -3735,11 +3851,22 @@ function wireBoost() {
 
 function renderTools() {
   const tool = STATE._tool || null;
+  const comp = profileCompletionScore();
   return `
   ${renderNextPointer(true)}
   <h2 style="margin-top:10px">${tx("Toolkit", "ツールキット")}</h2>
-  <p class="sub">${tx("11 tools: resume, interview, culture, visa, JLPT & more", "11ツール：履歴書・面接・文化・ビザ・JLPTなど")}</p>
+  <p class="sub">${tx("Profile, resume tools, interview, culture, visa, JLPT & more", "プロフィール・履歴書・面接・文化・ビザ・JLPTなど")}</p>
+  <div class="card accent" style="margin:8px 0 12px;padding:10px 12px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div>
+        <div style="font-weight:800;font-size:14px">📋 ${tx("Master Application Profile", "マスター応募プロフィール")}</div>
+        <div class="sub" style="margin:2px 0 0">${tx("Completion", "完成度")}: <strong>${comp}%</strong> · ${tx("Local only", "端末内のみ")}</div>
+      </div>
+      <button type="button" class="btn primary sm" data-tool="masterprofile">${tx("Edit", "編集")}</button>
+    </div>
+  </div>
   <div class="tool-grid">
+    <button type="button" class="tool-card" data-tool="masterprofile"><span class="icon">👤</span><span class="label">${tx("Profile & Note", "プロフィール・応募文")}</span></button>
     <button type="button" class="tool-card" data-tool="ats"><span class="icon">📊</span><span class="label">${t("ats_score")}</span></button>
     <button type="button" class="tool-card" data-tool="rewrite"><span class="icon">✍️</span><span class="label">${t("rewrite")}</span></button>
     <button type="button" class="tool-card" data-tool="achieve"><span class="icon">🏆</span><span class="label">${t("achievement")}</span></button>
@@ -3780,6 +3907,7 @@ function wireTools() {
 }
 
 function renderToolPanel(tool) {
+  if (tool === "masterprofile") return renderMasterProfile();
   if (tool === "ats") return renderAts();
   if (tool === "rewrite") return renderRewrite();
   if (tool === "achieve") return renderAchieve();
@@ -3794,7 +3922,81 @@ function renderToolPanel(tool) {
   return "";
 }
 
+function renderMasterProfile() {
+  const mp = getMasterProfile();
+  const comp = profileCompletionScore();
+  const note = STATE.masterNote || "";
+  const visaOpts = [
+    ["", tx("Select…", "選択…")],
+    ["national", "Japanese national"],
+    ["pr", "Permanent Resident"],
+    ["spouse", "Spouse visa"],
+    ["work_visa", "Work visa (Engineer/Specialist etc.)"],
+    ["wh", "Working Holiday"],
+    ["student", "Student"],
+    ["need_sponsorship", "Need sponsorship"]
+  ];
+  return `
+  <h3>👤 ${tx("Master Application Profile", "マスター応募プロフィール")}</h3>
+  <p class="sub">${tx("Fill once. Used to pre-fill notes and track readiness. Stored only on this device.", "一度入力。応募文と準備度に使用。この端末のみに保存。")}</p>
+  <div class="card" style="margin:8px 0 12px;padding:10px">
+    <div style="font-size:13px;font-weight:700">${tx("Profile completion", "プロフィール完成度")}: <span style="color:var(--ac)">${comp}%</span></div>
+    <div class="progress-track" style="margin-top:6px;height:6px"><i style="width:${comp}%;background:var(--ac)"></i></div>
+  </div>
+  <div class="form-grid" style="display:grid;gap:8px">
+    <label class="sub">${tx("Full name", "氏名")}<input class="input" id="mpName" value="${esc(mp.name)}" placeholder="Rafat Kotaki"></label>
+    <label class="sub">${tx("Email", "メール")}<input class="input" id="mpEmail" type="email" value="${esc(mp.email)}" placeholder="you@example.com"></label>
+    <label class="sub">${tx("Phone", "電話")}<input class="input" id="mpPhone" value="${esc(mp.phone)}" placeholder="+81..."></label>
+    <label class="sub">${tx("Current location", "現在地")}<input class="input" id="mpLoc" value="${esc(mp.currentLocation)}" placeholder="Tokyo"></label>
+    <label class="sub">${tx("Nationality", "国籍")}<input class="input" id="mpNat" value="${esc(mp.nationality)}" placeholder="e.g. Egyptian / Japanese"></label>
+    <label class="sub">${tx("Visa status", "ビザ状況")}
+      <select class="input" id="mpVisa">
+        ${visaOpts.map(([v,l]) => `<option value="${v}" ${mp.visaStatus===v?"selected":""}>${esc(l)}</option>`).join("")}
+      </select>
+    </label>
+    <label class="sub">${tx("LinkedIn URL", "LinkedIn")}<input class="input" id="mpLi" value="${esc(mp.linkedin)}" placeholder="https://linkedin.com/in/..."></label>
+    <label class="sub">${tx("Portfolio / Website", "ポートフォリオ / サイト")}<input class="input" id="mpPort" value="${esc(mp.portfolio || mp.website)}" placeholder="https://..."></label>
+    <label class="sub">${tx("Preferred locations (comma)", "希望勤務地（カンマ区切り）")}<input class="input" id="mpPrefsLoc" value="${esc((mp.preferredLocations||[]).join(", "))}" placeholder="Tokyo, Remote"></label>
+    <label class="sub">${tx("Preferred roles (comma)", "希望職種（カンマ区切り）")}<input class="input" id="mpPrefsRole" value="${esc((mp.preferredRoles||[]).join(", "))}" placeholder="Travel Operations, Customer Success"></label>
+  </div>
+  <h4 style="margin:16px 0 6px">${tx("Default Application Note / Master Cover Letter", "デフォルト応募文 / マスターカバーレター")}</h4>
+  <p class="sub">${tx("Optional base text. Job-specific notes will adapt from this when helpful.", "任意の基本文。求人別の応募文はこの文を参考にします。")}</p>
+  <textarea class="textarea" id="mpNote" rows="7" placeholder="Dear Hiring Team,&#10;&#10;I am interested in opportunities that match my background in travel operations, management, customer service, and international business.&#10;&#10;Best regards,&#10;Your Name">${esc(note)}</textarea>
+  <button type="button" class="btn primary" id="mpSave" style="width:100%;margin-top:12px">${tx("Save Profile & Note", "プロフィールと応募文を保存")}</button>
+  <p class="sub" style="margin-top:8px">${tx("Never submitted automatically. You always review and submit on the employer site.", "自動送信はしません。必ず雇用主サイトで確認して送信してください。")}</p>`;
+}
+
 function wireToolPanel(tool) {
+  if (tool === "masterprofile") {
+    $("mpSave")?.addEventListener("click", () => {
+      const mp = getMasterProfile();
+      mp.name = ($("mpName")?.value || "").trim().slice(0, 120);
+      mp.email = ($("mpEmail")?.value || "").trim().slice(0, 160);
+      mp.phone = ($("mpPhone")?.value || "").trim().slice(0, 40);
+      mp.currentLocation = ($("mpLoc")?.value || "").trim().slice(0, 80);
+      mp.nationality = ($("mpNat")?.value || "").trim().slice(0, 80);
+      mp.visaStatus = ($("mpVisa")?.value || "").trim();
+      mp.linkedin = ($("mpLi")?.value || "").trim().slice(0, 200);
+      const port = ($("mpPort")?.value || "").trim().slice(0, 200);
+      mp.portfolio = port;
+      mp.website = port;
+      mp.preferredLocations = ($("mpPrefsLoc")?.value || "").split(",").map(s => s.trim()).filter(Boolean).slice(0, 8);
+      mp.preferredRoles = ($("mpPrefsRole")?.value || "").split(",").map(s => s.trim()).filter(Boolean).slice(0, 8);
+      STATE.masterProfile = mp;
+      STATE.masterNote = ($("mpNote")?.value || "").trim().slice(0, 4000);
+      // Keep legacy profile name in sync
+      if (mp.name) {
+        STATE.profile = STATE.profile || {};
+        STATE.profile.name = mp.name;
+      }
+      if (mp.visaStatus && STATE.onboarding) STATE.onboarding.visaStatus = mp.visaStatus;
+      persist();
+      say(tx("Profile & note saved on this device", "プロフィールと応募文をこの端末に保存しました"), 1);
+      // Refresh panel so completion updates
+      const p = $("toolPanel");
+      if (p) { p.innerHTML = renderMasterProfile(); wireToolPanel("masterprofile"); }
+    });
+  }
   if (tool === "ats") {
     $("atsGo")?.addEventListener("click", () => {
       const jd = $("atsJd")?.value || "";
