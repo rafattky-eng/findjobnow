@@ -1,7 +1,8 @@
+// FindJob Now V18.0.0 — Smart Apply Helper (Chrome/Edge extension) + PWA bridge. Local profile sync, form fill assist, never auto-submit.
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "17.0.1";
+const APP_VERSION = "18.0.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -3960,6 +3961,10 @@ function renderTools() {
       </div>
       <button type="button" class="btn primary sm" data-tool="masterprofile">${tx("Edit", "編集")}</button>
     </div>
+  </div>
+  <div class="card" style="margin:0 0 12px;padding:10px 12px;border:1px solid rgba(212,179,106,.35)">
+    <div style="font-weight:800;font-size:14px">🧩 ${tx("Chrome / Edge Helper (V18)", "Chrome / Edge ヘルパー（V18）")}</div>
+    <p class="sub" style="margin:4px 0 0">${tx("Install the FindJob Now Helper extension, open this page, tap Sync to Helper, then on employer apply pages use Fill form + note. You always press Submit.", "FindJob Now Helper拡張を入れ、このページで「Sync to Helper」→雇用主の応募ページで「Fill form + note」。送信は必ずあなたが行います。")}</p>
   </div>
   <div class="tool-grid">
     <button type="button" class="tool-card" data-tool="masterprofile"><span class="icon">👤</span><span class="label">${tx("Profile & Note", "プロフィール・応募文")}</span></button>
