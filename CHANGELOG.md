@@ -1,7 +1,5 @@
-# V18.1.0
+# V19.1.0
 
-- Selected role chip controls feed matching (not the whole resume role list).
-- Domain filter: Travel Consultant no longer ranks Software Engineer jobs.
-- Re-search when switching role chips.
-- Priority official links: MOFA, JETRO, JICA, foreign embassies directory, Tokyo Employment Service Center for Foreigners, plus bilingual boards.
-- Weaker generic skill tokens (customer/service/development) so they cannot invent fake matches.
+Root cause of 0 listings: results required `job.roles` to exactly include the chip label (e.g. "Travel Consultant"), which almost never happened for Japan travel jobs in public feeds.
+
+Fix: match by domain + soft travel family keywords; exclude tech domain for travel; lower fit floor for travel; keep official priority links; improve empty-state board links.

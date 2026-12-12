@@ -1,8 +1,9 @@
+// FindJob Now V19.1.0 — Selected-role ranking without empty results: domain filter (no tech under Travel), soft travel-family match, priority official links.
 // FindJob Now V19.0.0 — Smart Apply Helper (Chrome/Edge extension) + PWA bridge. Local profile sync, form fill assist, never auto-submit.
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "19.0.1";
+const APP_VERSION = "19.1.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1535,6 +1536,50 @@ function getSearchRoles() {
   return ["jobs in Japan"];
 }
 
+function roleDomain(role) {
+  const r = String(role || "").toLowerCase();
+  if (/software|engineer|developer|devops|sre|programmer|full.?stack|backend|frontend|observability|logging|data engineer/i.test(r)) return "tech";
+  if (/travel|tour|tourism|hospitality|hotel|airline|inbound|ota|ticketing|reservation/i.test(r)) return "travel";
+  if (/market|seo|content|brand|growth|digital marketing/i.test(r)) return "marketing";
+  if (/sales|account manager|business development|customer success/i.test(r)) return "sales";
+  if (/support|customer service|help.?desk/i.test(r)) return "support";
+  if (/hr|recruit|talent/i.test(r)) return "hr";
+  if (/translat|interpret|locali/i.test(r)) return "language";
+  if (/design|\bux\b|\bui\b/i.test(r)) return "design";
+  return "other";
+}
+function jobDomain(job) {
+  const t = `${job?.title || ""} ${job?.description || ""}`;
+  if (/software|engineer|developer|devops|sre|programmer|full.?stack|backend|frontend|observability|logging|infrastructure engineer/i.test(t)) return "tech";
+  if (/travel|tour|tourism|hospitality|hotel|airline|inbound|\bota\b|ticketing|reservation|旅行|観光|ホテル/i.test(t)) return "travel";
+  if (/marketing|\bseo\b|content marketing|brand manager|growth/i.test(t)) return "marketing";
+  if (/\bsales\b|account executive|business development/i.test(t)) return "sales";
+  if (/customer support|customer service|help.?desk/i.test(t)) return "support";
+  if (/translat|interpret|locali[sz]|english to /i.test(t)) return "language";
+  return "other";
+}
+function domainsCompatible(roleDom, jobDom) {
+  if (roleDom === "other" || jobDom === "other") return true;
+  if (roleDom === jobDom) return true;
+  if (roleDom === "travel" && (jobDom === "support" || jobDom === "sales")) return true;
+  if (roleDom === "sales" && jobDom === "support") return true;
+  return false;
+}
+function jobMatchesSelectedRole(job, active) {
+  if (!active || active === "jobs in Japan") return true;
+  if (Array.isArray(job.roles) && job.roles.includes(active)) return true;
+  if (typeof jobRelevantTo === "function" && jobRelevantTo(job, active)) return true;
+  const rd = roleDomain(active);
+  const jd = jobDomain(job);
+  if (rd !== "other" && rd === jd) return true;
+  // Travel family soft match
+  if (rd === "travel") {
+    const blob = `${job.title || ""} ${job.description || ""}`;
+    if (/travel|tour|tourism|hospitality|hotel|airline|inbound|guest relation|concierge|itinerary|destination|旅行|観光|ホテル|インバウンド/i.test(blob)) return true;
+  }
+  return false;
+}
+
 
 function detectVisaSupport(value) {
   const text = String(value || "");
@@ -2293,21 +2338,30 @@ function renderApplySection() {
   // V19: Apply Now is strictly scoped to the currently selected role.
   // Do not rank a Travel search using a Software/Marketing role selected elsewhere.
   const roleCtx = buildFitContext([active]);
+  const rd = roleDomain(active);
   const all = filteredJobs((STATE.jobs || []).filter(j => {
     if (j.source === "Seed" || (STATE.reportedJobs || {})[j.id]) return false;
-    // Re-apply the current location/work-type filters at render time too,
-    // so cached results from an earlier search cannot leak into a new selection.
     if (!locationAllowed(j) || !workTypeAllowed(j)) return false;
     if (!active || active === "jobs in Japan") return true;
-    return Array.isArray(j.roles) && j.roles.includes(active);
+    // Never show incompatible domains (e.g. Software Engineer under Travel Consultant)
+    const jd = jobDomain(j);
+    if (!domainsCompatible(rd, jd)) return false;
+    return jobMatchesSelectedRole(j, active);
   })).map(j => {
     const fit = jobFit(j, roleCtx);
-    return { ...j, fit: fit.fit, fitWhy: fit.why };
+    let score = fit.fit;
+    // Boost exact / soft role family matches
+    if (Array.isArray(j.roles) && j.roles.includes(active)) score = Math.max(score, 55);
+    if (rd !== "other" && jobDomain(j) === rd) score = Math.max(score, score + 5);
+    return { ...j, fit: Math.min(100, score), fitWhy: fit.why };
   });
-  const ranked = [...all].sort((a, b) => (b.fit || 0) - (a.fit || 0));
-  const strong = ranked.filter(j => (j.fit || 0) >= 45);
-  const best = strong.slice(0, STATE._moreList ? 40 : 10);
-  const close = strong.length < 3 ? ranked.filter(j => (j.fit || 0) >= 30 && (j.fit || 0) < 45).slice(0, 5) : [];
+  const ranked = [...all].sort((a, b) => (b.fit || 0) - (a.fit || 0) || (b.finalRankScore || 0) - (a.finalRankScore || 0));
+  // Lower threshold for sparse domains like Travel so users are not left with zero cards
+  const strongFloor = rd === "travel" ? 28 : 40;
+  const closeFloor = rd === "travel" ? 18 : 28;
+  const strong = ranked.filter(j => (j.fit || 0) >= strongFloor);
+  const best = strong.slice(0, STATE._moreList ? 40 : 12);
+  const close = strong.length < 4 ? ranked.filter(j => (j.fit || 0) >= closeFloor && (j.fit || 0) < strongFloor).slice(0, 8) : [];
   const p = STATE.profile || {};
   const langs = (p.languages || []).filter(l => l.rank >= 3).map(l => l.lang + (l.rank === 5 ? " (native)" : "")).join(" · ");
   const info = STATE._liveInfo;
@@ -2347,7 +2401,15 @@ function renderApplySection() {
   </div>
   ${renderJobFilters()}
   <h3 style="margin:14px 0 4px;font-size:16px">🎯 ${tx("Best matches for selected role — Japan", "おすすめ — 実際の募集")} ${strong.length ? `(${strong.length})` : ""}</h3>
-  ${best.length ? best.map(renderJobLite).join("") : `<div class="card" style="padding:14px"><p class="sub" style="margin:0">${STATE._liveBusy ? tx("Checking company career pages for openings that fit your resume…", "あなたの履歴書に合う募集を確認中…") : tx("No open listing fits your resume in the connected company feeds right now. Use the apply-online sites below — they list many more openings and accept your CV directly.", "接続中の企業フィードには、現在あなたの履歴書に合う募集がありません。下の応募サイトでは多くの求人があり、履歴書を直接アップロードできます。")}</p></div>`}
+  ${best.length ? best.map(renderJobLite).join("") : `<div class="card" style="padding:14px"><p class="sub" style="margin:0">${STATE._liveBusy ? tx("Checking company career pages for openings that fit your selected role…", "選択中の職種に合う募集を確認中…") : tx("No matching feed listing for this role right now. Public API feeds rarely list Japan travel/tourism jobs — use Priority Japan employers above and the apply-online boards below (GaijinPot, CareerCross, Daijob, LinkedIn Tokyo).", "この職種のフィード結果は現在ありません。旅行・観光は公開APIに少ないため、上の優先公的機関と下の応募サイト（GaijinPot・CareerCross・Daijob・LinkedIn）を使ってください。")}</p>
+    ${!STATE._liveBusy ? `<div class="chip-row" style="margin-top:10px">
+      <a class="chip" target="_blank" rel="noopener" href="https://jobs.gaijinpot.com/en/job?keywords=${encodeURIComponent(active)}">GaijinPot · ${esc(active)}</a>
+      <a class="chip" target="_blank" rel="noopener" href="https://www.careercross.com/en/job-search?keywords=${encodeURIComponent(active)}">CareerCross · ${esc(active)}</a>
+      <a class="chip" target="_blank" rel="noopener" href="https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=${encodeURIComponent(active)}">Daijob · ${esc(active)}</a>
+      <a class="chip" target="_blank" rel="noopener" href="https://www.linkedin.com/jobs/search/?location=Tokyo%2C%20Japan&keywords=${encodeURIComponent(active)}">LinkedIn Tokyo · ${esc(active)}</a>
+      <a class="chip" target="_blank" rel="noopener" href="https://jp.indeed.com/jobs?q=${encodeURIComponent(active)}&l=Tokyo">Indeed Tokyo · ${esc(active)}</a>
+    </div>` : ""}
+  </div>`}
   ${strong.length > best.length ? `<button type="button" class="btn secondary" id="btnMoreList" style="width:100%;margin-top:6px">${tx("Show all", "すべて表示")} (${strong.length})</button>` : ""}
   ${close.length ? `<p class="sub" style="margin:12px 0 4px;font-weight:700">${tx("Closest available (partial fit)", "近い募集（一部一致）")}</p>${close.map(renderJobLite).join("")}` : ""}
 
@@ -2933,8 +2995,12 @@ async function searchLiveJobs() {
       }
     });
 
-    const FITCTX = buildFitContext();
-    const targetRoles = roles.length ? roles : [""];
+    // V19.1: score & tag against the selected role chip first
+    const activeRole = (STATE._jobRole && STATE._jobRole !== "__all" && roles.includes(STATE._jobRole))
+      ? STATE._jobRole
+      : (roles[0] || "");
+    const FITCTX = buildFitContext(activeRole ? [activeRole] : roles);
+    const targetRoles = activeRole ? [activeRole] : (roles.length ? roles : [""]);
     const byKey = new Map();
     raw.forEach(({ x, src }) => {
       const clean = { title: stripHtml(x.title), description: stripHtml(x.description) };
@@ -2957,9 +3023,11 @@ async function searchLiveJobs() {
       job.language = /[\u3000-\u30ff\u3400-\u9fff]/.test((x.title || "") + " " + (x.description || "")) ? "Japanese" : "English / Unknown";
       job.applicationMethod = "Application method not verified";
       { const ft = jobFit(job, FITCTX); job.fit = ft.fit; job.fitWhy = ft.why;
-        // V17.0.1: NEVER force the user's target role onto unrelated jobs.
-        // Only keep roles that actually matched via jobRelevantTo.
-        if (ft.fit < 45) job.roles = [];
+        // Keep only genuine matches; allow soft family tag for travel domain
+        if (!job.roles.length && activeRole && typeof jobMatchesSelectedRole === "function" && jobMatchesSelectedRole(job, activeRole) && domainsCompatible(roleDomain(activeRole), jobDomain(job))) {
+          if (jobRelevantTo(job, activeRole) || roleDomain(activeRole) === jobDomain(job)) job.roles = [activeRole];
+        }
+        if (ft.fit < 22 && !(job.roles || []).length) { /* leave untagged low-fit */ }
       }
       byKey.set(key, job);
     });
@@ -3252,7 +3320,12 @@ function renderBoardsTab() {
 
 /* ---------- wiring ---------- */
 function wireLive() {
-  $$("[data-pickrole]").forEach(b => b.addEventListener("click", () => { STATE._jobRole = b.dataset.pickrole; render(); }));
+  $$("[data-pickrole]").forEach(b => b.addEventListener("click", () => {
+    STATE._jobRole = b.dataset.pickrole;
+    persist();
+    render();
+    try { searchLiveJobs(); } catch (_) {}
+  }));
 }
 // FindJob Now V9.2.0 — Job boards / employer links / application-note preparation
 // q = search URL prefix (role appended). Where no reliable search URL exists, q is omitted and the site home opens.
