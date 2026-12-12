@@ -1,3 +1,4 @@
+// FindJob Now V21.0.0 — Executive ranking: Travel Executive / Executive Leader archetype, junior hard-filter, institutional priority, Arabic/OTA scoring boosts.
 // FindJob Now V20.0.0 — Jobs redesign: Apply now (live openings + institutional) vs Search & check; next-step rail; never auto-submit.
 // FindJob Now V19.4.0 — Jobs redesign: Apply now (resume matches + online CV upload) vs Search & check (browse-only sites).
 // FindJob Now V19.3.0 — Arabic language keyword pack + Japan Arabic search panel + language-aware fit boost.
@@ -7,7 +8,7 @@
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "20.0.0";
+const APP_VERSION = "21.0.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -918,18 +919,34 @@ function detectJlpt(text) {
 }
 
 function inferArchetype(signals, role, industry, goal) {
-  const blob = [role, industry, goal, ...Object.entries(signals).filter(([,v]) => v >= 30).map(([k]) => k)].join(" ");
+  // V21: Prefer CV text + profile signals for senior / travel executive classification
+  const cv = String(STATE.cvText || STATE.profile?.summary || "");
+  const blob = [role, industry, goal, cv.slice(0, 8000),
+    ...Object.entries(signals || {}).filter(([,v]) => v >= 20).map(([k]) => k)].join(" ");
+  const isExecTitle = /managing director|\bpresident\b|\bfounder\b|co-?founder|general manager|\bceo\b|\bcoo\b|executive director|代表取締役|社長|創業者|専務/i.test(blob);
+  const isTravelHeavy = /travel|tourism|\bota\b|touris[mt]|hospitality|inbound|旅行|観光|ツーリズム/i.test(blob);
+  const isMgmt = /management|director|executive|operations|leadership|経営|管理|統括/i.test(blob);
+  // Travel + senior management → Travel Executive (never "Career Generalist")
+  if (isTravelHeavy && (isExecTitle || isMgmt || (signals && (signals.travel >= 25 || signals.management >= 25 || signals.leadership >= 20)))) {
+    return { id: "travel_executive", en: "Travel Executive", jp: "旅行エグゼクティブ", keys: /travel|tourism|ota/i };
+  }
+  if (isExecTitle || (STATE.dna && STATE.dna.yrs >= 20 && (signals?.leadership >= 25 || signals?.management >= 30))) {
+    return { id: "executive_leader", en: "Executive Leader", jp: "エグゼクティブリーダー", keys: /director|founder|president/i };
+  }
   for (const a of ARCHETYPES) {
     if (a.keys.test(blob)) return a;
   }
-  // Fallback by strongest signal
-  const top = Object.entries(signals).sort((a,b) => b[1]-a[1])[0];
+  const top = Object.entries(signals || {}).sort((a,b) => b[1]-a[1])[0];
   if (top && top[1] >= 25) {
     const map = {
       travel: ARCHETYPES[0], operations: ARCHETYPES[1], customer: ARCHETYPES[2],
       sales: ARCHETYPES[3], tech: ARCHETYPES[4], marketing: ARCHETYPES[6], hr: ARCHETYPES[7]
     };
     if (map[top[0]]) return map[top[0]];
+  }
+  // Long career still defaults to executive, not generalist
+  if ((STATE.dna && STATE.dna.yrs >= 15) || /director|manager|executive/i.test(blob)) {
+    return { id: "executive_leader", en: "Executive Leader", jp: "エグゼクティブリーダー", keys: /./ };
   }
   return { id: "generalist", en: "Career Generalist", jp: "キャリアジェネラリスト", keys: /./ };
 }
@@ -1207,6 +1224,12 @@ function buildJobRecommendations() {
     .sort((a, b) => b.n - a.n).slice(0, 4).map(x => x.c);
   const rr = (key, arr) => { for (let i = 0; i < 8; i++) domainFirst.forEach(c => { if ((c[key] || [])[i]) add(arr, c[key][i]); }); };
   rr("high", high); rr("med", med);
+  if (seniorX) {
+    EXEC_HIGH.forEach(t => add(high, t));
+    // Drop any junior titles that slipped into high/med
+    const scrub = arr => { for (let i = arr.length - 1; i >= 0; i--) if (JUNIOR_RE.test(arr[i])) arr.splice(i, 1); };
+    scrub(high); scrub(med); scrub(low);
+  }
 
 
   // Always include user's chosen role at top of high if set
@@ -1214,9 +1237,12 @@ function buildJobRecommendations() {
 
   // Fill from defaults only if thin, and never with entry-level roles for experienced candidates
   const yrsX = STATE.dna?.yrs || profile.yrs || 0;
-  const seniorX = yrsX >= 10 || STATE.dna?.seniority === "executive";
-  const JUNIOR_RE = /front desk|clerk|cleaning|warehouse|factory|parking|delivery|kitchen|retail sales associate|hall staff|data entry|security guard|seasonal|reception|assistant|junior|eikaiwa|ALT\b|office administrator/i;
+  const seniorX = yrsX >= 10 || STATE.dna?.seniority === "executive" || STATE.dna?.yrs >= 15
+    || /executive_leader|travel_executive/i.test(STATE.dna?.archetype?.id || "");
+  // V21: aggressive junior/clerical block for senior executives
+  const JUNIOR_RE = /front desk|clerk|cleaning|warehouse|factory|parking|delivery|kitchen|retail sales associate|hall staff|data entry|security guard|seasonal|reception|\bassistant\b|\bjunior\b|eikaiwa|ALT\b|office administrator|\bcoordinator\b|\bspecialist\b|\brepresentative\b|receptionist|support agent|customer support agent|entry[- ]level|intern\b|trainee|part[- ]time staff|shop staff|ticket agent|call center/i;
   const okDefault = t => !(seniorX && JUNIOR_RE.test(t));
+  const EXEC_HIGH = ["Country Manager", "Director", "Operations Director", "Head of Partnerships", "Managing Consultant", "Bilingual Executive", "General Manager", "Managing Director", "Head of Travel", "Director of Operations", "Regional Director", "Business Development Director"];
   DEFAULT_HIGH.forEach(t => { if (high.length < 4 && okDefault(t)) add(high, t); });
   DEFAULT_MED.forEach(t => { if (med.length < 4 && okDefault(t)) add(med, t); });
   // Backup tier: flexible work in the same field (never unrelated entry-level jobs)
@@ -1293,15 +1319,24 @@ function scoreJobMatch(job, profile, targetDNA, onboarding) {
   let exp = 40;
   if (STATE.dna?.yrs >= 3) exp += 20;
   if (STATE.dna?.yrs >= 5) exp += 15;
+  if (STATE.dna?.yrs >= 15) exp += 10;
   if (STATE.dna?.signals) {
     const top = Object.entries(STATE.dna.signals).sort((a,b) => b[1]-a[1]).slice(0, 3);
     top.forEach(([k, v]) => { if (v >= 25 && text.includes(k.slice(0, 5))) exp += 8; });
+  }
+  // V21: executive title on the job → experience bucket boost
+  if (/\bdirector\b|\bmanager\b|\bhead\b|\bvp\b|vice president|\bexecutive\b|general manager|country manager/i.test(job.title || "")) {
+    exp += 20;
   }
   exp = Math.min(100, exp);
 
   // Skills 25%
   let sk = 30;
   skills.forEach(s => { if (text.includes(String(s).toLowerCase())) sk += 12; });
+  // V21: OTA / B2B / revenue / strategic planning / P&L
+  if (/\bota\b|\bb2b\b|revenue|strategic planning|\bp&l\b|profit and loss|profitability/i.test(text)) {
+    sk += 15;
+  }
   sk = Math.min(100, sk);
 
   // Target role 15% (supports multi-role titles)
@@ -1316,6 +1351,10 @@ function scoreJobMatch(job, profile, targetDNA, onboarding) {
     if (text.includes(desired.slice(0, 18))) role += 10;
   });
   if ((o.desiredIndustries || []).some(x => text.includes(x.toLowerCase()))) role += 15;
+  // V21: Arabic / Middle East is a major competitive advantage for this profile
+  if (/arab|middle east|\bmena\b|\bgulf\b|アラビア|中東/i.test(text)) {
+    role += 25;
+  }
   role = Math.min(100, role);
 
   // Language 10%
@@ -1624,16 +1663,19 @@ function keywordPackFor(role) {
 const ARABIC_LANG_PACK = {
   en: [
     "Arabic", "Arabic speaker", "Arabic speaking", "Arabic interpreter", "Arabic translator",
-    "Middle East", "MENA", "Gulf", "Arabic customer service", "Arabic travel", "Arabic tourism"
+    "Middle East", "MENA", "Gulf", "Arabic customer service", "Arabic travel", "Arabic tourism",
+    "Embassy", "Middle East Trade", "Government Relations", "Bilingual Executive Arabic"
   ],
   jp: [
     "アラビア語", "アラビア語 通訳", "アラビア語 翻訳", "アラビア語 話せる",
-    "中東", "中東 営業", "インバウンド 中東", "大使館", "アラビア語 ホテル"
+    "中東", "中東 営業", "中東 ビジネス", "インバウンド 中東", "大使館", "アラビア語 ホテル", "政府関係"
   ],
   combined: [
     "Arabic OR Middle East",
     "Arabic interpreter OR translator",
-    "アラビア語 OR 中東",
+    "Embassy OR Middle East Trade OR Government Relations",
+    "アラビア語 OR 中東 OR 大使館",
+    "中東 ビジネス",
     "Arabic AND (travel OR hotel OR tourism OR embassy)"
   ]
 };
@@ -1672,7 +1714,11 @@ function arabicBoardLinks() {
     { n: "MOFA recruitment", u: "https://www.mofa.go.jp/mofaj/annai/saiyo/index.html" },
     { n: "Tokyo embassies list", u: "https://www.mofa.go.jp/about/emb_cons/protocol.html" },
     { n: "JICA careers", u: "https://www.jica.go.jp/recruit/" },
-    { n: "Tokyo Foreigners Employment Center", u: "https://jsite.jil.go.jp/tokyo-foreigner/" }
+    { n: "Tokyo Foreigners Employment Center", u: "https://jsite.jil.go.jp/tokyo-foreigner/" },
+    { n: "Indeed · Embassy", u: "https://jp.indeed.com/jobs?q=" + encodeURIComponent("Embassy OR 大使館") + "&l=Tokyo" },
+    { n: "Indeed · 中東 ビジネス", u: "https://jp.indeed.com/jobs?q=" + encodeURIComponent("中東 ビジネス") + "&l=" + encodeURIComponent("東京") },
+    { n: "LinkedIn · Government Relations", u: "https://www.linkedin.com/jobs/search/?location=Tokyo%2C%20Japan&keywords=" + encodeURIComponent("Government Relations OR Middle East") },
+    { n: "CareerCross · Middle East", u: "https://www.careercross.com/en/job-search?keywords=" + encodeURIComponent("Middle East OR Arabic OR Embassy") }
   ];
   return items;
 }
@@ -2642,21 +2688,23 @@ const V20_SMARTREC = ["rakuten"];
 
 function renderNextStepRail() {
   const NEXT_RAIL = [
-    { id: "resume", label: () => tx("1 · Resume ready", "1 · 履歴書準備"),
+    { id: "resume", label: () => tx("1 · Resume & Profile Ready", "1 · 履歴書・プロフィール準備"),
       done: () => !!(STATE.cvText || STATE.cvFileMeta),
-      hint: () => tx("Upload resume in Tools → My CV", "ツール → 履歴書でアップロード") },
-    { id: "openings", label: () => tx("2 · Best-fit openings", "2 · おすすめ求人"),
+      hint: () => tx("Upload resume in Tools → My CV (keep senior identity)", "ツール → 履歴書（シニアのまま維持）") },
+    { id: "openings", label: () => tx("2 · Review Top Executive Openings", "2 · エグゼクティブ求人を確認"),
       done: () => !!(STATE._lastLiveOpenings && STATE._lastLiveOpenings.length),
-      hint: () => tx("Tap Refresh live openings", "ライブ求人を更新をタップ") },
-    { id: "apply", label: () => tx("3 · Apply with CV + note", "3 · CVとメモで応募"),
-      done: () => !!(STATE.masterNote && STATE.cvFileMeta),
-      hint: () => tx("Set your default note (below)", "下で応募文を設定") },
-    { id: "track", label: () => tx("4 · Track outcome", "4 · 結果を記録"),
+      hint: () => tx("Tap Refresh live openings (Director / GM / partnerships)", "ライブ求人を更新（Director / GM 等）") },
+    { id: "apply", label: () => tx("3 · Apply with Note", "3 · 応募文で応募"),
+      done: () => !!(STATE.masterNote && (STATE.cvFileMeta || STATE.cvText)),
+      hint: () => STATE.masterNote
+        ? tx("Use Attach CV + Open apply page on a match", "一致求人で履歴書添付＋応募ページ")
+        : tx("Missing default note — write it below to raise readiness", "応募文が未設定 — 下に書いて準備度を上げる") },
+    { id: "inst", label: () => tx("4 · Direct Institutional Apply", "4 · 公的機関へ直接応募"),
       done: () => {
         const a = STATE.applications || {};
         return Object.values(a).some(x => Array.isArray(x) && x.length);
       },
-      hint: () => tx("Mark application as sent in Tracker", "トラッカーで応募済みにする") }
+      hint: () => tx("MOFA · JETRO · JICA · Embassies — section A2 below", "外務省・ジェトロ・JICA・大使館 — 下のA2") }
   ];
   let current = NEXT_RAIL.findIndex(s => !s.done());
   if (current < 0) current = NEXT_RAIL.length - 1;
@@ -2796,12 +2844,16 @@ async function recommendLiveOpenings() {
     if (typeof workTypeAllowed === "function" && !workTypeAllowed(job)) continue;
     if (activeRole && activeRole !== "jobs in Japan") {
       if (typeof jobMatchesSelectedRole === "function" && !jobMatchesSelectedRole(job, activeRole)) {
-        // soft: still allow if domain compatible and keyword overlap
         const rd = roleDomain(activeRole);
         const jd = jobDomain(job);
         if (!domainsCompatible(rd, jd)) continue;
       }
     }
+    // V21: hard-filter junior roles for senior / executive profiles
+    const yrs = STATE.dna?.yrs || 0;
+    const senior = yrs >= 10 || STATE.dna?.seniority === "executive" || /executive_leader|travel_executive/i.test(STATE.dna?.archetype?.id || "");
+    if (senior && /\bassistant\b|\bjunior\b|\bclerk\b|receptionist|\bcoordinator\b|\bspecialist\b|\brepresentative\b|support agent|entry[- ]level|intern\b|trainee|front desk/i.test(job.title || "")) continue;
+
     const score = scoreJobMatch(job, STATE.profile, STATE.targetDNA, STATE.onboarding);
     job.matchScore = score;
     job.fit = score;
@@ -2844,9 +2896,16 @@ function renderOpeningCard(job) {
 }
 
 function renderInstitutionalTrack() {
-  return `<div style="margin-top:14px">
-    <div style="font-size:14px;font-weight:800">🏛️ ${tx("A2 · Institutional direct-apply", "A2 · 公的・機関の直接応募")}</div>
-    <p class="sub" style="margin:4px 0 8px">${tx("These portals require a form or email. The app prepares your CV + note; you submit on the official site.", "フォームまたはメールが必要です。アプリは履歴書と応募文を準備し、送信は公式サイトで行います。")}</p>
+  const arabic = typeof profileHasArabic === "function" && profileHasArabic();
+  const title = arabic
+    ? tx("A2 · Institutional & Embassy Direct (Arabic priority)", "A2 · 公的機関・大使館ダイレクト（アラビア語優先）")
+    : tx("A2 · Institutional direct-apply", "A2 · 公的・機関の直接応募");
+  const blurb = arabic
+    ? tx("Native Arabic is a strong fit for embassies, MOFA-related paths, JETRO/JICA, and Middle East trade. Prepare CV + note here; submit on the official site.", "ネイティブのアラビア語は大使館・外務省関連・ジェトロ/JICA・中東ビジネスで強みです。履歴書と応募文を準備し、公式サイトで提出してください。")
+    : tx("These portals require a form or email. The app prepares your CV + note; you submit on the official site.", "フォームまたはメールが必要です。アプリは履歴書と応募文を準備し、送信は公式サイトで行います。");
+  return `<div style="margin-top:14px" class="${arabic ? "card accent" : ""}">
+    <div style="font-size:14px;font-weight:800;padding:${arabic ? "12px 12px 0" : "0"}">🏛️ ${title}</div>
+    <p class="sub" style="margin:4px ${arabic ? "12px" : "0"} 8px">${blurb}</p>
     <div class="chip-row" style="flex-wrap:nowrap;overflow-x:auto;gap:8px;padding-bottom:6px">
       ${INSTITUTIONAL_APPLY.map(inst => `
         <div class="card" style="min-width:220px;max-width:260px;padding:10px;flex:0 0 auto">
@@ -2883,8 +2942,12 @@ function renderApplySection() {
   const langs = (p.languages || []).filter(l => l.rank >= 3).map(l => l.lang + (l.rank === 5 ? " (native)" : "")).join(" · ");
   return `
   ${renderNextStepRail()}
+  ${!(STATE.masterNote || "").trim() ? `<div class="card accent" style="margin:8px 0;padding:12px;border:2px solid var(--ac,#D4B36A)">
+    <div style="font-weight:800;color:var(--ac)">⚠ ${tx("Missing Default Note! Write it below to hit higher Readiness.", "標準の応募文がありません。下に書いて準備度を上げてください。")}</div>
+    <p class="sub" style="margin:4px 0 0">${tx("Executive applications need a strong default note. Tools also has the note editor.", "エグゼクティブ応募には応募文が必要です。ツール画面でも編集できます。")}</p>
+  </div>` : ""}
   <div class="card" style="margin:8px 0;padding:12px">
-    <div style="font-size:14px;font-weight:800">⚡ ${tx("Apply now — real openings", "今すぐ応募 — 実際の募集")}</div>
+    <div style="font-size:14px;font-weight:800">⚡ ${tx("Apply now — executive openings", "今すぐ応募 — エグゼクティブ求人")}</div>
     <p class="sub" style="margin:4px 0 8px">${tx("Resume-matched ATS openings and institutional portals. You always submit on the employer site.", "履歴書に合うATS求人と公的ポータル。送信は常に雇用主サイトで行います。")}</p>
     <div style="font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ac)">${tx("FROM YOUR RESUME", "履歴書から")}</div>
     <p class="sub" style="margin:4px 0 8px">${p.yrs ? `<strong>${p.yrs}+ ${tx("yrs", "年")}</strong>` : ""}${langs ? " · " + esc(langs) : ""}${p.seniority ? " · " + esc(p.seniority) : ""}</p>

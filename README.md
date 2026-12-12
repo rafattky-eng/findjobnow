@@ -1,18 +1,13 @@
-# FindJob Now PWA V20.0.0
+# FindJob Now PWA V21.0.0
 
-## Jobs — two sections + next-step rail
+Executive-focused ranking for senior travel / Arabic-background profiles in Japan.
 
-### 1 · Apply now
-- **A1** Best-fit openings (top 5) from public ATS feeds (Greenhouse, Lever, Ashby, Jobicy, Remotive)
-- **A2** Institutional direct-apply (MOFA, JETRO, JICA, embassies, Tokyo Foreigners Center, foreign companies)
-- **A3** Default application note (saved on device)
-- Attach CV / use note / open apply page — **never auto-submits**
+- Archetypes: Travel Executive / Executive Leader (not Career Generalist)
+- Hard-filters junior/clerical roles for 10+ year careers
+- High-match titles: Country Manager, Director, GM, Head of Partnerships…
+- Institutional & Embassy Direct priority when Arabic detected
+- Score boosts: Director/Manager titles, OTA/B2B/P&L, Arabic/Middle East
+- Executive Easy Apply rail + missing default-note warning
 
-### 2 · Search & check
-- Keyword packs, Arabic Japan pack, travel employers, board links
-- Search-only (no one-click CV submit)
-
-### Next-step rail
-Resume ready → Best-fit openings → Apply with CV + note → Track outcome
-
-Upload all files to GitHub Pages root. Hard-refresh for `fj-v20.0.0`.
+Upload all files to GitHub Pages root. Hard-refresh for fj-v21.0.0.
+After deploy: re-open Tools or re-save profile so archetype re-runs on CV text.

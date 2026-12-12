@@ -1,8 +1,7 @@
-# V20.0.0
+# V21.0.0 (JF21)
 
-- Jobs redesign per JFV20: Apply now vs Search & check
-- recommendLiveOpenings() top 5 with match + readiness
-- INSTITUTIONAL_APPLY track (MOFA email mailto + portals)
-- Next-step rail (4 steps)
-- Master note editor on Apply now
-- No auto-submit; CSP unchanged
+1. inferArchetype → Travel Executive / Executive Leader from MD/Founder/travel+management
+2. Expanded JUNIOR_RE + EXEC_HIGH role list for seniorX
+3. Institutional A2 Arabic priority + embassy/Middle East search queries
+4. scoreJobMatch +20 exp / +15 skills OTA / +25 Arabic-Middle East
+5. Executive next-step rail + missing masterNote warning
