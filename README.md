@@ -1,13 +1,13 @@
-# FindJob Now PWA V18.0.0
+# FindJob Now PWA V19.0.1
 
 Site only — upload every file in this zip to your GitHub Pages repo root (no subfolders).
 
 Files: index.html, app.js, styles.css, sw.js, manifest.webmanifest, icons.
 
-After push: hard-refresh so service worker fj-v18.0.0 loads.
+After push: hard-refresh so service worker fj-v19.0.1 loads.
 
 
-## V19.0.0 update (2026-12-12)
+## V19.0.1 update (2026-12-12)
 - Fixed Apply Now results to scope listings and fit scores to the currently selected target role. A Software Engineer vacancy will no longer appear as a Travel Consultant match simply because another role is selected in the same profile.
 - Raised the strong-match threshold and removed low-confidence cross-role ranking from the Apply Now panel.
 - Changed the primary vacancy action to say “Open listing & check application” unless Easy Apply is explicitly confirmed by the source.
