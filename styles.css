@@ -915,3 +915,18 @@ details > summary { list-style: revert; }
 .next-pointer.compact .next-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .next-pointer.compact .next-text { flex:1 1 150px; min-width:0; }
 .next-pointer.compact .next-cta { flex:0 0 auto; width:auto; position:static; margin:0; }
+
+/* V20.0 next-step rail + institutional cards */
+.next-rail .next-dots { font-size: 12px; }
+.next-dot {
+  width: 28px; height: 28px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12);
+  font-weight: 700; font-size: 11px;
+}
+.next-dot.on { background: var(--ac, #D4B36A); color: #0B1A2E; border-color: transparent; }
+.next-dot.ok { background: rgba(80,180,120,.25); border-color: rgba(80,180,120,.5); color: #8fdfb0; }
+.next-line { flex: 1; height: 2px; background: rgba(255,255,255,.1); margin: 0 2px; }
+.rec-card .chip.ok { border-color: rgba(80,180,120,.5); }
+.rec-card .chip.warn { border-color: rgba(212,179,106,.5); }
+.rec-card .chip.bad { border-color: rgba(220,100,100,.45); }
