@@ -1,7 +1,5 @@
-# FindJob Now PWA V18.0.0
+# FindJob Now PWA V18.1.0
 
-Site only — upload every file in this zip to your GitHub Pages repo root (no subfolders).
+Strict selected-role matching + priority Japan official career links (MOFA, JETRO, JICA, embassies, Tokyo Employment Service Center for Foreigners).
 
-Files: index.html, app.js, styles.css, sw.js, manifest.webmanifest, icons.
-
-After push: hard-refresh so service worker fj-v18.0.0 loads.
+Upload all files in this zip to GitHub Pages root (no subfolders). Hard-refresh for fj-v18.1.0.

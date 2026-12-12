@@ -1,8 +1,9 @@
+// FindJob Now V18.1.0 — Strict selected-role matching + priority Japan official / foreigner career sources (MOFA, JETRO, JICA, embassies, Tokyo Employment Service Center).
 // FindJob Now V18.0.0 — Smart Apply Helper (Chrome/Edge extension) + PWA bridge. Local profile sync, form fill assist, never auto-submit.
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "18.0.0";
+const APP_VERSION = "18.1.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1466,6 +1467,62 @@ const JAPAN_BOARDS = [
   { id: "skillhouse", name: "Skillhouse (agency)", url: "https://www.skillhouse.co.jp/en/", linkOnly: true }
 ];
 
+/* V18.1 Priority official / foreigner-focused career destinations (open employer pages; not live API feeds) */
+const PRIORITY_JP_SOURCES = [
+  { id: "mofa", name: "MOFA (Ministry of Foreign Affairs)", en: "National government recruitment", jp: "外務省 採用情報",
+    url: "https://www.mofa.go.jp/mofaj/annai/saiyo/index.html",
+    q: "https://www.mofa.go.jp/mofaj/annai/saiyo/index.html", official: true },
+  { id: "mofa_en", name: "MOFA English info", en: "MOFA overview (EN)", jp: "外務省（英語）",
+    url: "https://www.mofa.go.jp/", q: "https://www.mofa.go.jp/", official: true },
+  { id: "jetro_recruit", name: "JETRO Recruitment", en: "JETRO careers / 採用", jp: "ジェトロ採用",
+    url: "https://www.jetro.go.jp/recruit/", q: "https://www.jetro.go.jp/recruit/", official: true },
+  { id: "jetro_hr", name: "JETRO HR Portal", en: "JETRO HR portal (EN)", jp: "ジェトロ HR",
+    url: "https://www.jetro.go.jp/en/hrportal/", q: "https://www.jetro.go.jp/en/hrportal/", official: true },
+  { id: "jica", name: "JICA Careers", en: "JICA mid-career / career", jp: "JICA キャリア採用",
+    url: "https://www.jica.go.jp/recruit/", q: "https://www.jica.go.jp/recruit/", official: true },
+  { id: "jica_en", name: "JICA (English site)", en: "JICA English", jp: "JICA 英語サイト",
+    url: "https://www.jica.go.jp/english/", q: "https://www.jica.go.jp/english/", official: true },
+  { id: "tokyo_foreigners", name: "Tokyo Employment Service Center for Foreigners",
+    en: "Official counseling & job support for foreigners in Tokyo", jp: "東京外国人雇用サービスセンター",
+    url: "https://jsite.jil.go.jp/tokyo-foreigner/", q: "https://jsite.jil.go.jp/tokyo-foreigner/", official: true },
+  { id: "hellowork_foreign", name: "Hello Work (foreign residents)", en: "Public employment service", jp: "ハローワーク",
+    url: "https://www.hellowork.mhlw.go.jp/", q: "https://www.hellowork.mhlw.go.jp/", official: true },
+  { id: "embassy_jobs", name: "Foreign embassies in Tokyo (directory)", en: "Embassy list — open each careers page", jp: "在京大使館一覧",
+    url: "https://www.mofa.go.jp/about/emb_cons/protocol.html", q: "https://www.mofa.go.jp/about/emb_cons/protocol.html", official: true },
+  { id: "gaijinpot_pri", name: "GaijinPot Jobs", en: "Foreigner-focused Japan jobs", jp: "外国人向け求人",
+    url: "https://jobs.gaijinpot.com/en/", q: "https://jobs.gaijinpot.com/en/job?keywords=", search: true },
+  { id: "careercross_pri", name: "CareerCross", en: "Bilingual Japan jobs", jp: "バイリンガル求人",
+    url: "https://www.careercross.com/en/", q: "https://www.careercross.com/en/job-search?keywords=", search: true },
+  { id: "daijob_pri", name: "Daijob", en: "Bilingual / global firms in Japan", jp: "グローバル企業求人",
+    url: "https://www.daijob.com/en/", q: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=", search: true },
+  { id: "jobs_in_japan", name: "Jobs in Japan", en: "English job board Japan", jp: "Jobs in Japan",
+    url: "https://jobsinjapan.com/", q: "https://jobsinjapan.com/?s=", search: true },
+  { id: "linkedin_tokyo", name: "LinkedIn · Tokyo / Japan", en: "Foreign companies & embassies often post here", jp: "LinkedIn 日本",
+    url: "https://www.linkedin.com/jobs/", q: "https://www.linkedin.com/jobs/search/?location=Tokyo%2C%20Japan&keywords=", search: true },
+  { id: "indeed_tokyo", name: "Indeed Japan", en: "Broad Japan search", jp: "Indeed 日本",
+    url: "https://jp.indeed.com/", q: "https://jp.indeed.com/jobs?q=&l=Tokyo", search: true }
+];
+
+function renderPriorityJpSources() {
+  const role = getActiveRole() === "jobs in Japan" ? "" : getActiveRole();
+  const enc = encodeURIComponent(role || "Japan");
+  const row = (list) => list.map(s => {
+    const href = s.search && s.q ? safeUrl(s.q + (s.q.includes("keywords") || s.q.includes("?s=") || s.q.includes("q=") ? enc : "")) : safeUrl(s.url);
+    return `<a class="chip" href="${esc(href)}" target="_blank" rel="noopener" data-track-link style="text-decoration:none">${esc(s.name)}</a>`;
+  }).join("");
+  const official = PRIORITY_JP_SOURCES.filter(s => s.official);
+  const boards = PRIORITY_JP_SOURCES.filter(s => s.search);
+  return `<div class="card accent" style="margin:10px 0;padding:12px">
+    <div style="font-size:14px;font-weight:800">🇯🇵 ${tx("Priority: official & foreigner career paths", "優先：公的機関・外国人向けキャリア")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx("These open the real employer or official pages. They are not always in the public API feeds — check them directly for current vacancies.", "実際の採用・公的ページを開きます。公開APIフィードに無い求人が多いので、直接確認してください。")}</p>
+    <div style="font-size:12px;font-weight:700;margin:6px 0 4px">${tx("MOFA · JETRO · JICA · Embassies · Tokyo Foreigners Center", "外務省・ジェトロ・JICA・大使館・東京外国人雇用サービスセンター")}</div>
+    <div class="chip-row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">${row(official)}</div>
+    <div style="font-size:12px;font-weight:700;margin:6px 0 4px">${tx("Foreign companies & bilingual boards (search your role)", "外資・バイリンガル求人ボード（職種検索）")}</div>
+    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${row(boards)}</div>
+  </div>`;
+}
+
+
 async function jget(url, ms = 9000) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
@@ -1533,6 +1590,50 @@ function getSearchRoles() {
   const single = (STATE.onboarding?.desiredRole || "").trim();
   if (single) return [single];
   return ["jobs in Japan"];
+}
+
+/** Roles used for feed matching: the selected chip only, unless "All selected roles". */
+function getMatchRoles() {
+  const all = getSearchRoles().filter(r => r && r !== "jobs in Japan");
+  if (!all.length) return [];
+  if (STATE._jobRole === "__all") return all;
+  if (STATE._jobRole && all.includes(STATE._jobRole)) return [STATE._jobRole];
+  // Default: first selected role only (not the whole resume list)
+  return [all[0]];
+}
+
+function roleDomain(role) {
+  const r = String(role || "").toLowerCase();
+  if (/software|engineer|developer|devops|sre|programmer|full.?stack|backend|frontend|observability|logging/i.test(r)) return "tech";
+  if (/travel|tour|tourism|hospitality|hotel|airline|inbound|consultant.*travel|travel.*consultant/i.test(r)) return "travel";
+  if (/market|seo|content|brand|growth|digital marketing/i.test(r)) return "marketing";
+  if (/sales|account manager|business development|customer success/i.test(r)) return "sales";
+  if (/support|customer service|help.?desk/i.test(r)) return "support";
+  if (/hr|recruit|talent/i.test(r)) return "hr";
+  if (/financ|accountan|経理/i.test(r)) return "finance";
+  if (/design|ux|ui/i.test(r)) return "design";
+  if (/translat|interpret|locali/i.test(r)) return "language";
+  return "other";
+}
+
+function jobDomain(job) {
+  const t = `${job.title || ""} ${job.description || ""}`;
+  if (/software|engineer|developer|devops|sre|programmer|full.?stack|backend|frontend|observability|logging|\binfrastructure\b/i.test(t)) return "tech";
+  if (/travel|tour|tourism|hospitality|hotel|airline|inbound|ota|予約|旅行|観光/i.test(t)) return "travel";
+  if (/marketing|seo|content creator|brand manager|growth hack/i.test(t)) return "marketing";
+  if (/\bsales\b|account executive|business development/i.test(t)) return "sales";
+  if (/customer support|customer service|help.?desk/i.test(t)) return "support";
+  if (/translat|interpret|locali[sz]|english to /i.test(t)) return "language";
+  return "other";
+}
+
+function domainsCompatible(roleDom, jobDom) {
+  if (roleDom === "other" || jobDom === "other") return true;
+  if (roleDom === jobDom) return true;
+  // limited cross-walks
+  if (roleDom === "travel" && (jobDom === "support" || jobDom === "sales")) return true;
+  if (roleDom === "sales" && jobDom === "support") return true;
+  return false;
 }
 
 
@@ -2320,7 +2421,9 @@ function renderApplySection() {
     <p class="sub" style="margin:6px 0 0">${tx("Unknown means the feed did not provide evidence. Interview fit is a heuristic, not a hiring probability. Job links must be checked before applying.", "不明はフィードに根拠がない状態です。面接適合度は目安であり採用確率ではありません。応募前に求人リンクを確認してください。")}</p>
   </div>
   ${renderJobFilters()}
+  ${typeof renderPriorityJpSources === "function" ? renderPriorityJpSources() : ""}
   <h3 style="margin:14px 0 4px;font-size:16px">🎯 ${tx("Best matches — real openings", "おすすめ — 実際の募集")} ${strong.length ? `(${strong.length})` : ""}</h3>
+  <p class="sub" style="margin:0 0 8px">${tx("Showing roles matching your selected chip. Switch role above to change results.", "選択中の職種チップに一致する求人のみ表示。上の職種を切り替えると結果が変わります。")}</p>
   ${best.length ? best.map(renderJobLite).join("") : `<div class="card" style="padding:14px"><p class="sub" style="margin:0">${STATE._liveBusy ? tx("Checking company career pages for openings that fit your resume…", "あなたの履歴書に合う募集を確認中…") : tx("No open listing fits your resume in the connected company feeds right now. Use the apply-online sites below — they list many more openings and accept your CV directly.", "接続中の企業フィードには、現在あなたの履歴書に合う募集がありません。下の応募サイトでは多くの求人があり、履歴書を直接アップロードできます。")}</p></div>`}
   ${strong.length > best.length ? `<button type="button" class="btn secondary" id="btnMoreList" style="width:100%;margin-top:6px">${tx("Show all", "すべて表示")} (${strong.length})</button>` : ""}
   ${close.length ? `<p class="sub" style="margin:12px 0 4px;font-weight:700">${tx("Closest available (partial fit)", "近い募集（一部一致）")}</p>${close.map(renderJobLite).join("")}` : ""}
@@ -2801,7 +2904,8 @@ function jobFit(job, ctx) {
   else if (fieldHit) why.push(tx("Same field as your resume", "履歴書と同じ分野"));
   // Weak description-only family hits should not inflate fit for unrelated titles
   if (!best && ctx.fams.some(f => f.re.test(rawT))) sc += 10;
-  const sk = ctx.skillToks.filter(w => desc.includes(w) || title.includes(w));
+  const GENERIC_SKILL = new Set(["customer","service","development","management","business","support","project","team","work","english","japanese","communication"]);
+  const sk = ctx.skillToks.filter(w => (desc.includes(w) || title.includes(w)) && !GENERIC_SKILL.has(w));
   if (sk.length) { sc += Math.min(12, sk.length * 4); why.push(tx("Uses your skills: ", "あなたのスキル：") + sk.slice(0, 3).join(", ")); }
   if (ctx.senior && /manager|director|head|lead|chief|principal|senior|general manager|部長|マネージャー/i.test(rawT)) { sc += 8; why.push(tx("Senior-level role", "シニア向けポジション")); }
   else if (ctx.senior && /intern|junior|assistant|entry|part[- ]?time|clerk|trainee/i.test(rawT)) sc -= 20;
@@ -2818,6 +2922,18 @@ function jobFit(job, ctx) {
   if (targetTravelOps && /\b(ui|ux)\b.*content|marketing & product content|product content/i.test(rawT) && !/travel|tour|hotel|hospitality|inbound/i.test(rawT)) {
     sc -= 25;
   }
+  // V18.1 hard domain gate from selected role chip
+  try {
+    const mr = (typeof getMatchRoles === "function" ? getMatchRoles() : []);
+    if (mr.length === 1) {
+      const rd = roleDomain(mr[0]);
+      const jd = jobDomain({ title: rawT, description: rawD });
+      if (!domainsCompatible(rd, jd)) {
+        sc = Math.min(sc, 25);
+        why.push(tx("Different field than selected role", "選択職種と異なる分野"));
+      }
+    }
+  } catch (_) {}
   return { fit: Math.max(0, Math.min(100, Math.round(sc))), why };
 }
 
@@ -2835,7 +2951,7 @@ async function searchLiveJobs() {
   let requests = [];
 
   try {
-    const roles = getSearchRoles().filter(r => r && r !== "jobs in Japan");
+    const roles = getMatchRoles(); // V18.1: selected role chip only (not full resume list)
     const GH_TTL = 6 * 60 * 60 * 1000;
     requests = [
       { name: "Jobicy · APAC", url: "https://jobicy.com/api/jobs?count=100&geo=apac", ttl: JOBICY_TTL, mapper: mapJobicy, filter: isJapanEligibleListing },
@@ -2966,8 +3082,21 @@ async function searchLiveJobs() {
     // Japan listings first, then overseas, so a big overseas pool cannot bury Japan results.
     list.sort((a, b) => (a.region === "japan" ? 0 : 1) - (b.region === "japan" ? 0 : 1));
     {
-      const matchedList = list.filter(j => (j.roles || []).length || (j.fit || 0) >= 55).slice(0, 100);
-      const otherList = list.filter(j => !(j.roles || []).length && (j.fit || 0) < 55).slice(0, wantsOverseas ? 40 : 30);
+      // V18.1: when a specific role is selected, keep only compatible domain + role-relevant jobs
+      const activeRoles = getMatchRoles();
+      const strictRole = STATE._jobRole && STATE._jobRole !== "__all" && activeRoles.length === 1;
+      if (strictRole) {
+        const rd = roleDomain(activeRoles[0]);
+        list = list.filter(j => {
+          const jd = jobDomain(j);
+          if (!domainsCompatible(rd, jd)) return false;
+          const f = Number(j.fit != null ? j.fit : j.matchScore || 0);
+          if ((j.roles || []).length) return true;
+          return f >= 50 && domainsCompatible(rd, jd);
+        });
+      }
+      const matchedList = list.filter(j => (j.roles || []).length || (j.fit || 0) >= 60).slice(0, 80);
+      const otherList = strictRole ? [] : list.filter(j => !(j.roles || []).length && (j.fit || 0) < 60).slice(0, wantsOverseas ? 30 : 15);
       list = matchedList.concat(otherList);
     }
 
@@ -3226,7 +3355,13 @@ function renderBoardsTab() {
 
 /* ---------- wiring ---------- */
 function wireLive() {
-  $$("[data-pickrole]").forEach(b => b.addEventListener("click", () => { STATE._jobRole = b.dataset.pickrole; render(); }));
+  $$("[data-pickrole]").forEach(b => b.addEventListener("click", () => {
+    STATE._jobRole = b.dataset.pickrole;
+    persist();
+    render();
+    // Re-run live search so results match the selected role chip
+    try { searchLiveJobs(); } catch (_) {}
+  }));
 }
 // FindJob Now V9.2.0 — Job boards / employer links / application-note preparation
 // q = search URL prefix (role appended). Where no reliable search URL exists, q is omitted and the site home opens.
