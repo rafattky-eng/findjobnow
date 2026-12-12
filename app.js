@@ -1,9 +1,11 @@
+// FindJob Now V19.3.0 — Arabic language keyword pack + Japan Arabic search panel + language-aware fit boost.
+// FindJob Now V19.2.0 — Sparse-role mode, travel employer directory, EN+JP keyword packs, add job by URL.
 // FindJob Now V19.1.0 — Selected-role ranking without empty results: domain filter (no tech under Travel), soft travel-family match, priority official links.
 // FindJob Now V19.0.0 — Smart Apply Helper (Chrome/Edge extension) + PWA bridge. Local profile sync, form fill assist, never auto-submit.
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "19.1.0";
+const APP_VERSION = "19.3.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1580,6 +1582,265 @@ function jobMatchesSelectedRole(job, active) {
   return false;
 }
 
+/* ========== V19.2 discovery expansion ========== */
+const ROLE_KEYWORD_PACKS = {
+  "travel consultant": {
+    en: ["Travel Consultant", "Tour Coordinator", "Tourism", "Inbound Tourism", "Travel Desk", "Guest Relations", "Reservation", "Travel Advisor", "OTA", "Hospitality"],
+    jp: ["旅行コンサルタント", "ツアーコーディネーター", "観光", "インバウンド", "旅行デスク", "ゲストリレーション", "予約", "旅行", "ホテル"]
+  },
+  "tour coordinator": {
+    en: ["Tour Coordinator", "Tour Operator", "Group Tour", "Travel Operations", "Inbound"],
+    jp: ["ツアーコーディネーター", "ツアーオペレーター", "団体旅行", "旅行業務", "インバウンド"]
+  },
+  "software engineer": {
+    en: ["Software Engineer", "Developer", "Backend", "Frontend", "Full Stack"],
+    jp: ["ソフトウェアエンジニア", "開発者", "エンジニア"]
+  },
+  "digital marketing specialist": {
+    en: ["Digital Marketing", "Marketing Specialist", "SEO", "Growth Marketing", "Content Marketing"],
+    jp: ["デジタルマーケティング", "マーケティング", "SEO", "コンテンツマーケティング"]
+  }
+};
+
+function keywordPackFor(role) {
+  const key = String(role || "").toLowerCase().trim();
+  if (ROLE_KEYWORD_PACKS[key]) return ROLE_KEYWORD_PACKS[key];
+  // fuzzy: travel family
+  if (/travel|tour|tourism|hospitality|hotel|inbound/i.test(key)) return ROLE_KEYWORD_PACKS["travel consultant"];
+  if (/arab|middle east|mena|interpreter|translator|通訳|翻訳/i.test(key)) return ROLE_KEYWORD_PACKS["arabic speaker"] || ARABIC_LANG_PACK;
+  return { en: [role].filter(Boolean), jp: [] };
+}
+
+/** Arabic (and Middle East) search power for Japan — language-first, not only job title */
+const ARABIC_LANG_PACK = {
+  en: [
+    "Arabic", "Arabic speaker", "Arabic speaking", "Arabic interpreter", "Arabic translator",
+    "Middle East", "MENA", "Gulf", "Arabic customer service", "Arabic travel", "Arabic tourism"
+  ],
+  jp: [
+    "アラビア語", "アラビア語 通訳", "アラビア語 翻訳", "アラビア語 話せる",
+    "中東", "中東 営業", "インバウンド 中東", "大使館", "アラビア語 ホテル"
+  ],
+  combined: [
+    "Arabic OR Middle East",
+    "Arabic interpreter OR translator",
+    "アラビア語 OR 中東",
+    "Arabic AND (travel OR hotel OR tourism OR embassy)"
+  ]
+};
+
+ROLE_KEYWORD_PACKS["arabic speaker"] = {
+  en: ARABIC_LANG_PACK.en.slice(0, 8),
+  jp: ARABIC_LANG_PACK.jp.slice(0, 8)
+};
+ROLE_KEYWORD_PACKS["arabic interpreter"] = ROLE_KEYWORD_PACKS["arabic speaker"];
+ROLE_KEYWORD_PACKS["interpreter"] = {
+  en: ["Interpreter", "Arabic interpreter", "Translator", "Arabic translator", "Language specialist"],
+  jp: ["通訳", "アラビア語 通訳", "翻訳", "語学"]
+};
+
+function profileHasArabic() {
+  const langs = (STATE.profile && STATE.profile.languages) || [];
+  if (langs.some(l => /arab/i.test(l.lang || l.name || l || ""))) return true;
+  const blob = `${(STATE.masterProfile && STATE.masterProfile.summary) || ""} ${(STATE.onboarding && STATE.onboarding.skills) || ""} ${JSON.stringify(STATE.profile || {})}`;
+  return /arab|アラビア/i.test(blob);
+}
+
+function arabicBoardLinks() {
+  const items = [
+    { n: "GaijinPot · Arabic", u: "https://jobs.gaijinpot.com/en/job?keywords=" + encodeURIComponent("Arabic") },
+    { n: "GaijinPot · Middle East", u: "https://jobs.gaijinpot.com/en/job?keywords=" + encodeURIComponent("Middle East OR Arabic") },
+    { n: "CareerCross · Arabic", u: "https://www.careercross.com/en/job-search?keywords=" + encodeURIComponent("Arabic") },
+    { n: "Daijob · Arabic", u: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=" + encodeURIComponent("Arabic") },
+    { n: "LinkedIn Tokyo · Arabic", u: "https://www.linkedin.com/jobs/search/?location=Tokyo%2C%20Japan&keywords=" + encodeURIComponent("Arabic") },
+    { n: "LinkedIn · Arabic interpreter", u: "https://www.linkedin.com/jobs/search/?location=Japan&keywords=" + encodeURIComponent("Arabic interpreter OR Arabic translator") },
+    { n: "Indeed Tokyo · Arabic", u: "https://jp.indeed.com/jobs?q=" + encodeURIComponent("Arabic") + "&l=Tokyo" },
+    { n: "Indeed · アラビア語", u: "https://jp.indeed.com/jobs?q=" + encodeURIComponent("アラビア語") + "&l=" + encodeURIComponent("東京") },
+    { n: "Indeed · アラビア語 通訳", u: "https://jp.indeed.com/jobs?q=" + encodeURIComponent("アラビア語 通訳") + "&l=" + encodeURIComponent("東京") },
+    { n: "Indeed · 中東", u: "https://jp.indeed.com/jobs?q=" + encodeURIComponent("中東") + "&l=" + encodeURIComponent("東京") },
+    { n: "Jobs in Japan · Arabic", u: "https://jobsinjapan.com/?s=" + encodeURIComponent("Arabic") },
+    { n: "Wantedly · Arabic", u: "https://www.wantedly.com/projects?q=" + encodeURIComponent("Arabic") },
+    { n: "MOFA recruitment", u: "https://www.mofa.go.jp/mofaj/annai/saiyo/index.html" },
+    { n: "Tokyo embassies list", u: "https://www.mofa.go.jp/about/emb_cons/protocol.html" },
+    { n: "JICA careers", u: "https://www.jica.go.jp/recruit/" },
+    { n: "Tokyo Foreigners Employment Center", u: "https://jsite.jil.go.jp/tokyo-foreigner/" }
+  ];
+  return items;
+}
+
+function renderArabicJapanSearchCard() {
+  const show = profileHasArabic() || true; // always available; Arabic natives benefit most
+  if (!show) return "";
+  const en = ARABIC_LANG_PACK.en.slice(0, 6).map(esc).join(" · ");
+  const jp = ARABIC_LANG_PACK.jp.slice(0, 6).map(esc).join(" · ");
+  return `<div class="card accent" style="margin:10px 0;padding:12px;border:1px solid rgba(212,179,106,.4)">
+    <div style="font-size:14px;font-weight:800">🇸🇦 ${tx("Arabic language · Japan search pack", "アラビア語 · 日本での求人検索")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx(
+      "Arabic roles in Japan rarely appear in free tech feeds. Use these EN + JP searches on bilingual boards, Indeed, LinkedIn, embassies, and public services.",
+      "日本のアラビア語関連求人は無料テックフィードにほとんど出ません。バイリンガル求人サイト・Indeed・LinkedIn・大使館・公的窓口で英日キーワード検索してください。"
+    )}</p>
+    <div class="sub" style="margin:0 0 2px"><strong>EN:</strong> ${en}</div>
+    <div class="sub" style="margin:0 0 8px"><strong>JP:</strong> ${jp}</div>
+    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${arabicBoardLinks().map(b =>
+      `<a class="chip" href="${esc(safeUrl(b.u))}" target="_blank" rel="noopener" data-track-link style="text-decoration:none">${esc(b.n)}</a>`
+    ).join("")}</div>
+    <p class="sub" style="margin:8px 0 0">${tx("Tip: combine with Travel Consultant — Guest Relations / hotel / inbound Middle East often need Arabic.", "ヒント：Travel Consultant と併用 — ホテル・ゲストリレーション・中東インバウンドでアラビア語需要あり。")}</p>
+  </div>`;
+}
+
+function jobMentionsArabic(job) {
+  const t = `${job?.title || ""} ${job?.description || ""} ${job?.company || ""}`;
+  return /arab|middle east|\bmena\b|\bgulf\b|アラビア|中東/i.test(t);
+}
+
+
+const TRAVEL_EMPLOYERS_JP = [
+  { name: "JTB", url: "https://www.jtbcorp.jp/jp/recruit/", note: "Major travel agency" },
+  { name: "HIS", url: "https://www.his.co.jp/recruit/", note: "Travel & tourism" },
+  { name: "Rakuten Travel", url: "https://corporation.rakuten.co.jp/careers/", note: "Travel tech / OTA" },
+  { name: "Booking.com Japan", url: "https://careers.booking.com/", note: "OTA" },
+  { name: "Expedia Group", url: "https://careers.expediagroup.com/", note: "OTA" },
+  { name: "Klook", url: "https://www.klook.com/careers/", note: "Experiences / travel" },
+  { name: "Airbnb", url: "https://careers.airbnb.com/", note: "Platform ops" },
+  { name: "Trip.com Group", url: "https://careers.ctrip.com/", note: "OTA" },
+  { name: "Marriott International", url: "https://careers.marriott.com/", note: "Hotels" },
+  { name: "Hilton", url: "https://jobs.hilton.com/", note: "Hotels" },
+  { name: "IHG Hotels", url: "https://careers.ihg.com/", note: "Hotels" },
+  { name: "Accor", url: "https://careers.accor.com/", note: "Hotels" },
+  { name: "Hoshino Resorts", url: "https://www.hoshinoresorts.com/recruit/", note: "Japan resorts" },
+  { name: "ANA Group", url: "https://www.ana.co.jp/group/en/company/recruit/", note: "Airline" },
+  { name: "JAL Group", url: "https://www.jal.com/en/employment/", note: "Airline" },
+  { name: "Narita Airport (NAA)", url: "https://www.naa.jp/jp/employ/", note: "Airport" },
+  { name: "Japan Tourism Agency links", url: "https://www.mlit.go.jp/kankocho/", note: "Policy / tourism" },
+  { name: "JNTO", url: "https://www.jnto.go.jp/", note: "National tourism org" }
+];
+
+function boardSearchLinks(role) {
+  const pack = keywordPackFor(role);
+  const primary = encodeURIComponent(pack.en[0] || role || "jobs Japan");
+  const jpQ = encodeURIComponent((pack.jp[0] || pack.en[0] || role || "") + " 東京");
+  const items = [
+    { n: "GaijinPot", u: "https://jobs.gaijinpot.com/en/job?keywords=" + primary },
+    { n: "CareerCross", u: "https://www.careercross.com/en/job-search?keywords=" + primary },
+    { n: "Daijob", u: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=" + primary },
+    { n: "Jobs in Japan", u: "https://jobsinjapan.com/?s=" + primary },
+    { n: "LinkedIn Tokyo", u: "https://www.linkedin.com/jobs/search/?location=Tokyo%2C%20Japan&keywords=" + primary },
+    { n: "Indeed Tokyo EN", u: "https://jp.indeed.com/jobs?q=" + primary + "&l=Tokyo" },
+    { n: "Indeed 東京 JP", u: "https://jp.indeed.com/jobs?q=" + jpQ + "&l=%E6%9D%B1%E4%BA%AC" },
+    { n: "Wantedly", u: "https://www.wantedly.com/projects?q=" + primary },
+    { n: "GaijinPot · tourism", u: "https://jobs.gaijinpot.com/en/job?keywords=" + encodeURIComponent("tourism OR travel OR hospitality") },
+    { n: "CareerCross · hotel", u: "https://www.careercross.com/en/job-search?keywords=" + encodeURIComponent("hotel OR hospitality OR travel") }
+  ];
+  return items;
+}
+
+function renderKeywordPackCard(role) {
+  const pack = keywordPackFor(role);
+  const en = (pack.en || []).slice(0, 8);
+  const jp = (pack.jp || []).slice(0, 8);
+  if (!en.length && !jp.length) return "";
+  return `<div class="card" style="margin:10px 0;padding:12px">
+    <div style="font-size:13px;font-weight:800">🔑 ${tx("Search keywords for this role (EN + JP)", "この職種の検索キーワード（英・日）")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx("Tap a board below — keywords are pre-filled. Try JP terms on Indeed for more local posts.", "下のボードをタップ（キーワード入力済み）。日本語キーワードでIndeedの求人が増えます。")}</p>
+    <div class="sub" style="margin:0 0 4px"><strong>EN:</strong> ${en.map(esc).join(" · ")}</div>
+    ${jp.length ? `<div class="sub" style="margin:0 0 8px"><strong>JP:</strong> ${jp.map(esc).join(" · ")}</div>` : ""}
+    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${boardSearchLinks(role).map(b =>
+      `<a class="chip" href="${esc(safeUrl(b.u))}" target="_blank" rel="noopener" data-track-link style="text-decoration:none">${esc(b.n)}</a>`
+    ).join("")}</div>
+  </div>`;
+}
+
+function renderTravelEmployerDirectory(role) {
+  const rd = roleDomain(role);
+  // Show for travel family or when sparse
+  if (rd !== "travel" && !/travel|tour|tourism|hospitality|hotel/i.test(String(role || ""))) {
+    // still show compact for all users? only travel-focused pack when travel
+    return "";
+  }
+  return `<div class="card" style="margin:10px 0;padding:12px">
+    <div style="font-size:13px;font-weight:800">🧳 ${tx("Travel & hospitality employers (Japan)", "旅行・ホスピタリティ企業（日本）")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx("Open career pages and search your role. These are real employer destinations, not API feed rows.", "採用ページを開いて職種を検索。APIフィードではなく実際の企業採用ページです。")}</p>
+    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${TRAVEL_EMPLOYERS_JP.map(e =>
+      `<a class="chip" href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener" data-track-link title="${esc(e.note || "")}" style="text-decoration:none">${esc(e.name)}</a>`
+    ).join("")}</div>
+  </div>`;
+}
+
+function renderSparseRoleMode(role, feedCount) {
+  const sparse = feedCount < 3;
+  if (!sparse && roleDomain(role) !== "travel") return "";
+  const pack = keywordPackFor(role);
+  const tips = (pack.en || []).slice(0, 4).concat((pack.jp || []).slice(0, 3));
+  return `<div class="card accent" style="margin:10px 0;padding:12px;border:1px solid rgba(212,179,106,.45)">
+    <div style="font-size:14px;font-weight:800">📡 ${tx("Sparse feed mode — more ways to find openings", "フィードが少ない時の探し方")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx(
+      `Only ${feedCount} feed hit(s) for “${role || "this role"}”. Japan travel/government jobs are rarely in free APIs — use boards + official pages + employers below.`,
+      `「${role || "この職種"}」のフィード一致は ${feedCount} 件です。旅行・公的機関の求人は無料APIに少ないため、求人ボード・公式ページ・企業採用を併用してください。`
+    )}</p>
+    <div class="sub" style="margin:0 0 6px"><strong>${tx("Try these keywords", "試すキーワード")}:</strong> ${tips.map(esc).join(" · ")}</div>
+    <div class="chip-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px">${boardSearchLinks(role).slice(0, 8).map(b =>
+      `<a class="chip" href="${esc(safeUrl(b.u))}" target="_blank" rel="noopener" data-track-link style="text-decoration:none">${esc(b.n)}</a>`
+    ).join("")}</div>
+  </div>`;
+}
+
+function renderAddJobByUrlCard() {
+  return `<div class="card" style="margin:10px 0;padding:12px">
+    <div style="font-size:13px;font-weight:800">🔗 ${tx("Add any job by URL", "求人URLを追加")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx("Found a role on MOFA, JETRO, GaijinPot, or a company site? Paste the link — prepare CV + note and save to Tracker.", "外務省・ジェトロ・GaijinPot・企業サイトで見つけた求人URLを貼り付け。履歴書＋応募文を準備しトラッカーに保存。")}</p>
+    <input class="input" id="manualJobTitle" placeholder="${tx("Job title", "職種名")}" style="margin-bottom:6px">
+    <input class="input" id="manualJobCompany" placeholder="${tx("Company (optional)", "会社名（任意）")}" style="margin-bottom:6px">
+    <input class="input" id="manualJobUrl" inputmode="url" placeholder="https://…" style="margin-bottom:8px">
+    <div class="btn-row" style="gap:6px">
+      <button type="button" class="btn primary" id="btnManualApply" style="flex:1">📋 ${tx("Prepare apply kit", "応募キットを準備")}</button>
+      <button type="button" class="btn secondary" id="btnManualSave" style="flex:1">💾 ${tx("Save to Tracker", "トラッカーに保存")}</button>
+    </div>
+  </div>`;
+}
+
+function parseManualJobFromForm() {
+  const title = ($("manualJobTitle")?.value || "").trim().slice(0, 160) || tx("Job", "求人");
+  const company = ($("manualJobCompany")?.value || "").trim().slice(0, 120);
+  let url = ($("manualJobUrl")?.value || "").trim();
+  if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
+  const safe = url ? safeUrl(url) : "";
+  if (!safe || safe === "#") return null;
+  return {
+    id: "manual-" + Date.now(),
+    title,
+    company,
+    url: safe,
+    location: "Japan",
+    source: "Added by you",
+    workType: "unknown",
+    roles: [getActiveRole()].filter(r => r && r !== "jobs in Japan"),
+    fit: 70,
+    matchScore: 70,
+    visaStatus: "unknown",
+    region: "japan"
+  };
+}
+
+function wireDiscoveryExtras() {
+  $("btnManualApply")?.addEventListener("click", () => {
+    const job = parseManualJobFromForm();
+    if (!job) { say(tx("Paste a valid job URL first", "先に有効な求人URLを貼り付けてください"), 0); return; }
+    copyApplicationNoteForJob(job).then(copied => showApplySheet(job, copied));
+  });
+  $("btnManualSave")?.addEventListener("click", () => {
+    const job = parseManualJobFromForm();
+    if (!job) { say(tx("Paste a valid job URL first", "先に有効な求人URLを貼り付けてください"), 0); return; }
+    STATE.applications = STATE.applications || { saved: [], applied: [], interview: [], offer: [], rejected: [] };
+    const col = STATE.applications.saved;
+    if (!col.some(x => x.url === job.url)) {
+      col.unshift({ ...job, savedAt: (typeof today === "function" ? today() : new Date().toISOString().slice(0, 10)), status: "saved", notes: "" });
+      persist();
+      say(tx("Saved to Tracker", "トラッカーに保存しました"), 1);
+    } else {
+      say(tx("Already in Tracker", "すでにトラッカーにあります"), 1);
+    }
+  });
+}
 
 function detectVisaSupport(value) {
   const text = String(value || "");
@@ -2400,16 +2661,13 @@ function renderApplySection() {
     <p class="sub" style="margin:6px 0 0">${tx("Unknown means the feed did not provide evidence. Interview fit is a heuristic, not a hiring probability. Job links must be checked before applying.", "不明はフィードに根拠がない状態です。面接適合度は目安であり採用確率ではありません。応募前に求人リンクを確認してください。")}</p>
   </div>
   ${renderJobFilters()}
-  <h3 style="margin:14px 0 4px;font-size:16px">🎯 ${tx("Best matches for selected role — Japan", "おすすめ — 実際の募集")} ${strong.length ? `(${strong.length})` : ""}</h3>
-  ${best.length ? best.map(renderJobLite).join("") : `<div class="card" style="padding:14px"><p class="sub" style="margin:0">${STATE._liveBusy ? tx("Checking company career pages for openings that fit your selected role…", "選択中の職種に合う募集を確認中…") : tx("No matching feed listing for this role right now. Public API feeds rarely list Japan travel/tourism jobs — use Priority Japan employers above and the apply-online boards below (GaijinPot, CareerCross, Daijob, LinkedIn Tokyo).", "この職種のフィード結果は現在ありません。旅行・観光は公開APIに少ないため、上の優先公的機関と下の応募サイト（GaijinPot・CareerCross・Daijob・LinkedIn）を使ってください。")}</p>
-    ${!STATE._liveBusy ? `<div class="chip-row" style="margin-top:10px">
-      <a class="chip" target="_blank" rel="noopener" href="https://jobs.gaijinpot.com/en/job?keywords=${encodeURIComponent(active)}">GaijinPot · ${esc(active)}</a>
-      <a class="chip" target="_blank" rel="noopener" href="https://www.careercross.com/en/job-search?keywords=${encodeURIComponent(active)}">CareerCross · ${esc(active)}</a>
-      <a class="chip" target="_blank" rel="noopener" href="https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=${encodeURIComponent(active)}">Daijob · ${esc(active)}</a>
-      <a class="chip" target="_blank" rel="noopener" href="https://www.linkedin.com/jobs/search/?location=Tokyo%2C%20Japan&keywords=${encodeURIComponent(active)}">LinkedIn Tokyo · ${esc(active)}</a>
-      <a class="chip" target="_blank" rel="noopener" href="https://jp.indeed.com/jobs?q=${encodeURIComponent(active)}&l=Tokyo">Indeed Tokyo · ${esc(active)}</a>
-    </div>` : ""}
-  </div>`}
+  ${typeof renderSparseRoleMode === "function" ? renderSparseRoleMode(active, best.length) : ""}
+  ${typeof renderArabicJapanSearchCard === "function" ? renderArabicJapanSearchCard() : ""}
+  ${typeof renderKeywordPackCard === "function" ? renderKeywordPackCard(active) : ""}
+  ${typeof renderTravelEmployerDirectory === "function" ? renderTravelEmployerDirectory(active) : ""}
+  ${typeof renderAddJobByUrlCard === "function" ? renderAddJobByUrlCard() : ""}
+  <h3 style="margin:14px 0 4px;font-size:16px">🎯 ${tx("Best matches for selected role — Japan", "選択職種のおすすめ — 日本")} ${strong.length ? `(${strong.length})` : ""}</h3>
+  ${best.length ? best.map(renderJobLite).join("") : `<div class="card" style="padding:14px"><p class="sub" style="margin:0">${STATE._liveBusy ? tx("Checking company career pages for openings that fit your selected role…", "選択中の職種に合う募集を確認中…") : tx("No matching feed listing for this role right now. Use keyword boards, travel employers, and Add job by URL above — that is how most Japan travel and public-sector roles are found.", "この職種のフィード結果は現在ありません。上のキーワード検索・旅行企業・URL追加を使ってください（日本の旅行・公的機関求人の主な探し方です）。")}</p></div>`}
   ${strong.length > best.length ? `<button type="button" class="btn secondary" id="btnMoreList" style="width:100%;margin-top:6px">${tx("Show all", "すべて表示")} (${strong.length})</button>` : ""}
   ${close.length ? `<p class="sub" style="margin:12px 0 4px;font-weight:700">${tx("Closest available (partial fit)", "近い募集（一部一致）")}</p>${close.map(renderJobLite).join("")}` : ""}
 
@@ -2464,6 +2722,7 @@ function wireJobs() {
   if (typeof wireBoost === "function") wireBoost();
   if (typeof wireSources === "function") wireSources();
   $("btnSearchJobs")?.addEventListener("click", () => searchLiveJobs());
+  if (typeof wireDiscoveryExtras === "function") wireDiscoveryExtras();
   if (typeof wireLive === "function") wireLive();
   $$("[data-apply-now]").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -2906,6 +3165,13 @@ function jobFit(job, ctx) {
   if (targetTravelOps && /\b(ui|ux)\b.*content|marketing & product content|product content/i.test(rawT) && !/travel|tour|hotel|hospitality|inbound/i.test(rawT)) {
     sc -= 25;
   }
+  // V19.3: language boost when resume has Arabic and job mentions Arabic / Middle East
+  try {
+    if (typeof profileHasArabic === "function" && profileHasArabic() && /arab|middle east|\bmena\b|アラビア|中東/i.test(rawT + " " + rawD)) {
+      sc += 18;
+      why.push(tx("Matches your Arabic language skills", "アラビア語スキルに一致"));
+    }
+  } catch (_) {}
   return { fit: Math.max(0, Math.min(100, Math.round(sc))), why };
 }
 

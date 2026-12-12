@@ -1,5 +1,6 @@
-# V19.1.0
+# V19.3.0
 
-Root cause of 0 listings: results required `job.roles` to exactly include the chip label (e.g. "Travel Consultant"), which almost never happened for Japan travel jobs in public feeds.
-
-Fix: match by domain + soft travel family keywords; exclude tech domain for travel; lower fit floor for travel; keep official priority links; improve empty-state board links.
+- ARABIC_LANG_PACK (EN + JP keywords)
+- Arabic · Japan search panel with 16 board/official links
+- Language-aware jobFit boost for Arabic / Middle East / アラビア語 / 中東
+- ROLE_KEYWORD_PACKS entries: arabic speaker, arabic interpreter, interpreter
