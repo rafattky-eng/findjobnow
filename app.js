@@ -1,3 +1,4 @@
+// FindJob Now V19.4.0 — Jobs redesign: Apply now (resume matches + online CV upload) vs Search & check (browse-only sites).
 // FindJob Now V19.3.0 — Arabic language keyword pack + Japan Arabic search panel + language-aware fit boost.
 // FindJob Now V19.2.0 — Sparse-role mode, travel employer directory, EN+JP keyword packs, add job by URL.
 // FindJob Now V19.1.0 — Selected-role ranking without empty results: domain filter (no tech under Travel), soft travel-family match, priority official links.
@@ -5,7 +6,7 @@
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "19.3.0";
+const APP_VERSION = "19.4.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -2596,28 +2597,23 @@ function renderJobLite(job) {
 
 function renderApplySection() {
   const active = getActiveRole();
-  // V19: Apply Now is strictly scoped to the currently selected role.
-  // Do not rank a Travel search using a Software/Marketing role selected elsewhere.
   const roleCtx = buildFitContext([active]);
   const rd = roleDomain(active);
   const all = filteredJobs((STATE.jobs || []).filter(j => {
     if (j.source === "Seed" || (STATE.reportedJobs || {})[j.id]) return false;
     if (!locationAllowed(j) || !workTypeAllowed(j)) return false;
     if (!active || active === "jobs in Japan") return true;
-    // Never show incompatible domains (e.g. Software Engineer under Travel Consultant)
     const jd = jobDomain(j);
     if (!domainsCompatible(rd, jd)) return false;
     return jobMatchesSelectedRole(j, active);
   })).map(j => {
     const fit = jobFit(j, roleCtx);
     let score = fit.fit;
-    // Boost exact / soft role family matches
     if (Array.isArray(j.roles) && j.roles.includes(active)) score = Math.max(score, 55);
     if (rd !== "other" && jobDomain(j) === rd) score = Math.max(score, score + 5);
     return { ...j, fit: Math.min(100, score), fitWhy: fit.why };
   });
   const ranked = [...all].sort((a, b) => (b.fit || 0) - (a.fit || 0) || (b.finalRankScore || 0) - (a.finalRankScore || 0));
-  // Lower threshold for sparse domains like Travel so users are not left with zero cards
   const strongFloor = rd === "travel" ? 28 : 40;
   const closeFloor = rd === "travel" ? 18 : 28;
   const strong = ranked.filter(j => (j.fit || 0) >= strongFloor);
@@ -2628,70 +2624,60 @@ function renderApplySection() {
   const info = STATE._liveInfo;
   const techOk = typeof TECH_RE !== "undefined" && TECH_RE.test(active);
   const boards = JAPAN_JOB_BOARD_SOURCES.filter(b => (b.tags || []).some(x => x === "easy" || x === "upload") && b.q && (techOk || !["tokyodev", "japandev"].includes(b.id)));
-  const chips = boards.map(b => { const u = b.q + encodeURIComponent(active); return claimLink(u) ? linkChip(b.name, u) : ""; }).join("");
+  const chips = boards.map(b => {
+    const u = b.q + encodeURIComponent(active);
+    return claimLink(u) ? linkChip(b.name, u) : "";
+  }).join("");
+  const onlinePack = typeof boardSearchLinks === "function" ? boardSearchLinks(active) : [];
+  const onlineChips = onlinePack.map(b =>
+    `<a class="chip" href="${esc(safeUrl(b.u))}" target="_blank" rel="noopener" data-track-link style="text-decoration:none">${esc(b.n)}</a>`
+  ).join("");
+
   return `
+  <div class="card" style="margin:8px 0;padding:12px">
+    <div style="font-size:14px;font-weight:800">⚡ ${tx("Section 1 · Apply now", "セクション1 · 今すぐ応募")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx("Resume-based matches + sites where you can upload your CV and paste your default note. Goal: real jobs with online apply.", "履歴書に基づくマッチと、履歴書アップロード＋応募文貼付ができるサイト。目標：オンライン応募できる実求人。")}</p>
+    <ol style="margin:0;padding-left:18px;font-size:12px;line-height:1.55;color:var(--muted)">
+      <li>${tx("Select the role below (from your resume).", "下の職種を選ぶ（履歴書から）。")}</li>
+      <li>${tx("Open a matched listing or an online board.", "一致した求人またはオンライン応募ボードを開く。")}</li>
+      <li>${tx("Upload CV → paste default note → you submit.", "履歴書をアップロード → 応募文を貼る → 自分で送信。")}</li>
+      <li>${tx("Mark Applied in Tracker.", "トラッカーで応募済みにする。")}</li>
+    </ol>
+  </div>
+
   <div class="card" style="margin-top:8px;padding:12px">
     <div style="font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--ac)">${tx("FROM YOUR RESUME", "履歴書から")}</div>
     <p class="sub" style="margin:4px 0 8px">${p.yrs ? `<strong>${p.yrs}${p.yrs >= 30 ? "+" : ""} ${tx("yrs", "年")}</strong>` : ""}${langs ? " · " + esc(langs) : ""}${p.seniority ? " · " + esc(p.seniority) : ""}</p>
     ${renderRolePicker(false)}
-    <button type="button" class="btn primary" id="btnSearchJobs" style="width:100%" ${STATE._liveBusy ? "disabled" : ""}>${STATE._liveBusy ? tx(`Checking sources… ${STATE._liveProgress?.done || 0}/${STATE._liveProgress?.total || 0}`, `確認中… ${STATE._liveProgress?.done || 0}/${STATE._liveProgress?.total || 0}`) : tx("🔄 Refresh real openings", "🔄 最新の求人を更新")}</button>
-    ${info ? `<p class="sub" style="margin:6px 0 0;font-size:11px">${tx(`Checked ${info.successCount}/${info.sourceCount} company career feeds · ${new Date(info.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, `${info.successCount}/${info.sourceCount} の採用フィードを確認 · ${new Date(info.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`)}</p>` : ""}
+    <button type="button" class="btn primary" id="btnSearchJobs" style="width:100%" ${STATE._liveBusy ? "disabled" : ""}>${STATE._liveBusy ? tx(`Checking sources… ${STATE._liveProgress?.done || 0}/${STATE._liveProgress?.total || 0}`, `確認中… ${STATE._liveProgress?.done || 0}/${STATE._liveProgress?.total || 0}`) : tx("🔄 Refresh feed matches", "🔄 フィード一致を更新")}</button>
+    ${info ? `<p class="sub" style="margin:6px 0 0;font-size:11px">${tx(`Feeds checked ${info.successCount}/${info.sourceCount} · role matches shown below · ${new Date(info.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, `フィード ${info.successCount}/${info.sourceCount} · 下に職種一致を表示 · ${new Date(info.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`)}</p>` : ""}
   </div>
 
-  <div class="card accent" style="margin-top:10px;padding:12px">
-    <strong>🏛️ ${tx("Priority Japan employers & public services", "優先：日本の公的機関・国際機関")}</strong>
-    <p class="sub" style="margin:4px 0 8px">${tx("Official recruitment pages and targeted searches. These are application destinations, not counted as confirmed vacancies until an open post is verified.", "公式採用ページと職種別検索です。募集中の求人として確認されるまでは、確定求人件数に含めません。")}</p>
-    <div class="chip-row">
-      <a class="chip" target="_blank" rel="noopener" href="https://www.mofa.go.jp/mofaj/annai/saiyo/ninki/">🇯🇵 MOFA · current posts</a>
-      <a class="chip" target="_blank" rel="noopener" href="https://www.jetro.go.jp/recruit/staff-1.html">🌏 JETRO · Tokyo vacancies</a>
-      <a class="chip" target="_blank" rel="noopener" href="https://www.jica.go.jp/recruit/shokuin/mid-career/recruit02.html">🌍 JICA · monthly fixed-term posts</a>
-      <a class="chip" target="_blank" rel="noopener" href="https://www.mofa.go.jp/about/emb_cons/protocol/">🏛️ Tokyo embassies</a>
-      <a class="chip" target="_blank" rel="noopener" href="https://jsite.mhlw.go.jp/tokyo-foreigner/english">🧑‍💼 Tokyo Foreigners Center</a>
-      <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/search?ibp=htl;jobs&hl=en&gl=jp&q=${encodeURIComponent(active + " jobs Tokyo foreign company Japan")}">🌐 Foreign companies · ${esc(active)}</a>
-    </div>
+  <div class="card accent" style="margin-top:12px;padding:12px">
+    <div style="font-size:14px;font-weight:800">📤 ${tx("A · Apply online (upload CV + note)", "A · オンライン応募（履歴書＋応募文）")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx(`These boards list many more “${active}” openings than company API feeds. On each site: search → open job → Apply → upload CV → paste note.`, `企業APIフィードより「${active}」の求人が多いボードです。検索→求人を開く→応募→履歴書→応募文。`)}</p>
+    <div class="chip-row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">${onlineChips || chips}</div>
+    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${chips}</div>
+    ${cvReadyBar()}
   </div>
 
-  <div class="card" style="margin-top:10px;padding:10px">
-    <strong>${tx("Opportunity signals", "求人シグナル")}</strong>
-    <div class="score-grid" style="grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">
-      <div class="score-card"><div class="score-val">${all.length}</div><div class="score-lbl">${tx("Listings", "掲載数")}</div></div>
-      <div class="score-card"><div class="score-val">${all.filter(j=>j.easyApply===true).length}</div><div class="score-lbl">${tx("Easy Apply confirmed", "簡単応募確認")}</div></div>
-      <div class="score-card"><div class="score-val">${all.filter(j=>j.visaStatus==="yes").length}</div><div class="score-lbl">${tx("Visa signal", "ビザ記載")}</div></div>
-    </div>
-    <p class="sub" style="margin:6px 0 0">${tx("Unknown means the feed did not provide evidence. Interview fit is a heuristic, not a hiring probability. Job links must be checked before applying.", "不明はフィードに根拠がない状態です。面接適合度は目安であり採用確率ではありません。応募前に求人リンクを確認してください。")}</p>
-  </div>
-  ${renderJobFilters()}
-  ${typeof renderSparseRoleMode === "function" ? renderSparseRoleMode(active, best.length) : ""}
   ${typeof renderArabicJapanSearchCard === "function" ? renderArabicJapanSearchCard() : ""}
   ${typeof renderKeywordPackCard === "function" ? renderKeywordPackCard(active) : ""}
-  ${typeof renderTravelEmployerDirectory === "function" ? renderTravelEmployerDirectory(active) : ""}
+
+  <h3 style="margin:16px 0 4px;font-size:15px">🎯 ${tx("B · Best feed matches for this role", "B · この職種のフィード一致")} ${best.length ? `(${best.length})` : ""}</h3>
+  <p class="sub" style="margin:0 0 8px">${tx("From connected company career feeds only. Travel/government roles are often missing here — use A above and Search & check.", "接続済み企業フィードのみ。旅行・公的機関はここに出にくい場合あり → 上のAと「探して確認」を使用。")}</p>
+  ${best.length ? best.map(renderJobLite).join("") : `<div class="card" style="padding:14px"><p class="sub" style="margin:0">${STATE._liveBusy ? tx("Checking feeds…", "フィード確認中…") : tx("No feed match for this role right now. Use section A (online boards) — that is the main path for volume.", "この職種のフィード一致は現在ありません。件数を増やす主経路はA（オンライン応募ボード）です。")}</p></div>`}
+  ${strong.length > best.length ? `<button type="button" class="btn secondary" id="btnMoreList" style="width:100%;margin-top:6px">${tx("Show all feed matches", "フィード一致をすべて表示")} (${strong.length})</button>` : ""}
+  ${close.length ? `<p class="sub" style="margin:12px 0 4px;font-weight:700">${tx("Closest partial fit", "近い一部一致")}</p>${close.map(renderJobLite).join("")}` : ""}
+
   ${typeof renderAddJobByUrlCard === "function" ? renderAddJobByUrlCard() : ""}
-  <h3 style="margin:14px 0 4px;font-size:16px">🎯 ${tx("Best matches for selected role — Japan", "選択職種のおすすめ — 日本")} ${strong.length ? `(${strong.length})` : ""}</h3>
-  ${best.length ? best.map(renderJobLite).join("") : `<div class="card" style="padding:14px"><p class="sub" style="margin:0">${STATE._liveBusy ? tx("Checking company career pages for openings that fit your selected role…", "選択中の職種に合う募集を確認中…") : tx("No matching feed listing for this role right now. Use keyword boards, travel employers, and Add job by URL above — that is how most Japan travel and public-sector roles are found.", "この職種のフィード結果は現在ありません。上のキーワード検索・旅行企業・URL追加を使ってください（日本の旅行・公的機関求人の主な探し方です）。")}</p></div>`}
-  ${strong.length > best.length ? `<button type="button" class="btn secondary" id="btnMoreList" style="width:100%;margin-top:6px">${tx("Show all", "すべて表示")} (${strong.length})</button>` : ""}
-  ${close.length ? `<p class="sub" style="margin:12px 0 4px;font-weight:700">${tx("Closest available (partial fit)", "近い募集（一部一致）")}</p>${close.map(renderJobLite).join("")}` : ""}
 
-  <div class="card accent" style="margin-top:14px">
-    <div style="font-size:14px;font-weight:800">📤 ${tx("Apply online with your CV", "履歴書をアップロードして応募")}</div>
-    <p class="sub" style="margin:4px 0 8px">${tx(`Searches for “${active}”. On each site: open a job → Apply → upload your CV → paste your note.`, `「${active}」で検索。各サイトで求人を開く→応募→履歴書をアップロード→応募文を貼り付け。`)}</p>
-    <div class="chip-row">${chips}</div>
-  </div>
-  ${cvReadyBar()}
-  <details class="card" style="margin-top:10px"><summary style="font-weight:700;cursor:pointer">✍️ ${tx("Default application note (auto-filled)", "標準の応募文（自動入力）")}</summary>${renderNoteCard()}</details>`;
-}
-
-function renderCheckSection() {
-  const applyHosts = new Set(JAPAN_JOB_BOARD_SOURCES.map(b => hostOf(b.url)));
-  const rest = list => list.filter(x => !applyHosts.has(hostOf(x.url || x.q)));
-  const blk = (title, body, open) => `<details class="card" ${open ? "open" : ""} style="margin-top:10px"><summary style="font-weight:700;cursor:pointer">${title}</summary>${body}</details>`;
-  return `
-  <p class="sub" style="margin:8px 0">${tx("These sites need you to open them and look for openings. Nothing here is a confirmed vacancy. Each link appears once and is remembered after you open it.", "これらのサイトは、開いて募集を確認する必要があります。確定した求人ではありません。リンクは1回のみ表示され、開いた後は記憶されます。")}</p>
-  ${renderRolePicker(false)}
-  ${blk("🔎 " + tx("Search many sites at once", "複数サイトを一括検索"), renderSourceGroups(CHECK_EXTRA, "sme", true), true)}
-  ${blk("🤝 " + tx("Recruiters & agencies", "エージェント"), renderSourceGroups(AGENCY_SOURCES, "agency", true))}
-  ${blk("🏢 " + tx("Startups, SMEs & Hello Work", "中小企業・ハローワーク"), renderSourceGroups(rest(SME_SOURCES), "sme", true))}
-  ${blk("🏛️ " + tx("Tokyo public & institutional", "東京の公的機関"), renderTokyoPublicTab())}
-  <button type="button" class="btn secondary" data-jsec="legacy" style="width:100%;margin-top:12px">${tx("More tools: plan, interview prep, company list", "その他: 計画・面接準備・企業リスト")}</button>`;
+  <details class="card" style="margin-top:10px"><summary style="font-weight:700;cursor:pointer">✍️ ${tx("Default application note (copy when applying)", "標準の応募文（応募時にコピー）")}</summary>${renderNoteCard()}</details>
+  <div class="card" style="margin-top:10px;padding:12px">
+    <p class="sub" style="margin:0">${tx("Need government, embassy, or company career pages?", "公的機関・大使館・企業採用ページは？")}
+      <button type="button" class="btn secondary sm" data-jsec="check" style="margin-left:6px">🔎 ${tx("Open Search & check", "探して確認を開く")}</button>
+    </p>
+  </div>`;
 }
 
 function renderJobs() {
@@ -2700,8 +2686,8 @@ function renderJobs() {
   return `
   <h2 style="margin-top:10px">${t("find_jobs")}</h2>
   <div class="tabs" style="margin:6px 0 4px">
-    <button type="button" class="tab ${sec === "apply" ? "on" : ""}" data-jsec="apply">⚡ ${tx("Apply now", "今すぐ応募")}</button>
-    <button type="button" class="tab ${sec === "check" ? "on" : ""}" data-jsec="check">🔎 ${tx("Search & check", "探して確認")}</button>
+    <button type="button" class="tab ${sec === "apply" ? "on" : ""}" data-jsec="apply">⚡ ${tx("1 · Apply now", "1 · 今すぐ応募")}</button>
+    <button type="button" class="tab ${sec === "check" ? "on" : ""}" data-jsec="check">🔎 ${tx("2 · Search & check", "2 · 探して確認")}</button>
   </div>
   ${sec === "check" ? renderCheckSection() : renderApplySection()}`;
 }
@@ -3349,7 +3335,7 @@ async function searchLiveJobs() {
     if (keepPrevious) {
       jobSay(tx("Sources are unavailable. Previous results are retained; check each employer page before applying.", "ソースに接続できません。前回の結果を保持しています。応募前に雇用主のページを確認してください。"), 0);
     } else if (list.length) {
-      jobSay(tx(`${diag.roleMatched} good matches · ${list.length} jobs checked`, `良い一致 ${diag.roleMatched}件 · 確認 ${list.length}件`), 1);
+      jobSay(tx(`${list.length} feed jobs kept · ${diag.roleMatched} role-tagged · use Apply online boards for more`, `フィード ${list.length}件 · 職種タグ ${diag.roleMatched} · 追加はオンライン応募ボード`), 1);
     } else if (!successCount) {
       jobSay(tx("Job feeds could not be reached. Check the source errors below and try again.", "求人フィードに接続できませんでした。下のエラーを確認して再試行してください。"), 0);
     } else {

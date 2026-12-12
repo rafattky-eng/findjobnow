@@ -1,10 +1,8 @@
-# FindJob Now PWA V19.3.0
+# FindJob Now PWA V19.4.0
 
-Arabic language keyword pack + Japan Arabic search panel.
+Jobs redesigned into two sections:
 
-- EN + JP Arabic / Middle East / アラビア語 / 中東 queries
-- Deep links: GaijinPot, CareerCross, Daijob, LinkedIn, Indeed, embassies, JICA, Tokyo Foreigners Center
-- Fit boost when job text matches Arabic and profile has Arabic
-- Keeps V19.2 sparse mode, travel employers, add-by-URL
+1. Apply now — resume matches + online boards (upload CV + paste note)
+2. Search & check — browse-only sites (MOFA, JETRO, JICA, agencies, employers)
 
-Upload all files to GitHub Pages root. Hard-refresh for fj-v19.3.0.
+Upload all files to GitHub Pages root. Hard-refresh for fj-v19.4.0.
