@@ -1,3 +1,18 @@
+# V21.1.0
+
+1. Default Application Note is auto-created from your CV/profile (EN or 日本語), fully editable in Jobs A3 and Tools.
+2. One note for ANY job: {{role}} / {{company}} placeholders are filled per job on Copy, Open apply page and Apply Kit.
+3. Missing-note warning now has "Create my default note now"; shows only when there is no CV/profile yet.
+4. Readiness bug fixed: any job title used to give free note credit.
+
+# V21.0.1 (JF21 audit fixes)
+
+1. FIXED crash: buildJobRecommendations() used seniorX / JUNIOR_RE / EXEC_HIGH before their const declarations (ReferenceError) — declarations moved above first use, so senior role filtering and EXEC_HIGH roles now actually run.
+2. Dashboard "Current Identity" no longer downgrades Executive Leader / Travel Executive to Travel Specialist / Operations Coordinator / Team Lead.
+3. Arabic search pack now includes Embassy, 大使館, Middle East Trade, 中東 ビジネス, Government Relations.
+4. Missing Default Note warning is now large, uses the spec wording, and has a "Write my note now" button that jumps to the A3 editor (warning hides once a note is typed).
+5. Removed "Part-time Specialist" from senior backup roles.
+
 # V21.0.0 (JF21)
 
 1. inferArchetype → Travel Executive / Executive Leader from MD/Founder/travel+management

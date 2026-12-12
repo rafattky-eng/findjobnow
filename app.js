@@ -1,3 +1,5 @@
+// FindJob Now V21.1.0 — Auto-created, editable Default Application Note reused for every job ({{role}}/{{company}} placeholders); readiness note credit fixed.
+// FindJob Now V21.0.1 — Fix const-TDZ crash in buildJobRecommendations, keep senior Current Identity, Arabic pack embassy queries, jump-to-note button.
 // FindJob Now V21.0.0 — Executive ranking: Travel Executive / Executive Leader archetype, junior hard-filter, institutional priority, Arabic/OTA scoring boosts.
 // FindJob Now V20.0.0 — Jobs redesign: Apply now (live openings + institutional) vs Search & check; next-step rail; never auto-submit.
 // FindJob Now V19.4.0 — Jobs redesign: Apply now (resume matches + online CV upload) vs Search & check (browse-only sites).
@@ -8,7 +10,7 @@
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "21.0.0";
+const APP_VERSION = "21.1.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -133,6 +135,65 @@ function getMasterProfile() {
   return STATE.masterProfile || defaultState().masterProfile;
 }
 
+
+/* ---------- V21.1 Default Application Note: auto-create, edit, reuse for any job ---------- */
+const NOTE_JP_RE = /[\u3040-\u30ff\u4e00-\u9fff]/;
+function generateDefaultNote(lang) {
+  const p = STATE.profile || {}, mp = getMasterProfile(), o = STATE.onboarding || {};
+  const name = String(mp.name || p.name || "").trim();
+  const yrs = Math.max(Number(STATE.dna?.yrs) || 0, Number(p.yrs) || 0);
+  const cv = String(STATE.cvText || "");
+  const arch = STATE.dna?.archetype || {};
+  const isFounder = /founder|co-?founder|創業/i.test(cv);
+  const isMD = /managing director|代表取締役|社長/i.test(cv);
+  const travel = /travel|tourism|\bota\b|旅行|観光/i.test(cv) || arch.id === "travel_executive";
+  const senior = yrs >= 10 || /executive_leader|travel_executive/.test(arch.id || "");
+  const national = o.visaStatus === "national" || mp.visaStatus === "national";
+  const langs = (p.languages || []).filter(l => l.rank >= 3);
+  const JPN = { Japanese: "日本語", English: "英語", Arabic: "アラビア語", Chinese: "中国語", Korean: "韓国語", French: "フランス語", Spanish: "スペイン語" };
+  if (lang === "jp") {
+    const id = isFounder && isMD ? "創業者兼代表取締役" : isFounder ? "創業者" : isMD ? "代表取締役" : (senior ? "経営者" : "実務経験者");
+    const lg = langs.map(l => (JPN[l.lang] || l.lang) + (l.rank === 5 ? "（ネイティブ）" : "")).join("・");
+    return ["採用ご担当者様", "",
+      "{{company}}の{{role}}の募集を拝見し、応募いたします。",
+      `${id}として${yrs ? yrs + "年以上" : "長年"}にわたり${travel ? "旅行・観光業界で" : ""}事業運営、損益管理（P&L）、戦略立案、B2Bパートナーシップ${travel ? "、OTA・オンライン販売" : ""}を牽引してまいりました。`,
+      lg ? `語学力：${lg}。${national ? "日本国籍のため就労ビザは不要です。" : ""}` : (national ? "日本国籍のため就労ビザは不要です。" : ""),
+      "これまでの経営経験を活かし、貴社に貢献できると確信しております。履歴書を添付いたしますので、ぜひ面談の機会をいただけますと幸いです。",
+      "", "何卒よろしくお願い申し上げます。", name].filter((x, i, a) => x !== "" || a[i - 1] !== "").join("\n");
+  }
+  const id = isFounder && isMD ? "founder and Managing Director" : isFounder ? "founder" : isMD ? "Managing Director" : (senior ? "senior executive" : "experienced professional");
+  const lg = langs.map(l => l.lang + (l.rank === 5 ? " (native)" : "")).join(", ");
+  return ["Dear Hiring Team,", "",
+    "I am writing to apply for the {{role}} role at {{company}}.",
+    `As a ${id}${travel ? " in the travel and tourism industry" : ""} with ${yrs ? yrs + "+ years" : "decades"} of experience, I have led P&L, strategic planning, B2B partnerships${travel ? " and OTA / online distribution" : ""} at the executive level.`,
+    (lg ? `I speak ${lg}.` : "") + (national ? " As a Japanese national I require no visa sponsorship." : ""),
+    "I would welcome the opportunity to discuss how I can contribute at a leadership level. My CV is attached.",
+    "", "Kind regards,", name].filter((x, i, a) => x !== "" || a[i - 1] !== "").join("\n");
+}
+
+/** Fill {{role}} / {{company}} so one default note works for any job. Unknown values get natural fallbacks. */
+function personalizeNote(note, job) {
+  const jp = NOTE_JP_RE.test(note || "");
+  const role = String(job?.title || job?.role || "").trim();
+  const company = String(job?.company || "").trim();
+  return String(note || "")
+    .replace(/\{\{\s*role\s*\}\}/gi, role || (jp ? "募集職種" : "advertised"))
+    .replace(/\{\{\s*company\s*\}\}/gi, company || (jp ? "貴社" : "your organization"))
+    .replace(/\{\{\s*name\s*\}\}/gi, String(getMasterProfile().name || STATE.profile?.name || ""));
+}
+
+/** One place to get the note for a job (used by Copy, Open apply page, Apply Kit). */
+function noteForJob(job) { return personalizeNote((STATE.masterNote || "").trim(), job); }
+
+/** Create the default note once, from the CV/profile, so the user never starts from a blank box. Always editable. */
+function ensureDefaultNote() {
+  if ((STATE.masterNote || "").trim()) return;
+  if (!(STATE.cvText || STATE.profile?.name || STATE.cvFileMeta)) return;
+  STATE.masterNote = generateDefaultNote(STATE.settings?.lang === "jp" ? "jp" : "en").slice(0, 4000);
+  STATE.masterNoteAuto = true;
+  persist();
+}
+
 function profileCompletionScore() {
   const mp = getMasterProfile();
   const fields = [
@@ -157,7 +218,7 @@ function applyReadinessScore(job) {
   const hasResume = !!(STATE.cvFileMeta || STATE.cvText);
   const hasName = !!(getMasterProfile().name || STATE.profile?.name);
   const hasContact = !!(getMasterProfile().email || getMasterProfile().phone);
-  const hasNote = !!(STATE.masterNote || (job && job.title));
+  const hasNote = !!(STATE.masterNote && STATE.masterNote.trim());
   const match = job ? (job.matchScore || 0) : 0;
   const completion = profileCompletionScore();
 
@@ -1060,7 +1121,9 @@ function buildTargetDNA(ana) {
   // Infer a more specific current identity from CV signals
   let currentIdentity = current;
   const sig = ana?.dna?.signals || {};
-  if (sig.travel >= 40) currentIdentity = tx("Travel Specialist", "旅行スペシャリスト");
+  const seniorArch = /executive_leader|travel_executive/i.test(ana?.dna?.archetype?.id || "");
+  if (seniorArch) currentIdentity = current; // V21.0.1: keep Executive Leader / Travel Executive on the dashboard
+  else if (sig.travel >= 40) currentIdentity = tx("Travel Specialist", "旅行スペシャリスト");
   else if (sig.operations >= 40) currentIdentity = tx("Operations Coordinator", "オペレーションコーディネーター");
   else if (sig.customer >= 40) currentIdentity = tx("Customer Success Associate", "カスタマーサクセス担当");
   else if (sig.sales >= 40) currentIdentity = tx("Sales Professional", "営業プロフェッショナル");
@@ -1215,6 +1278,16 @@ function buildJobRecommendations() {
     arr.push(title);
   };
 
+  // V21.0.1: declared BEFORE first use (const TDZ previously threw a ReferenceError)
+  // Fill from defaults only if thin, and never with entry-level roles for experienced candidates
+  const yrsX = STATE.dna?.yrs || profile.yrs || 0;
+  const seniorX = yrsX >= 10 || STATE.dna?.seniority === "executive" || STATE.dna?.yrs >= 15
+    || /executive_leader|travel_executive/i.test(STATE.dna?.archetype?.id || "");
+  // V21: aggressive junior/clerical block for senior executives
+  const JUNIOR_RE = /front desk|clerk|cleaning|warehouse|factory|parking|delivery|kitchen|retail sales associate|hall staff|data entry|security guard|seasonal|reception|\bassistant\b|\bjunior\b|eikaiwa|ALT\b|office administrator|\bcoordinator\b|\bspecialist\b|\brepresentative\b|receptionist|support agent|customer support agent|entry[- ]level|intern\b|trainee|part[- ]time staff|shop staff|ticket agent|call center/i;
+  const okDefault = t => !(seniorX && JUNIOR_RE.test(t));
+  const EXEC_HIGH = ["Country Manager", "Director", "Operations Director", "Head of Partnerships", "Managing Consultant", "Bilingual Executive", "General Manager", "Managing Director", "Head of Travel", "Director of Operations", "Regional Director", "Business Development Director"];
+
   // Match catalog patterns against resume
   // Round-robin across matching categories so one category (e.g. "executive") cannot crowd out the domain roles
   // Score each category by how often the resume mentions it (section headers removed), keep the strongest 4
@@ -1225,7 +1298,10 @@ function buildJobRecommendations() {
   const rr = (key, arr) => { for (let i = 0; i < 8; i++) domainFirst.forEach(c => { if ((c[key] || [])[i]) add(arr, c[key][i]); }); };
   rr("high", high); rr("med", med);
   if (seniorX) {
-    EXEC_HIGH.forEach(t => add(high, t));
+    // Executive titles lead the High Match list; catalog roles follow
+    const prior = high.splice(0);
+    EXEC_HIGH.forEach(t => { seen.add(t.toLowerCase()); high.push(t); });
+    prior.forEach(t => { if (!high.some(h => h.toLowerCase() === t.toLowerCase())) high.push(t); });
     // Drop any junior titles that slipped into high/med
     const scrub = arr => { for (let i = arr.length - 1; i >= 0; i--) if (JUNIOR_RE.test(arr[i])) arr.splice(i, 1); };
     scrub(high); scrub(med); scrub(low);
@@ -1235,18 +1311,10 @@ function buildJobRecommendations() {
   // Always include user's chosen role at top of high if set
   if (roleHint && roleHint !== "jobs in Japan") add(high, roleHint);
 
-  // Fill from defaults only if thin, and never with entry-level roles for experienced candidates
-  const yrsX = STATE.dna?.yrs || profile.yrs || 0;
-  const seniorX = yrsX >= 10 || STATE.dna?.seniority === "executive" || STATE.dna?.yrs >= 15
-    || /executive_leader|travel_executive/i.test(STATE.dna?.archetype?.id || "");
-  // V21: aggressive junior/clerical block for senior executives
-  const JUNIOR_RE = /front desk|clerk|cleaning|warehouse|factory|parking|delivery|kitchen|retail sales associate|hall staff|data entry|security guard|seasonal|reception|\bassistant\b|\bjunior\b|eikaiwa|ALT\b|office administrator|\bcoordinator\b|\bspecialist\b|\brepresentative\b|receptionist|support agent|customer support agent|entry[- ]level|intern\b|trainee|part[- ]time staff|shop staff|ticket agent|call center/i;
-  const okDefault = t => !(seniorX && JUNIOR_RE.test(t));
-  const EXEC_HIGH = ["Country Manager", "Director", "Operations Director", "Head of Partnerships", "Managing Consultant", "Bilingual Executive", "General Manager", "Managing Director", "Head of Travel", "Director of Operations", "Regional Director", "Business Development Director"];
   DEFAULT_HIGH.forEach(t => { if (high.length < 4 && okDefault(t)) add(high, t); });
   DEFAULT_MED.forEach(t => { if (med.length < 4 && okDefault(t)) add(med, t); });
   // Backup tier: flexible work in the same field (never unrelated entry-level jobs)
-  (seniorX ? ["Freelance / Contract Consultant", "Advisor (顧問)", "Part-time Specialist", "Corporate Trainer / Instructor", "Project-based Contract Work"]
+  (seniorX ? ["Freelance / Contract Consultant", "Advisor (顧問)", "Board / Strategic Advisor", "Corporate Trainer / Instructor", "Project-based Contract Work"]
            : ["Contract / Temporary role in your field", "Part-time role in your field", "Freelance projects", "Internship / trainee (paid)"]).forEach(t => add(low, t));
 
   // Language / visa awareness: if low Japanese, prefer English-friendly titles in high
@@ -1681,8 +1749,8 @@ const ARABIC_LANG_PACK = {
 };
 
 ROLE_KEYWORD_PACKS["arabic speaker"] = {
-  en: ARABIC_LANG_PACK.en.slice(0, 8),
-  jp: ARABIC_LANG_PACK.jp.slice(0, 8)
+  en: [...ARABIC_LANG_PACK.en.slice(0, 8), "Embassy", "Middle East Trade", "Government Relations"],
+  jp: [...ARABIC_LANG_PACK.jp.slice(0, 8), "大使館", "中東 ビジネス"]
 };
 ROLE_KEYWORD_PACKS["arabic interpreter"] = ROLE_KEYWORD_PACKS["arabic speaker"];
 ROLE_KEYWORD_PACKS["interpreter"] = {
@@ -2698,7 +2766,7 @@ function renderNextStepRail() {
       done: () => !!(STATE.masterNote && (STATE.cvFileMeta || STATE.cvText)),
       hint: () => STATE.masterNote
         ? tx("Use Attach CV + Open apply page on a match", "一致求人で履歴書添付＋応募ページ")
-        : tx("Missing default note — write it below to raise readiness", "応募文が未設定 — 下に書いて準備度を上げる") },
+        : tx("Missing default note — write it in A3 below or in Tools to reach 100% readiness", "応募文が未設定 — 下のA3またはツールで書いて準備度100%へ") },
     { id: "inst", label: () => tx("4 · Direct Institutional Apply", "4 · 公的機関へ直接応募"),
       done: () => {
         const a = STATE.applications || {};
@@ -2925,7 +2993,13 @@ function renderMasterNoteEditor() {
   return `<details class="card" style="margin-top:12px" open>
     <summary style="font-weight:700;cursor:pointer">✍ ${tx("A3 · Default application note", "A3 · 標準の応募文")}</summary>
     <div style="padding-top:8px">
-      <textarea class="input" id="v20MasterNote" rows="5" style="width:100%;resize:vertical">${esc(note)}</textarea>
+      <p class="sub" style="margin:0 0 6px">${tx("This note is used for every job. {{role}} and {{company}} are replaced automatically on each application.", "この応募文はすべての求人に使われます。{{role}}と{{company}}は応募ごとに自動で置き換わります。")}</p>
+      <div class="btn-row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px">
+        <button type="button" class="btn secondary sm" id="btnNoteGenEn">✨ ${tx("Generate English", "英語で作成")}</button>
+        <button type="button" class="btn secondary sm" id="btnNoteGenJp">✨ ${tx("Generate 日本語", "日本語で作成")}</button>
+        <button type="button" class="btn secondary sm" id="btnNoteCopy">📋 ${tx("Copy", "コピー")}</button>
+      </div>
+      <textarea class="input" id="v20MasterNote" rows="9" style="width:100%;resize:vertical">${esc(note)}</textarea>
       <div class="sub" style="display:flex;justify-content:space-between;margin-top:4px">
         <span id="v20NoteCount">${note.length}</span>
         <span class="chip">${tx("Saved on this device", "この端末に保存")}</span>
@@ -2935,6 +3009,7 @@ function renderMasterNoteEditor() {
 }
 
 function renderApplySection() {
+  ensureDefaultNote();
   const active = getActiveRole();
   const openings = STATE._lastLiveOpenings || [];
   const at = STATE._lastLiveOpeningsAt ? new Date(STATE._lastLiveOpeningsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
@@ -2942,9 +3017,15 @@ function renderApplySection() {
   const langs = (p.languages || []).filter(l => l.rank >= 3).map(l => l.lang + (l.rank === 5 ? " (native)" : "")).join(" · ");
   return `
   ${renderNextStepRail()}
-  ${!(STATE.masterNote || "").trim() ? `<div class="card accent" style="margin:8px 0;padding:12px;border:2px solid var(--ac,#D4B36A)">
-    <div style="font-weight:800;color:var(--ac)">⚠ ${tx("Missing Default Note! Write it below to hit higher Readiness.", "標準の応募文がありません。下に書いて準備度を上げてください。")}</div>
-    <p class="sub" style="margin:4px 0 0">${tx("Executive applications need a strong default note. Tools also has the note editor.", "エグゼクティブ応募には応募文が必要です。ツール画面でも編集できます。")}</p>
+  ${!(STATE.masterNote || "").trim() ? `<div class="card accent" id="v21NoteWarn" style="margin:8px 0;padding:16px;border:3px solid var(--ac,#F5B400)">
+    <div style="font-size:20px;font-weight:900;line-height:1.3;color:var(--ac,#F5B400)">⚠ ${tx("Missing Default Note! Write it in Tools to hit 100% Readiness.", "標準の応募文がありません！ツールで書いて準備度100%を目指しましょう。")}</div>
+    <p class="sub" style="margin:8px 0 10px">${tx("Executive applications need a strong default note. You can write it right here (section A3 below) or in Tools.", "エグゼクティブ応募には強い応募文が必要です。下のA3、またはツールで書けます。")}</p>
+    <button type="button" class="btn primary" id="btnJumpNote" style="width:100%">✍ ${tx("Create my default note now", "標準の応募文を今すぐ作成")}</button>
+  </div>` : ""}
+  ${STATE.masterNoteAuto && (STATE.masterNote || "").trim() ? `<div class="card" style="margin:8px 0;padding:12px;border:2px solid #3FB68B">
+    <div style="font-weight:800;color:#3FB68B">✓ ${tx("Default note ready — used for every job", "標準の応募文を作成済み — すべての求人に使用")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx("Auto-created from your CV. Review and edit it in A3; role and company are filled in per job.", "CVから自動作成しました。A3で確認・編集できます。職種と会社名は求人ごとに自動入力されます。")}</p>
+    <button type="button" class="btn secondary sm" id="btnJumpNote2">✍ ${tx("Review / edit note", "応募文を確認・編集")}</button>
   </div>` : ""}
   <div class="card" style="margin:8px 0;padding:12px">
     <div style="font-size:14px;font-weight:800">⚡ ${tx("Apply now — executive openings", "今すぐ応募 — エグゼクティブ求人")}</div>
@@ -3053,7 +3134,8 @@ function wireV20ApplyCards() {
   });
   $$("[data-use-note]").forEach(btn => {
     btn.addEventListener("click", async () => {
-      const note = (STATE.masterNote || "").trim();
+      const jobU = (STATE._lastLiveOpenings || []).find(j => j.id === btn.dataset.useNote) || (STATE.jobs || []).find(j => j.id === btn.dataset.useNote);
+      const note = noteForJob(jobU);
       if (!note) {
         say(tx("Write your default note in section A3 first", "先にA3で応募文を書いてください"), 0);
         return;
@@ -3071,7 +3153,7 @@ function wireV20ApplyCards() {
       const id = btn.dataset.openApply;
       const job = (STATE._lastLiveOpenings || []).find(j => j.id === id) || (STATE.jobs || []).find(j => j.id === id);
       if (!job) return;
-      const note = (STATE.masterNote || "").trim();
+      const note = noteForJob(job);
       if (note) {
         try { await navigator.clipboard.writeText(note); } catch (_) {}
       }
@@ -3092,7 +3174,7 @@ function wireV20ApplyCards() {
       const body = [
         tx("Dear Hiring Team,", "採用ご担当者様"),
         "",
-        (STATE.masterNote || "").trim() || tx("[Your application note]", "[応募文]"),
+        noteForJob(null) || tx("[Your application note]", "[応募文]"),
         "",
         tx("[Attach resume.pdf manually]", "[履歴書.pdfを手動添付]"),
         "",
@@ -3108,11 +3190,38 @@ function wireV20ApplyCards() {
   if (ta) {
     ta.addEventListener("input", () => {
       STATE.masterNote = (ta.value || "").slice(0, 4000);
+      STATE.masterNoteAuto = false;
       const c = $("v20NoteCount");
       if (c) c.textContent = String(STATE.masterNote.length);
+      const w = $("v21NoteWarn");
+      if (w) w.style.display = STATE.masterNote.trim() ? "none" : "";
       persist();
     });
   }
+  const fillNote = (lang) => {
+    const box = $("v20MasterNote"); if (!box) return;
+    box.value = generateDefaultNote(lang).slice(0, 4000);
+    STATE.masterNote = box.value; STATE.masterNoteAuto = true; persist();
+    const c = $("v20NoteCount"); if (c) c.textContent = String(box.value.length);
+    const w = $("v21NoteWarn"); if (w) w.style.display = "none";
+    say(tx("Default note created — edit freely", "標準の応募文を作成しました — 自由に編集できます"), 1);
+  };
+  $("btnNoteGenEn")?.addEventListener("click", () => fillNote("en"));
+  $("btnNoteGenJp")?.addEventListener("click", () => fillNote("jp"));
+  $("btnNoteCopy")?.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(noteForJob(null)); say(tx("Note copied", "コピーしました"), 1); }
+    catch { say(tx("Copy failed — select the text manually", "コピー失敗 — 手動で選択してください"), 0); }
+  });
+  $("btnJumpNote2")?.addEventListener("click", () => $("btnJumpNote")?.click() || ($("v20MasterNote")?.scrollIntoView({ behavior: "smooth", block: "center" })));
+  $("btnJumpNote")?.addEventListener("click", () => {
+    if (!(STATE.masterNote || "").trim()) fillNote(STATE.settings?.lang === "jp" ? "jp" : "en");
+    const box = $("v20MasterNote");
+    if (!box) return;
+    const det = box.closest("details");
+    if (det) det.open = true;
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => box.focus(), 350);
+  });
 }
 
 function wireJobs() {
@@ -4090,10 +4199,11 @@ function buildApplicationNote(lang, role, company, name, jobCtx) {
 
   // Prefer user-authored master note as base when present and role is generic
   const master = (STATE.masterNote || "").trim();
-  if (master && master.length > 40 && !r) {
-    // Append name if missing
-    if (n && !master.includes(n)) return master + "\n\n" + n;
-    return master;
+  if (master && master.length > 40) {
+    // V21.1: the user's default note is used for ANY job; {{role}}/{{company}} are filled in
+    const out = personalizeNote(master, { title: r, company: co });
+    if (n && !out.includes(n)) return out + "\n\n" + n;
+    return out;
   }
 
   // Extra lines that adapt to the job + user profile
@@ -4863,6 +4973,7 @@ function wireToolPanel(tool) {
       mp.preferredRoles = ($("mpPrefsRole")?.value || "").split(",").map(s => s.trim()).filter(Boolean).slice(0, 8);
       STATE.masterProfile = mp;
       STATE.masterNote = ($("mpNote")?.value || "").trim().slice(0, 4000);
+      STATE.masterNoteAuto = false;
       // Keep legacy profile name in sync
       if (mp.name) {
         STATE.profile = STATE.profile || {};
