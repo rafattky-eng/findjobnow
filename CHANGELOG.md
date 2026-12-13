@@ -1,3 +1,10 @@
+# V22.2.1
+
+1. **Fixed NaN% Match / Ready scores**: scoreJobMatch returns an object; filteredJobs was assigning the object to matchScore → Math.round(object)=NaN. Now extracts .score safely.
+2. **A1 Best-fit openings**: limit raised from 5 → **15**.
+3. **Bilingual keywords**: each JP keyword shows EN translation under it; tap chip to copy that keyword; Copy primary / Copy all buttons.
+4. applyReadinessScore hardened against non-numeric matchScore.
+
 # V22.2.0
 
 1. Japanese-job-first: centralized JP_JOB_MAP (restaurant/retail/hotel/travel/warehouse/cleaning/teacher/office/caregiver/engineer) with multi-keyword variants per work type.
