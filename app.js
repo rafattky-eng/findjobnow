@@ -1,5 +1,3 @@
-// FindJob Now V22.2.2 — Restore Find Jobs auto-recommendations (resume + no-resume → Apply now); search links second; soften part-time filter so feeds are not emptied.
-// FindJob Now V22.2.1 — Fix NaN% match/ready scores; A1 best-fit up to 15; bilingual JP+EN keyword chips with per-keyword / copy-all.
 // FindJob Now V22.2.0 — Japanese-job-first: JP_JOB_MAP multi-keyword generation, tiered JP boards (Indeed/Baitoru/TownWork first), location-appended keywords, urgency boost (急募/未経験歓迎), keyword display + copy.
 // FindJob Now V22.1.0 — Apify Baitoru + Indeed JP real part-time jobs, Japanese keyword mapping, settings token, results order (live first / search fallback).
 // FindJob Now V22.0.0 — Role→industry suggestions, part-time/hourly cards & filters, no-resume fast path, shift jobs tracker column, trial-shift checklist.
@@ -15,7 +13,7 @@
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "22.2.2";
+const APP_VERSION = "22.2.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -225,22 +223,16 @@ function applyReadinessScore(job) {
   const hasName = !!(getMasterProfile().name || STATE.profile?.name);
   const hasContact = !!(getMasterProfile().email || getMasterProfile().phone);
   const hasNote = !!(STATE.masterNote && STATE.masterNote.trim());
-  let match = 0;
-  if (job) {
-    const m = job.matchScore;
-    if (typeof m === "number" && Number.isFinite(m)) match = m;
-    else if (m && typeof m === "object" && Number.isFinite(Number(m.score))) match = Number(m.score);
-  }
-  const completion = Number(profileCompletionScore()) || 0;
+  const match = job ? (job.matchScore || 0) : 0;
+  const completion = profileCompletionScore();
 
   if (hasResume) score += 30;
   if (hasName) score += 15;
   if (hasContact) score += 15;
   if (hasNote) score += 15;
-  score += Math.round(Math.min(100, completion) * 0.15);
+  score += Math.round(completion * 0.15);
   score += Math.round(Math.min(100, match) * 0.1);
-  const out = Math.min(100, Math.round(score));
-  return Number.isFinite(out) ? out : 40;
+  return Math.min(100, Math.round(score));
 }
 
 function readinessLabel(score) {
@@ -1569,19 +1561,14 @@ function finalizeWizard() {
   buildTargetDNA({ dna: STATE.dna, scores: STATE.scores, missing: STATE.profile?.missing, name: STATE.profile?.name });
   // Auto-add foreigner-friendly companies into targets
   if (typeof autoSuggestTargetCompanies === "function") autoSuggestTargetCompanies();
-  // Always land on Find Jobs → Apply now with automatic recommendations
-  STATE.view = "jobs";
-  STATE._jobsSection = "apply";
+  STATE.view = "dashboard";
   persist();
   say(t("analysis_done"), 1);
   render();
-  // Auto-fetch real openings (ATS feeds) + broader live search
-  setTimeout(() => {
-    try {
-      if (typeof refreshLiveOpeningsV20 === "function") refreshLiveOpeningsV20();
-      else if (typeof searchLiveJobs === "function") searchLiveJobs();
-    } catch (_) {}
-  }, 250);
+  // Kick off live job search in background so Matches tab is populated
+  if (typeof searchLiveJobs === "function") {
+    setTimeout(() => searchLiveJobs(), 400);
+  }
 }
 // FindJob Now V7.2 — Japan-focused job discovery + company directory + multi-role + richer live matches
 
@@ -1653,8 +1640,7 @@ function workTypeAllowed(job) {
   const w = Array.isArray(o.workTypes) ? o.workTypes : [];
   if (!w.length || w.length >= 2) return true;
   const t = job.workType || "unknown";
-  // Part preference: keep explicit part + unknown (many ATS posts omit type). Full posts still allowed so recommendations are not empty.
-  if (w[0] === "part") return t === "part" || t === "unknown" || t === "other";
+  if (w[0] === "part") return t === "part";               // part time needs explicit evidence
   return t === "full" || t === "unknown";                  // full time: stated or not stated
 }
 function workTypeJobLabel(t) {
@@ -2938,39 +2924,25 @@ async function recommendLiveOpenings() {
       }
     }
     // V21: hard-filter junior roles for senior / executive profiles
-    // Skip this filter when user explicitly wants part-time / hourly (service roles)
-    const wantsPart = (STATE.onboarding?.workTypes || []).includes("part") || (typeof v22tf === "function" && v22tf().type === "part");
     const yrs = STATE.dna?.yrs || 0;
-    const senior = !wantsPart && (yrs >= 10 || STATE.dna?.seniority === "executive" || /executive_leader|travel_executive/i.test(STATE.dna?.archetype?.id || ""));
+    const senior = yrs >= 10 || STATE.dna?.seniority === "executive" || /executive_leader|travel_executive/i.test(STATE.dna?.archetype?.id || "");
     if (senior && /\bassistant\b|\bjunior\b|\bclerk\b|receptionist|\bcoordinator\b|\bspecialist\b|\brepresentative\b|support agent|entry[- ]level|intern\b|trainee|front desk/i.test(job.title || "")) continue;
 
-    const scored = scoreJobMatch(job, STATE.profile, STATE.targetDNA, STATE.onboarding);
-    const score = (scored && typeof scored === "object" && scored.score != null)
-      ? Number(scored.score)
-      : (typeof scored === "number" ? scored : 50);
-    const safeScore = Number.isFinite(score) ? Math.min(98, Math.max(0, Math.round(score))) : 50;
-    job.matchScore = safeScore;
-    job.fit = safeScore;
-    if (scored && typeof scored === "object") {
-      job.matchGood = scored.good;
-      job.matchMiss = scored.miss;
-      job.japanReady = scored.japanReady;
-    }
+    const score = scoreJobMatch(job, STATE.profile, STATE.targetDNA, STATE.onboarding);
+    job.matchScore = score;
+    job.fit = score;
     job.applyUrl = job.applyUrl || job.url;
     filtered.push(job);
   }
   filtered.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
-  return filtered.slice(0, 15);
+  return filtered.slice(0, 5);
 }
 
 function renderOpeningCard(job) {
-  const rawScore = job.matchScore != null ? job.matchScore : (job.fit || 0);
-  const score = Number.isFinite(Number(rawScore)) ? Math.round(Number(rawScore)) : 50;
-  const readyRaw = applyReadinessScore(job);
-  const ready = Number.isFinite(Number(readyRaw)) ? Math.round(Number(readyRaw)) : 40;
+  const score = job.matchScore != null ? job.matchScore : (job.fit || 0);
+  const ready = applyReadinessScore(job);
   const lab = readinessLabel(ready);
   const visa = job.visaStatus === "yes" ? tx("Visa signal", "ビザ記載") : job.visaStatus === "no" ? tx("No visa stated", "ビザ支援なし") : tx("Visa: unknown", "ビザ：不明");
-  const readyText = tx(lab.en, lab.jp);
   return `<article class="card rec-card" style="margin:8px 0;padding:12px">
     <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
       <div>
@@ -2978,14 +2950,14 @@ function renderOpeningCard(job) {
         <div class="sub">${esc(job.company || "")}${job.location ? " · " + esc(job.location) : ""}</div>
       </div>
       <div style="text-align:right">
-        <div style="font-weight:800;color:var(--ac)">${score}%</div>
+        <div style="font-weight:800;color:var(--ac)">${Math.round(score)}%</div>
         <div class="sub">${tx("Match", "一致")}</div>
       </div>
     </div>
     <div class="chip-row" style="margin:8px 0;gap:6px">
       <span class="chip">${esc(job.workType || "—")}</span>
       <span class="chip">${esc(visa)}</span>
-      <span class="chip ${lab.cls}">${tx("Ready", "準備")} ${ready}% · ${esc(readyText)}</span>
+      <span class="chip ${lab.cls}">${tx("Ready", "準備")} ${ready}% · ${esc(lab.en)}</span>
       <span class="chip source">${esc(job.source || "")}</span>
     </div>
     <div class="btn-row" style="gap:6px;flex-wrap:wrap">
@@ -3050,17 +3022,11 @@ function renderApplySection() {
   const at = STATE._lastLiveOpeningsAt ? new Date(STATE._lastLiveOpeningsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const p = STATE.profile || {};
   const langs = (p.languages || []).filter(l => l.rank >= 3).map(l => l.lang + (l.rank === 5 ? " (native)" : "")).join(" · ");
-  const wantsPart = (STATE.onboarding?.workTypes || []).includes("part") || (typeof v22tf === "function" && v22tf().type === "part");
-  const loc = (selectedLocations()[0] || STATE.onboarding?.location || "Tokyo");
-  const gen = typeof generateJpKeywords === "function" ? generateJpKeywords(active, wantsPart ? "part" : "full", loc) : null;
-  const tierBoards = (gen && typeof buildTieredBoardLinks === "function")
-    ? buildTieredBoardLinks(gen.primary, gen.locJp, wantsPart).filter(b => b.tier === 1).slice(0, 5)
-    : [];
   return `
   ${renderNextStepRail()}
   ${!(STATE.masterNote || "").trim() ? `<div class="card accent" id="v21NoteWarn" style="margin:8px 0;padding:16px;border:3px solid var(--ac,#F5B400)">
     <div style="font-size:20px;font-weight:900;line-height:1.3;color:var(--ac,#F5B400)">⚠ ${tx("Missing Default Note! Write it in Tools to hit 100% Readiness.", "標準の応募文がありません！ツールで書いて準備度100%を目指しましょう。")}</div>
-    <p class="sub" style="margin:8px 0 10px">${tx("A short default note helps every application. Write it here (A3) or in Tools.", "短い標準の応募文があると毎回の応募がスムーズです。A3またはツールで作成できます。")}</p>
+    <p class="sub" style="margin:8px 0 10px">${tx("Executive applications need a strong default note. You can write it right here (section A3 below) or in Tools.", "エグゼクティブ応募には強い応募文が必要です。下のA3、またはツールで書けます。")}</p>
     <button type="button" class="btn primary" id="btnJumpNote" style="width:100%">✍ ${tx("Create my default note now", "標準の応募文を今すぐ作成")}</button>
   </div>` : ""}
   ${STATE.masterNoteAuto && (STATE.masterNote || "").trim() ? `<div class="card" style="margin:8px 0;padding:12px;border:2px solid #3FB68B">
@@ -3069,10 +3035,10 @@ function renderApplySection() {
     <button type="button" class="btn secondary sm" id="btnJumpNote2">✍ ${tx("Review / edit note", "応募文を確認・編集")}</button>
   </div>` : ""}
   <div class="card" style="margin:8px 0;padding:12px">
-    <div style="font-size:14px;font-weight:800">⚡ ${tx("Apply now — real openings", "今すぐ応募 — 実際の求人")}</div>
-    <p class="sub" style="margin:4px 0 8px">${tx("Automatic recommendations from public job feeds. Ranked for your role. You always submit on the employer site.", "公開フィードから自動おすすめ。職種に合わせて並べ替え。送信は常に雇用主サイトで行います。")}</p>
-    <div style="font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ac)">${STATE.cvText || STATE.cvFileMeta ? tx("FROM YOUR RESUME", "履歴書から") : tx("FROM YOUR SELECTIONS", "選択条件から")}</div>
-    <p class="sub" style="margin:4px 0 8px">${p.yrs ? `<strong>${p.yrs}+ ${tx("yrs", "年")}</strong>` : ""}${langs ? " · " + esc(langs) : ""}${active ? " · " + esc(active) : ""}${p.seniority ? " · " + esc(p.seniority) : ""}</p>
+    <div style="font-size:14px;font-weight:800">⚡ ${tx("Apply now — executive openings", "今すぐ応募 — エグゼクティブ求人")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx("Resume-matched ATS openings and institutional portals. You always submit on the employer site.", "履歴書に合うATS求人と公的ポータル。送信は常に雇用主サイトで行います。")}</p>
+    <div style="font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ac)">${tx("FROM YOUR RESUME", "履歴書から")}</div>
+    <p class="sub" style="margin:4px 0 8px">${p.yrs ? `<strong>${p.yrs}+ ${tx("yrs", "年")}</strong>` : ""}${langs ? " · " + esc(langs) : ""}${p.seniority ? " · " + esc(p.seniority) : ""}</p>
     ${renderRolePicker(false)}
     <button type="button" class="btn primary" id="btnSearchJobs" style="width:100%" ${STATE._liveBusy ? "disabled" : ""}>
       ${STATE._liveBusy ? tx("Refreshing live openings…", "ライブ求人を更新中…") : tx("🔄 Refresh live openings", "🔄 ライブ求人を更新")}
@@ -3083,26 +3049,15 @@ function renderApplySection() {
   ${v22FilterBar()}
   ${v22PartTimeBlock()}
   <div style="margin-top:12px">
-    <div style="font-size:14px;font-weight:800">🎯 ${tx("A1 · Best-fit openings (top 15)", "A1 · おすすめ求人（上位15件）")}</div>
+    <div style="font-size:14px;font-weight:800">🎯 ${tx("A1 · Best-fit openings (top 5)", "A1 · おすすめ求人（上位5件）")}</div>
     ${STATE._liveBusy ? `<p class="sub">${tx("Fetching public ATS feeds…", "公開ATSフィードを取得中…")}</p>` : ""}
-    ${openings.length ? openings.map(renderOpeningCard).join("") : openingsAll.length ? `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No opening matches the current filters — change the chips above.", "現在の条件に合う求人がありません。上のチップを変更してください。")}</p></div>` : `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0 0 8px">${tx("Loading recommendations… or tap Refresh. Public feeds cover part of the market — Japanese boards below help for part-time and local roles.", "おすすめを読み込み中…または「更新」をタップ。公開フィードは市場の一部です。パート・地元求人は下の日本語サイトが有効です。")}</p>
-      <button type="button" class="btn primary sm" id="btnSearchJobsEmpty" ${STATE._liveBusy ? "disabled" : ""}>🔄 ${tx("Fetch real openings now", "実際の求人を取得")}</button>
-    </div>`}
+    ${openings.length ? openings.map(renderOpeningCard).join("") : openingsAll.length ? `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No opening matches the current filters — change the chips above.", "現在の条件に合う求人がありません。上のチップを変更してください。")}</p></div>` : `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No live opening matched this role in the connected feeds. Try another role, or use institutional portals and Search & check boards.", "接続フィードにこの職種の一致がありません。職種を変えるか、公的ポータルと「探して確認」を使ってください。")}</p></div>`}
   </div>
-
-  ${gen ? renderJpKeywordBar(gen.pairs || gen.keywordsWithLoc, gen.primary) : ""}
-  ${tierBoards.length ? `<div class="card" style="margin-top:10px;padding:12px">
-    <div style="font-size:13px;font-weight:800">② ${tx("Search Japanese boards (second option)", "日本語求人サイトで検索（2番目の方法）")}</div>
-    <p class="sub" style="margin:4px 0 8px;font-size:11px">${tx("Open a board with your Japanese keywords pre-filled when feeds have few matches.", "フィードが少ないときは、日本語キーワード入りで求人サイトを開いてください。")}</p>
-    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${tierBoards.map(b =>
-      `<a class="chip board-chip" href="${esc(safeUrl(b.url))}" target="_blank" rel="noopener" data-track-link style="text-decoration:none">${esc(b.name)}</a>`
-    ).join("")}</div>
-  </div>` : ""}
 
   ${renderInstitutionalTrack()}
   ${renderMasterNoteEditor()}
   ${typeof renderAddJobByUrlCard === "function" ? renderAddJobByUrlCard() : ""}
-  <p class="sub" style="margin:12px 0 0">${tx("More boards, agencies, and keyword search:", "他の求人ボード・エージェント・キーワード検索：")}
+  <p class="sub" style="margin:12px 0 0">${tx("Need more boards and Arabic / keyword search?", "他の求人ボードやアラビア語・キーワード検索は？")}
     <button type="button" class="btn secondary sm" data-jsec="check">🔎 ${tx("Search & check", "探して確認")}</button>
   </p>`;
 }
@@ -3295,17 +3250,10 @@ function wireJobs() {
   wireSwipeTabs();
   if (typeof wireBoost === "function") wireBoost();
   if (typeof wireSources === "function") wireSources();
-  const doRefresh = () => {
+  $("btnSearchJobs")?.addEventListener("click", () => {
     if (typeof refreshLiveOpeningsV20 === "function") refreshLiveOpeningsV20();
-    else if (typeof searchLiveJobs === "function") searchLiveJobs();
-  };
-  $("btnSearchJobs")?.addEventListener("click", doRefresh);
-  $("btnSearchJobsEmpty")?.addEventListener("click", doRefresh);
-  // Auto-recommend when opening Find Jobs with empty / stale list
-  const stale = !STATE._lastLiveOpeningsAt || (Date.now() - STATE._lastLiveOpeningsAt > 10 * 60 * 1000);
-  if ((!STATE._lastLiveOpenings || !STATE._lastLiveOpenings.length || stale) && !STATE._liveBusy) {
-    setTimeout(doRefresh, 200);
-  }
+    else searchLiveJobs();
+  });
   if (typeof wireV20ApplyCards === "function") wireV20ApplyCards();
   if (typeof wireDiscoveryExtras === "function") wireDiscoveryExtras();
   if (typeof wireLive === "function") wireLive();
@@ -4158,7 +4106,7 @@ function renderBoardsTab() {
   <div class="card">
     <div style="font-size:13px;font-weight:700;margin-bottom:4px">${tx("Japan job boards — Japanese keywords first", "日本の求人ボード — 日本語キーワード優先")}</div>
     ${renderRolePicker(false)}
-    ${renderJpKeywordBar(gen.pairs || gen.keywordsWithLoc, gen.primary)}
+    ${renderJpKeywordBar(gen.keywordsWithLoc, gen.primary)}
     <div class="sub" style="margin:8px 0 4px;font-size:12px;font-weight:700">① ${tx("Japanese boards", "日本語求人サイト")}</div>
     <div class="chip-row" style="flex-wrap:wrap;gap:8px">
       ${boards.filter(b => b.tier === 1).map(b => `<a class="chip" href="${esc(safeUrl(b.url))}" target="_blank" rel="noopener" style="text-decoration:none;min-width:120px;justify-content:center">${esc(b.name)}</a>`).join("")}
@@ -5834,147 +5782,58 @@ async function extractPdfText(file) {
 const JP_JOB_MAP = {
   restaurant: {
     en: ["Restaurant / Café", "Restaurant Staff", "Café", "Barista"],
-    part: [
-      { jp: "ホールスタッフ アルバイト", en: "Hall / floor staff (part-time)" },
-      { jp: "キッチンスタッフ アルバイト", en: "Kitchen staff (part-time)" },
-      { jp: "カフェスタッフ アルバイト", en: "Café staff (part-time)" },
-      { jp: "バリスタ アルバイト", en: "Barista (part-time)" },
-      { jp: "調理補助 アルバイト", en: "Kitchen assistant (part-time)" },
-      { jp: "飲食店スタッフ アルバイト", en: "Restaurant staff (part-time)" }
-    ],
-    full: [
-      { jp: "ホールスタッフ 正社員", en: "Hall / floor staff (full-time)" },
-      { jp: "飲食店スタッフ 正社員", en: "Restaurant staff (full-time)" },
-      { jp: "キッチンスタッフ 正社員", en: "Kitchen staff (full-time)" },
-      { jp: "カフェスタッフ", en: "Café staff" }
-    ]
+    part: ["ホールスタッフ アルバイト", "キッチンスタッフ アルバイト", "カフェスタッフ アルバイト", "バリスタ アルバイト", "調理補助 アルバイト", "飲食店スタッフ アルバイト"],
+    full: ["ホールスタッフ 正社員", "飲食店スタッフ 正社員", "キッチンスタッフ 正社員", "カフェスタッフ"]
   },
   retail: {
     en: ["Retail / Convenience", "Retail Staff", "Convenience"],
-    part: [
-      { jp: "コンビニ スタッフ アルバイト", en: "Convenience store staff (part-time)" },
-      { jp: "販売スタッフ アルバイト", en: "Sales floor staff (part-time)" },
-      { jp: "レジ打ち アルバイト", en: "Cashier (part-time)" },
-      { jp: "店舗スタッフ アルバイト", en: "Store staff (part-time)" }
-    ],
-    full: [
-      { jp: "販売スタッフ 正社員", en: "Sales staff (full-time)" },
-      { jp: "コンビニ スタッフ", en: "Convenience store staff" },
-      { jp: "店舗スタッフ", en: "Store staff" }
-    ]
+    part: ["コンビニ スタッフ アルバイト", "販売スタッフ アルバイト", "レジ打ち アルバイト", "店舗スタッフ アルバイト"],
+    full: ["販売スタッフ 正社員", "コンビニ スタッフ", "店舗スタッフ"]
   },
   hotel: {
     en: ["Hotel / Front desk", "Hotel Staff", "Front desk"],
-    part: [
-      { jp: "ホテル フロント アルバイト", en: "Hotel front desk (part-time)" },
-      { jp: "ホテルスタッフ アルバイト", en: "Hotel staff (part-time)" },
-      { jp: "客室清掃 アルバイト", en: "Room cleaning (part-time)" },
-      { jp: "ベルスタッフ アルバイト", en: "Bell staff (part-time)" }
-    ],
-    full: [
-      { jp: "ホテル フロント 正社員", en: "Hotel front desk (full-time)" },
-      { jp: "ホテルスタッフ", en: "Hotel staff" },
-      { jp: "フロントスタッフ", en: "Front desk staff" }
-    ]
+    part: ["ホテル フロント アルバイト", "ホテルスタッフ アルバイト", "客室清掃 アルバイト", "ベルスタッフ アルバイト"],
+    full: ["ホテル フロント 正社員", "ホテルスタッフ", "フロントスタッフ"]
   },
   travel: {
     en: ["Travel / Tour", "Tour Guide", "Travel Staff"],
-    part: [
-      { jp: "旅行 観光 スタッフ アルバイト", en: "Travel / tourism staff (part-time)" },
-      { jp: "ツアーガイド アルバイト", en: "Tour guide (part-time)" },
-      { jp: "旅行カウンター アルバイト", en: "Travel counter (part-time)" }
-    ],
-    full: [
-      { jp: "旅行会社 スタッフ", en: "Travel agency staff" },
-      { jp: "ツアーガイド", en: "Tour guide" },
-      { jp: "旅行カウンター", en: "Travel counter" }
-    ]
+    part: ["旅行 観光 スタッフ アルバイト", "ツアーガイド アルバイト", "旅行カウンター アルバイト"],
+    full: ["旅行会社 スタッフ", "ツアーガイド", "旅行カウンター"]
   },
   warehouse: {
     en: ["Warehouse / Logistics", "Warehouse Staff"],
-    part: [
-      { jp: "倉庫 軽作業 アルバイト", en: "Warehouse light work (part-time)" },
-      { jp: "仕分け アルバイト", en: "Sorting (part-time)" },
-      { jp: "ピッキング アルバイト", en: "Picking (part-time)" },
-      { jp: "物流 アルバイト", en: "Logistics (part-time)" }
-    ],
-    full: [
-      { jp: "倉庫スタッフ", en: "Warehouse staff" },
-      { jp: "物流スタッフ", en: "Logistics staff" },
-      { jp: "軽作業 正社員", en: "Light work (full-time)" }
-    ]
+    part: ["倉庫 軽作業 アルバイト", "仕分け アルバイト", "ピッキング アルバイト", "物流 アルバイト"],
+    full: ["倉庫スタッフ", "物流スタッフ", "軽作業 正社員"]
   },
   cleaning: {
     en: ["Cleaning / Facility", "Cleaning", "Cleaner"],
-    part: [
-      { jp: "清掃 スタッフ アルバイト", en: "Cleaning staff (part-time)" },
-      { jp: "ビル清掃 アルバイト", en: "Building cleaning (part-time)" },
-      { jp: "客室清掃 アルバイト", en: "Room cleaning (part-time)" }
-    ],
-    full: [
-      { jp: "清掃スタッフ", en: "Cleaning staff" },
-      { jp: "ビル清掃", en: "Building cleaning" }
-    ]
+    part: ["清掃 スタッフ アルバイト", "ビル清掃 アルバイト", "客室清掃 アルバイト"],
+    full: ["清掃スタッフ", "ビル清掃"]
   },
   teacher: {
     en: ["English teacher", "English Teacher"],
-    part: [
-      { jp: "英会話 講師 アルバイト", en: "English conversation teacher (part-time)" },
-      { jp: "英語講師 パート", en: "English teacher (part-time)" },
-      { jp: "塾講師 アルバイト", en: "Cram-school tutor (part-time)" }
-    ],
-    full: [
-      { jp: "英会話 講師", en: "English conversation teacher" },
-      { jp: "英語講師", en: "English teacher" }
-    ]
+    part: ["英会話 講師 アルバイト", "英語講師 パート", "塾講師 アルバイト"],
+    full: ["英会話 講師", "英語講師"]
   },
   office: {
     en: ["Office / IT", "Administrative Assistant", "Office"],
-    part: [
-      { jp: "事務 アルバイト", en: "Office admin (part-time)" },
-      { jp: "データ入力 アルバイト", en: "Data entry (part-time)" },
-      { jp: "一般事務 パート", en: "General office (part-time)" }
-    ],
-    full: [
-      { jp: "一般事務", en: "General office admin" },
-      { jp: "事務スタッフ", en: "Office staff" },
-      { jp: "オフィスワーク", en: "Office work" }
-    ]
+    part: ["事務 アルバイト", "データ入力 アルバイト", "一般事務 パート"],
+    full: ["一般事務", "事務スタッフ", "オフィスワーク"]
   },
   caregiver: {
     en: ["Caregiver", "Care staff"],
-    part: [
-      { jp: "介護 スタッフ アルバイト", en: "Care staff (part-time)" },
-      { jp: "介護助手 アルバイト", en: "Care assistant (part-time)" },
-      { jp: "ヘルパー パート", en: "Helper (part-time)" }
-    ],
-    full: [
-      { jp: "介護スタッフ", en: "Care staff" },
-      { jp: "介護福祉士", en: "Certified care worker" }
-    ]
+    part: ["介護 スタッフ アルバイト", "介護助手 アルバイト", "ヘルパー パート"],
+    full: ["介護スタッフ", "介護福祉士"]
   },
   engineer: {
     en: ["Software Engineer", "Engineer", "Developer"],
-    part: [
-      { jp: "エンジニア アルバイト", en: "Engineer (part-time)" },
-      { jp: "プログラマー パート", en: "Programmer (part-time)" }
-    ],
-    full: [
-      { jp: "エンジニア", en: "Engineer" },
-      { jp: "ソフトウェアエンジニア", en: "Software engineer" },
-      { jp: "プログラマー", en: "Programmer" }
-    ]
+    part: ["エンジニア アルバイト", "プログラマー パート"],
+    full: ["エンジニア", "ソフトウェアエンジニア", "プログラマー"]
   },
   other: {
     en: ["Other", "Part-time role"],
-    part: [
-      { jp: "アルバイト", en: "Part-time job" },
-      { jp: "パートスタッフ", en: "Part-time staff" }
-    ],
-    full: [
-      { jp: "正社員", en: "Full-time employee" },
-      { jp: "スタッフ", en: "Staff" }
-    ]
+    part: ["アルバイト", "パートスタッフ"],
+    full: ["正社員", "スタッフ"]
   }
 };
 const JP_URGENCY_RE = /急募|積極採用|大量募集|即日勤務|未経験歓迎|経験不問|週[1-7]日から|シフト自由|即勤務可/;
@@ -6008,36 +5867,15 @@ function resolveJpMapKey(roleOrIndustry) {
   if (/engineer|software|エンジニア/.test(s)) return "engineer";
   return "other";
 }
-/** Normalize map entries to { jp, en } pairs */
-function normalizeKwEntry(item) {
-  if (!item) return { jp: "", en: "" };
-  if (typeof item === "string") return { jp: item, en: item };
-  return { jp: item.jp || "", en: item.en || item.jp || "" };
-}
 /** Generate Japanese hiring keywords from role + work type; optionally append location */
 function generateJpKeywords(role, workType, location) {
   const key = resolveJpMapKey(role);
   const entry = JP_JOB_MAP[key] || JP_JOB_MAP.other;
   const isPart = workType === "part" || workType === "part-time" || /part|hourly|アルバイト|パート/i.test(String(workType || ""));
-  const raw = (isPart ? entry.part : entry.full).slice();
-  const pairs = raw.map(normalizeKwEntry);
+  const base = (isPart ? entry.part : entry.full).slice();
   const locJp = location ? locToJapanese(location) : "";
-  const pairsWithLoc = pairs.map(p => ({
-    jp: locJp && p.jp && !p.jp.includes(locJp) ? p.jp + " " + locJp : p.jp,
-    en: locJp && p.en ? p.en + " · " + (location || locJp) : p.en
-  }));
-  const keywords = pairs.map(p => p.jp);
-  const keywordsWithLoc = pairsWithLoc.map(p => p.jp);
-  return {
-    key,
-    pairs: pairsWithLoc,
-    keywords,
-    keywordsWithLoc,
-    primary: keywordsWithLoc[0] || keywords[0] || String(role || ""),
-    primaryEn: pairsWithLoc[0]?.en || pairs[0]?.en || "",
-    locJp,
-    isPart
-  };
+  const withLoc = locJp ? base.map(k => k + " " + locJp) : base.slice();
+  return { key, keywords: base, keywordsWithLoc: withLoc, primary: withLoc[0] || base[0] || role, locJp, isPart };
 }
 /** Legacy single-string helper (kept for call sites) */
 function roleToJapanese(role) {
@@ -6081,32 +5919,15 @@ function urgencyScore(job) {
 function sortJobsByUrgency(list) {
   return (list || []).slice().sort((a, b) => urgencyScore(b) - urgencyScore(a));
 }
-function renderJpKeywordBar(keywordsOrPairs, primary) {
-  // Accept either string[] or {jp,en}[] from generateJpKeywords
-  let pairs = [];
-  if (Array.isArray(keywordsOrPairs) && keywordsOrPairs.length) {
-    if (typeof keywordsOrPairs[0] === "object" && keywordsOrPairs[0].jp != null) {
-      pairs = keywordsOrPairs.slice(0, 8);
-    } else {
-      pairs = keywordsOrPairs.slice(0, 8).map(k => ({ jp: String(k), en: String(k) }));
-    }
-  }
-  if (!pairs.length) return "";
-  const primaryJp = primary || pairs[0].jp;
-  const allJp = pairs.map(p => p.jp).join(" / ");
+function renderJpKeywordBar(keywords, primary) {
+  const list = (keywords || []).slice(0, 8);
+  if (!list.length) return "";
   return `<div class="card jp-kw-bar" style="margin:8px 0;padding:10px 12px">
-    <div style="font-size:12px;font-weight:800;margin-bottom:6px">🇯🇵 ${tx("Search keywords (JP + EN)", "検索キーワード（日英）")}</div>
-    <p class="sub" style="margin:0 0 8px;font-size:11px">${tx("Tap a chip to copy that keyword. Use Japanese on local boards for more hits.", "チップをタップでコピー。地元の求人サイトは日本語キーワードが効果的です。")}</p>
-    <div class="chip-row" style="margin-bottom:8px;flex-direction:column;align-items:stretch;gap:6px">
-      ${pairs.map(p => `
-        <button type="button" class="chip jp-kw-chip" data-copy-jp-kw="${esc(p.jp)}" style="cursor:pointer;text-align:left;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 12px;width:100%;max-width:100%">
-          <span style="font-size:13px;font-weight:700">${esc(p.jp)}</span>
-          <span class="sub" style="margin:0;font-size:11px">${esc(p.en || "")}</span>
-        </button>`).join("")}
-    </div>
+    <div style="font-size:12px;font-weight:800;margin-bottom:6px">🇯🇵 ${tx("Japanese search keywords", "日本語検索キーワード")}</div>
+    <div class="chip-row" style="margin-bottom:8px">${list.map(k => `<span class="chip" style="cursor:default;font-size:12px">${esc(k)}</span>`).join("")}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <button type="button" class="btn secondary sm" data-copy-jp-kw="${esc(primaryJp)}">📋 ${tx("Copy primary (JP)", "メインをコピー（日本語）")}</button>
-      <button type="button" class="btn ghost sm" data-copy-jp-kw="${esc(allJp)}">📋 ${tx("Copy all (JP)", "すべてコピー（日本語）")}</button>
+      <button type="button" class="btn secondary sm" data-copy-jp-kw="${esc(primary || list[0])}">📋 ${tx("Copy primary keyword", "メインキーワードをコピー")}</button>
+      <span class="sub" style="font-size:11px;margin:0">${tx("Paste into any board search for more local hits.", "求人サイトの検索欄に貼り付けると地元の求人が増えやすいです。")}</span>
     </div>
   </div>`;
 }
@@ -6603,7 +6424,7 @@ function v22FpResults() {
 
   return `<h2>${tx("Your instant results", "すぐに使える結果")}</h2>
     <p class="sub">${esc(r.label)} · ${esc(tx(city, locJp))} · ${part ? tx("Hourly / Part-time", "アルバイト") : tx("Full-time", "フルタイム")}</p>
-    ${renderJpKeywordBar(gen.pairs && gen.pairs.length ? gen.pairs : (gen.keywordsWithLoc.length ? gen.keywordsWithLoc : gen.keywords), kwJp)}
+    ${renderJpKeywordBar(gen.keywordsWithLoc.length ? gen.keywordsWithLoc : gen.keywords, kwJp)}
     ${v22FilterBar()}
     ${part ? `<h3 class="v22-h">1 · ${tx("Jobs you can apply to now", "今すぐ応募できる求人")}</h3>
     <p class="sub" style="margin:0 0 8px;font-size:11px">${tx("Real listings first (Baitoru / Indeed JP). 急募・未経験歓迎 boosted. Always verify on the listing page.", "実際の求人を先に表示（バイトル/Indeed）。急募・未経験歓迎を優先。必ず求人ページで確認してください。")}</p>
