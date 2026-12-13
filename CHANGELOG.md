@@ -1,3 +1,10 @@
+# V22.2.3
+
+1. Best-fit openings **up to 25**, **one job per company** (no duplicate employers).
+2. No-resume / part-time: auto-merge **Apify (Baitoru/Indeed)** + public feeds into real openings; toast shows “N best-fit openings ready”.
+3. Fast-path results: real jobs section first (up to 25); website search links only after.
+4. Softer role matching for restaurant/retail/hotel/warehouse so service jobs are not filtered out.
+
 # V22.2.2
 
 1. **Find Jobs restored**: after resume analysis or no-resume / wizard finish, land on **Jobs → Apply now** and auto-fetch real openings.
