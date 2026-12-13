@@ -1,3 +1,21 @@
+# V22.3.0
+
+1. **More real jobs, both flows**: `fetchRealJapanJobs()` runs
+   Apify (Indeed JP + Baitoru) with up to 3 keyword variants
+   per actor in parallel, plus connected ATS feeds
+   (Greenhouse/Lever/Ashby/SmartRecruiters), plus
+   Remotive/Jobicy fallback. Resulting pool can reach 120
+   openings.
+2. **No duplicate companies**: `dedupeAndRank()` removes exact
+   `(company, title, location)` duplicates and caps each
+   company at **2 roles**, keeping the list diverse.
+3. **Resume upload and no-resume** both call
+   `loadJobsAfterSetup()` and land on Jobs → Apply with the
+   fresh pool.
+4. **Part-time filter softened**: jobs with empty `workType`
+   are kept, so strict filters no longer empty the feed.
+5. Apply section header now shows `N jobs · M companies`.
+
 # V22.2.3
 
 1. Best-fit openings **up to 25**, **one job per company** (no duplicate employers).

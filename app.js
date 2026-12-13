@@ -1,3 +1,4 @@
+// FindJob Now V22.3.0 — Real Japan job fetcher (Apify + ATS + Remotive/Jobicy), pool up to 120, max 2 roles per company; resume + no-resume both land on Jobs → Apply.
 // FindJob Now V22.2.3 — Best-fit up to 25, one company each; no-resume part-time merges Apify + feeds into real openings first; search links second.
 // FindJob Now V22.2.2 — Restore Find Jobs auto-recommendations (resume + no-resume → Apply now); search links second; soften part-time filter so feeds are not emptied.
 // FindJob Now V22.2.1 — Fix NaN% match/ready scores; A1 best-fit up to 15; bilingual JP+EN keyword chips with per-keyword / copy-all.
@@ -16,7 +17,7 @@
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "22.2.3";
+const APP_VERSION = "22.3.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1123,6 +1124,376 @@ function analyse(text) {
   };
 }
 
+/* ============================================================
+   V22.3.0 — Real Japan job fetcher: parallel, Japan-first,
+   large pool, company-deduped. Used by BOTH resume and
+   no-resume flows.
+   (Existing normalizeFeedJob() is kept untouched for the legacy
+   ATS pipeline; this module uses normalizeFeedJobV22().)
+   ============================================================ */
+
+const JP_PRIMARY_BOARDS   = ["indeed_jp","baitoru","townwork","mynavi_baito","kyujinbox"];
+const JP_SECONDARY_BOARDS = ["yolo_japan","gaijinpot","jobs_in_japan","nippon_job"];
+const GLOBAL_ATS          = ["greenhouse","lever","ashby","smartrecruiters"];
+
+/** Build the JP keyword list (multi-variant) for role+workType+location. */
+function buildJpKeywords(role, workType, location) {
+  let base = [];
+  try {
+    if (typeof generateJpKeywords === "function") {
+      const gen = generateJpKeywords(role, workType === "part" ? "part" : "full", location);
+      // generateJpKeywords returns an object { keywords, pairs, ... } (array also accepted)
+      base = Array.isArray(gen) ? gen : (gen && gen.keywords) || [];
+    }
+  } catch (_) {}
+  if (!Array.isArray(base)) base = [];
+  base = base.map(k => (k && typeof k === "object" ? (k.jp || k.en || "") : k)).map(String).map(s => s.trim()).filter(Boolean);
+  if (!base.length && role && role !== "jobs in Japan") base = [String(role)];
+  if (workType === "part") {
+    let locJp = "";
+    try { locJp = location && typeof locToJapanese === "function" ? locToJapanese(location) : String(location || ""); } catch (_) {}
+    if (locJp) { base.push("アルバイト " + locJp); base.push("パート " + locJp); }
+    else { base.push("アルバイト"); }
+  }
+  return [...new Set(base)];
+}
+
+/** Normalize any feed item to the internal job shape (superset of what the cards need). */
+function normalizeFeedJobV22(raw, source) {
+  if (!raw) return null;
+  const title   = String(raw.title || raw.position || raw.job_title || "").trim();
+  const company = String(raw.company || raw.company_name || raw.employer || raw.organization || "").trim();
+  if (!title || !company) return null;
+  const url = raw.url || raw.apply_url || raw.link || "";
+  const wt = String(raw.workType || raw.work_type || "").trim().toLowerCase();
+  return {
+    id: "v22-" + String(source).replace(/\W+/g, "") + "-" + String(raw.id || raw.job_id || url || (company + title)).replace(/\W+/g, "").slice(0, 48) + "-" + Math.abs(hashStr(title + company + url) % 1e9),
+    source,
+    title: title.slice(0, 200),
+    company: company.slice(0, 120),
+    location: String(raw.location || raw.city || raw.area || "").trim().slice(0, 160),
+    url,
+    applyUrl: url,
+    description: String(raw.description || raw.summary || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 1500),
+    salary: raw.salary || raw.wage || "",
+    workType: wt || "unknown",
+    postedAt: raw.postedAt || raw.date_posted || raw.created_at || 0,
+    region: "other",
+    visaStatus: "unknown",
+    roles: []
+  };
+}
+
+/** Fetch one Apify actor (run-sync). Returns [] on failure or missing token, never throws. */
+async function fetchApifyActor(actorId, input, token, timeoutMs = 90000) {
+  if (!token) return [];
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(
+      `https://api.apify.com/v2/acts/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?token=${encodeURIComponent(token)}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal: ctrl.signal }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data && (data.items || data.results)) || [];
+  } catch (_) { return []; }
+  finally { clearTimeout(timer); }
+}
+
+/** Fetch connected ATS feeds for given slugs (parallel, 9 s timeout each). Never throws. */
+async function fetchAtsFeeds(slugs) {
+  const jobs = [];
+  const pretty = s => String(s || "").replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  await Promise.all((slugs || []).map(async ({ ats, slug }) => {
+    try {
+      if (ats === "greenhouse") {
+        const d = await jget(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`, 9000);
+        ((d && d.jobs) || []).forEach(j => jobs.push(normalizeFeedJobV22({
+          id: j.id, title: j.title, company: j.company_name || pretty(slug), location: j.location?.name,
+          url: j.absolute_url, description: j.content || (j.departments || []).map(x => x.name).join(" ")
+        }, "Greenhouse · " + slug)));
+      } else if (ats === "lever") {
+        const d = await jget(`https://api.lever.co/v0/postings/${slug}?mode=json`, 9000);
+        (Array.isArray(d) ? d : []).forEach(j => jobs.push(normalizeFeedJobV22({
+          id: j.id, title: j.text, company: pretty(slug), location: j.categories?.location,
+          url: j.hostedUrl || j.applyUrl, description: j.descriptionPlain, workType: j.categories?.commitment
+        }, "Lever · " + slug)));
+      } else if (ats === "ashby") {
+        const d = await jget(`https://api.ashbyhq.com/posting-api/job-board/${slug}`, 9000);
+        ((d && d.jobs) || []).forEach(j => jobs.push(normalizeFeedJobV22({
+          id: j.id, title: j.title, company: pretty(slug), location: j.location,
+          url: j.jobUrl || j.applyUrl, description: j.descriptionPlain || j.descriptionHtml
+        }, "Ashby · " + slug)));
+      } else if (ats === "smartrecruiters") {
+        const d = await jget(`https://api.smartrecruiters.com/v1/companies/${slug}/postings`, 9000);
+        ((d && d.content) || []).forEach(j => jobs.push(normalizeFeedJobV22({
+          id: j.id, title: j.name, company: (j.company && j.company.name) || pretty(slug),
+          location: [j.location?.city, j.location?.country].filter(Boolean).join(", "),
+          url: j.ref, description: j.jobAd?.sections?.jobDescription?.text
+        }, "SmartRecruiters · " + slug)));
+      }
+    } catch (_) {}
+  }));
+  return jobs.filter(Boolean);
+}
+
+/** Score a fetched job like the legacy pipeline does (so cards never show NaN). */
+function v22ScoreFetchedJob(job, boost) {
+  let safe = 50;
+  try {
+    const scored = scoreJobMatch(job, STATE.profile, STATE.targetDNA, STATE.onboarding);
+    const n = (scored && typeof scored === "object" && scored.score != null) ? Number(scored.score) : (typeof scored === "number" ? scored : 50);
+    safe = Number.isFinite(n) ? Math.min(98, Math.max(0, Math.round(n))) : 50;
+    if (scored && typeof scored === "object") { job.matchGood = scored.good; job.matchMiss = scored.miss; job.japanReady = scored.japanReady; }
+  } catch (_) {}
+  safe = Math.min(98, safe + (boost || 0));
+  job.matchScore = safe;
+  job.fit = safe;
+  return job;
+}
+
+/** True for results that came from a keyword-searched Japanese board (already relevant). */
+function v22IsBoardSource(src) { return /バイトル|baitoru|indeed|apify/i.test(String(src || "")); }
+
+/**
+ * MAIN ENTRY: fetch a LARGE pool of real Japan jobs.
+ * Runs every source in parallel, merges, returns deduped pool.
+ */
+async function fetchRealJapanJobs({ role, workType, location, atsSlugs = [] } = {}) {
+  const token = (typeof getApifyToken === "function" ? getApifyToken() : "") || L("fj_apify_token", "") || STATE.settings?.apifyToken || "";
+  const keywords = buildJpKeywords(role, workType, location);
+  let locJp = "";
+  try { locJp = location && !/^(any|overseas)$/i.test(location) && typeof locToJapanese === "function" ? locToJapanese(location) : ""; } catch (_) {}
+  const baseBody = { location: locJp || "東京", country: "JP", maxItems: 60, sortBy: "date" };
+  if (workType === "part") baseBody.jobType = "part-time";
+
+  const wantsOverseas = (typeof selectedLocations === "function" ? selectedLocations() : []).includes("Overseas");
+  const activeRole = role && role !== "jobs in Japan" ? role : "";
+  const noResume = !STATE.cvText && !STATE.cvFileMeta;
+  const serviceRole = /restaurant|café|cafe|retail|hotel|warehouse|cleaning|staff|アルバイト|ホール|コンビニ|清掃|倉庫/i.test(String(activeRole));
+
+  // --- Japan boards via Apify (primary): every actor x up to 3 keyword variants, all in parallel ---
+  const actors = [
+    { id: "cloud9_ai~japan-jobs-scraper",   label: "Indeed JP" },
+    { id: "scrapeai~baitoru-jobs-scraper",  label: "バイトル" }
+  ];
+  const kwList = (keywords.length ? keywords : ["アルバイト"]).slice(0, 3);
+  const apifyRuns = [];
+  for (const a of actors) {
+    for (const kw of kwList) {
+      apifyRuns.push(
+        fetchApifyActor(a.id, { ...baseBody, keyword: kw }, token)
+          .then(items => items.map(it => {
+            const j = (typeof mapApifyItem === "function" ? mapApifyItem(it, a.label) : null) || normalizeFeedJobV22(it, a.label);
+            if (j) { j.region = "japan"; if (!j.workType || j.workType === "part") j.workType = workType === "full" ? "unknown" : (j.workType || "part"); }
+            return j;
+          }))
+          .catch(() => [])
+      );
+    }
+  }
+
+  // --- Connected ATS feeds + public remote feeds: parallel with Apify ---
+  const atsP = fetchAtsFeeds(atsSlugs && atsSlugs.length ? atsSlugs : defaultAtsSlugs()).catch(() => []);
+  const feedsP = (async () => {
+    const out = [];
+    try {
+      const [rem, jobicy] = await Promise.all([
+        jget("https://remotive.com/api/remote-jobs?search=" + encodeURIComponent(activeRole || ""), 9000),
+        jget("https://jobicy.com/api/v2/remote-jobs?count=50&geo=japan", 9000)
+      ]);
+      ((rem && rem.jobs) || []).forEach(j => out.push(normalizeFeedJobV22({ id: j.id, title: j.title, company: j.company_name, location: j.candidate_required_location || "Remote", url: j.url, description: j.description, workType: j.job_type }, "Remotive")));
+      ((jobicy && jobicy.jobs) || []).forEach(j => out.push(normalizeFeedJobV22({ id: j.id, title: j.jobTitle, company: j.companyName, location: j.jobGeo || "Remote", url: j.url, description: j.jobDescription, workType: Array.isArray(j.jobType) ? j.jobType.join(" ") : j.jobType }, "Jobicy")));
+    } catch (_) {}
+    return out.filter(Boolean);
+  })();
+
+  const [apifyBatches, atsJobs, feedJobs] = await Promise.all([Promise.all(apifyRuns), atsP, feedsP]);
+  const boardJobs = [];
+  apifyBatches.forEach(b => boardJobs.push(...b.filter(Boolean)));
+
+  // --- Qualify non-board jobs (Japan eligibility, soft role relevance, work type) ---
+  const qualify = (job, isRemoteFeed) => {
+    if (!job || !job.title) return null;
+    if (!passesWorkTypeFilter(job, workType)) return null;
+    let jp = true;
+    try { jp = typeof isJapanEligibleListing === "function" ? isJapanEligibleListing(job) : (typeof isJapanListing === "function" ? isJapanListing(job) : true); } catch (_) {}
+    job.region = jp ? "japan" : "overseas";
+    if (!jp && !wantsOverseas && !isRemoteFeed) return null; // ATS roles outside Japan are dropped
+    if (activeRole && workType !== "part" && !noResume && !serviceRole) {
+      try {
+        if (typeof jobMatchesSelectedRole === "function" && !jobMatchesSelectedRole(job, activeRole)) {
+          if (!domainsCompatible(roleDomain(activeRole), jobDomain(job))) return null;
+        }
+      } catch (_) {}
+    }
+    return job;
+  };
+
+  const all = [];
+  boardJobs.forEach(j => { if (passesWorkTypeFilter(j, workType)) all.push(j); });
+  atsJobs.forEach(j => { const q = qualify(j, false); if (q) all.push(q); });
+  const feedQ = feedJobs.map(j => qualify(j, true)).filter(Boolean);
+  // Remote feeds: Japan-eligible first; non-Japan remote roles only as a fallback so the screen is never empty
+  const feedJp = feedQ.filter(j => j.region === "japan");
+  const feedOther = feedQ.filter(j => j.region !== "japan");
+  all.push(...feedJp);
+  if (all.length < 15) all.push(...feedOther.slice(0, 15 - all.length));
+
+  all.forEach(j => v22ScoreFetchedJob(j, v22IsBoardSource(j.source) ? 12 : 0));
+  return dedupeAndRank(all);
+}
+
+/** Normalise a company name so "株式会社ABC", "ABC Co., Ltd." and "abc" count as one company. */
+function v22CompanyKey(name) {
+  return String(name || "").toLowerCase()
+    .replace(/株式会社|\(株\)|（株）|有限会社|合同会社/g, "")
+    .replace(/\b(co\.?,?\s*ltd\.?|inc\.?|k\.k\.?|llc|corp\.?|corporation|limited)\b/g, "")
+    .replace(/[\s,.\-_・]+/g, " ").trim();
+}
+
+/**
+ * DEDUPE:
+ *   1) remove exact (company+title+location) duplicates
+ *   2) cap at 2 roles per company
+ *   3) hard cap 120 items
+ */
+function dedupeAndRank(jobs) {
+  const valid = (jobs || []).filter(j => j && j.title && j.company);
+  const prio = src => {
+    const s = String(src || "");
+    if (/indeed/i.test(s)) return 1;
+    if (/バイトル|baitoru/i.test(s)) return 2;
+    if (/greenhouse|lever|ashby|smartrecruiters/i.test(s)) return 3;
+    if (/remotive|jobicy/i.test(s)) return 9;
+    return 5;
+  };
+  valid.sort((a, b) => (prio(a.source) - prio(b.source)) || ((b.matchScore || 0) - (a.matchScore || 0)));
+
+  const seenKey = new Set();
+  const exact = [];
+  for (const j of valid) {
+    const key = `${v22CompanyKey(j.company) || j.company.toLowerCase()}|${j.title.toLowerCase().trim()}|${(j.location || "").toLowerCase().trim()}`;
+    if (seenKey.has(key)) continue;
+    seenKey.add(key);
+    exact.push(j);
+  }
+
+  const perCompany = {};
+  const result = [];
+  for (const j of exact) {
+    const c = v22CompanyKey(j.company) || j.company.toLowerCase();
+    perCompany[c] = (perCompany[c] || 0) + 1;
+    if (perCompany[c] <= 2) result.push(j);
+  }
+  return result.slice(0, 120);
+}
+
+/**
+ * Soft work-type filter: jobs with an unknown / empty work type are KEPT
+ * (fixes the empty part-time feed). Only explicitly mismatched jobs are dropped.
+ */
+function passesWorkTypeFilter(job, wanted) {
+  if (!wanted || wanted === "any") return true;
+  const jt = String((job && (job.workType || job.type)) || "").toLowerCase().trim();
+  if (!jt || jt === "unknown" || jt === "n/a") return true; // unknown type → keep
+  if (jt === "other") return wanted === "part";             // contract / intern: allowed for part-time seekers only
+  if (wanted === "part") return /part|バイト|パート|アルバイト|casual|hourly/.test(jt);
+  if (wanted === "full") return /full|正社員|fulltime|full-time|permanent/.test(jt);
+  return true;
+}
+
+/** Fetch + publish the real-jobs pool. Used by resume upload, no-resume fast path and the Refresh button. */
+let _v22LoadPromise = null;
+async function loadJobsAfterSetup(opts = {}) {
+  if (_v22LoadPromise) return _v22LoadPromise;
+  const navigate = opts.navigate !== false;
+  _v22LoadPromise = (async () => {
+    const o = STATE.onboarding || {};
+    let role = "";
+    try { role = (typeof getActiveRole === "function" && getActiveRole()) || ""; } catch (_) {}
+    if (!role || role === "jobs in Japan") role = (o.desiredRoles && o.desiredRoles[0]) || o.desiredRole || "";
+    const wts = Array.isArray(o.workTypes) ? o.workTypes : [];
+    let workType = wts.length === 1 ? wts[0] : (o.workType && o.workType !== "any" ? o.workType : "any");
+    try { if (workType === "any" && typeof v22tf === "function" && v22tf().type === "part") workType = "part"; } catch (_) {}
+    if (workType !== "part" && workType !== "full") workType = "any";
+    const location = ((typeof selectedLocations === "function" ? selectedLocations() : []).find(l => l && !/^(any|overseas)$/i.test(l))) || o.location || "";
+
+    STATE._liveBusy = true;
+    if (navigate) { STATE.view = "jobs"; STATE._jobsSection = "apply"; }
+    render();
+    say(tx("Fetching real Japan openings…", "日本の求人を取得中…"), 0);
+
+    let jobs = [];
+    try {
+      jobs = await fetchRealJapanJobs({ role, workType, location, atsSlugs: STATE.atsSlugs || defaultAtsSlugs() });
+      if (!jobs.length && typeof recommendLiveOpenings === "function") {
+        try { jobs = (await recommendLiveOpenings()) || []; } catch (_) {}
+      }
+    } catch (e) {
+      console.warn("loadJobsAfterSetup", e);
+    }
+
+    STATE._lastLiveOpenings = jobs;
+    STATE._lastLiveOpeningsAt = Date.now();
+    STATE._apifyJobs = jobs.filter(j => v22IsBoardSource(j.source));
+    STATE._liveBusy = false;
+    persist();
+
+    if (navigate) { STATE.view = "jobs"; STATE._jobsSection = "apply"; }
+    render();
+
+    if (!jobs.length) {
+      say(tx("No live openings right now — showing board search links instead.",
+             "現在ライブ求人がありません — 検索リンクを表示します。"), 0);
+    } else {
+      say(tx(`${jobs.length} live openings loaded.`,
+             `${jobs.length}件のライブ求人を読み込みました。`), 1);
+    }
+    return jobs;
+  })();
+  try { return await _v22LoadPromise; }
+  finally { _v22LoadPromise = null; STATE._liveBusy = false; }
+}
+
+/** ATS slug list: the spec's seed list plus every board the app already tracks. */
+function defaultAtsSlugs() {
+  const list = [
+    { ats: "greenhouse", slug: "rakuten" },
+    { ats: "greenhouse", slug: "mercari" },
+    { ats: "greenhouse", slug: "smartnews" },
+    { ats: "lever",      slug: "line" },
+    { ats: "lever",      slug: "indeed" },
+    { ats: "ashby",      slug: "notion" }
+  ];
+  try { (V20_GH_BOARDS || []).forEach(s => list.push({ ats: "greenhouse", slug: s })); } catch (_) {}
+  try { (V20_LEVER || []).forEach(s => list.push({ ats: "lever", slug: s })); } catch (_) {}
+  try { (V20_ASHBY || []).forEach(s => list.push({ ats: "ashby", slug: s })); } catch (_) {}
+  try { (V20_SMARTREC || []).forEach(s => list.push({ ats: "smartrecruiters", slug: s })); } catch (_) {}
+  const seen = new Set();
+  return list.filter(x => { const k = x.ats + ":" + x.slug; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+function escapeHtml(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function escapeAttr(s) { return escapeHtml(s); }
+
+/** Live openings block: header "N jobs · M companies" + the full deduped pool (no cap below 120). */
+function renderLiveOpenings(list) {
+  const jobs = Array.isArray(list) ? list : (STATE._lastLiveOpenings || []);
+  const companies = [...new Set(jobs.map(j => v22CompanyKey(j.company) || String(j.company || "").toLowerCase()))];
+  return `
+    <div class="rec-tier-head" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:2px 0 6px">
+      <span style="font-size:14px;font-weight:800">🎯 ${tx("Live openings", "ライブ求人")}</span>
+      <span class="muted sub">${jobs.length} ${tx("jobs", "件")} · ${companies.length} ${tx("companies", "社")}</span>
+    </div>
+    ${jobs.map(renderOpeningCard).join("")}`;
+}
+
 function buildTargetDNA(ana) {
   const o = STATE.onboarding || {};
   const role = (o.desiredRole || "").trim() || "Target Role";
@@ -1520,7 +1891,7 @@ function runAnalysis(text, goWizard) {
   STATE._jobsSection = "apply";
   STATE._showResumeResults = true;
   STATE._jobRole = null;
-  setTimeout(() => { try { if (typeof refreshLiveOpeningsV20 === "function") refreshLiveOpeningsV20(); else searchLiveJobs(); } catch (_) {} }, 300);
+  setTimeout(() => { try { loadJobsAfterSetup({ navigate: goWizard !== "force-wizard" }); } catch (_) {} }, 300);
   if (goWizard === "force-wizard") {
     STATE.onboarding.step = 2;
     STATE.onboarding.wizardStep = 1;
@@ -1577,12 +1948,7 @@ function finalizeWizard() {
   say(t("analysis_done"), 1);
   render();
   // Auto-fetch real openings (ATS feeds) + broader live search
-  setTimeout(() => {
-    try {
-      if (typeof refreshLiveOpeningsV20 === "function") refreshLiveOpeningsV20();
-      else if (typeof searchLiveJobs === "function") searchLiveJobs();
-    } catch (_) {}
-  }, 250);
+  setTimeout(() => { try { loadJobsAfterSetup({ navigate: true }); } catch (_) {} }, 250);
 }
 // FindJob Now V7.2 — Japan-focused job discovery + company directory + multi-role + richer live matches
 
@@ -1655,8 +2021,8 @@ function workTypeAllowed(job) {
   if (!w.length || w.length >= 2) return true;
   const t = job.workType || "unknown";
   // Part preference: keep explicit part + unknown (many ATS posts omit type). Full posts still allowed so recommendations are not empty.
-  if (w[0] === "part") return t === "part" || t === "unknown" || t === "other";
-  return t === "full" || t === "unknown";                  // full time: stated or not stated
+  // V22.3.0: unified soft filter (unknown work type is always kept)
+  return passesWorkTypeFilter(job, w[0] === "part" ? "part" : "full");
 }
 function workTypeJobLabel(t) {
   if (t === "part") return tx("Work type: Part-time (stated)", "勤務形態：パート・アルバイト（記載あり）");
@@ -3118,9 +3484,8 @@ function renderApplySection() {
   ${v22FilterBar()}
   ${v22PartTimeBlock()}
   <div style="margin-top:12px">
-    <div style="font-size:14px;font-weight:800">🎯 ${tx("A1 · Best-fit openings (top 25)", "A1 · おすすめ求人（上位25件）")}</div>
-    ${STATE._liveBusy ? `<p class="sub">${tx("Fetching public ATS feeds…", "公開ATSフィードを取得中…")}</p>` : ""}
-    ${openings.length ? openings.map(renderOpeningCard).join("") : openingsAll.length ? `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No opening matches the current filters — change the chips above.", "現在の条件に合う求人がありません。上のチップを変更してください。")}</p></div>` : `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0 0 8px">${tx("Loading recommendations… or tap Refresh. Public feeds cover part of the market — Japanese boards below help for part-time and local roles.", "おすすめを読み込み中…または「更新」をタップ。公開フィードは市場の一部です。パート・地元求人は下の日本語サイトが有効です。")}</p>
+    ${STATE._liveBusy ? `<p class="sub">${tx("Fetching real Japan openings (job boards + ATS + remote feeds)…", "日本の求人を取得中（求人サイト＋ATS＋リモートフィード）…")}</p>` : ""}
+    ${openings.length ? renderLiveOpenings(openings) : openingsAll.length ? `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No opening matches the current filters — change the chips above.", "現在の条件に合う求人がありません。上のチップを変更してください。")}</p></div>` : `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0 0 8px">${tx("Loading recommendations… or tap Refresh. Public feeds cover part of the market — Japanese boards below help for part-time and local roles.", "おすすめを読み込み中…または「更新」をタップ。公開フィードは市場の一部です。パート・地元求人は下の日本語サイトが有効です。")}</p>
       <button type="button" class="btn primary sm" id="btnSearchJobsEmpty" ${STATE._liveBusy ? "disabled" : ""}>🔄 ${tx("Fetch real openings now", "実際の求人を取得")}</button>
     </div>`}
   </div>
@@ -3184,6 +3549,11 @@ function renderJobs() {
 }
 
 async function refreshLiveOpeningsV20() {
+  // V22.3.0: delegate to the new real-Japan-jobs pipeline (no forced navigation on manual refresh)
+  return loadJobsAfterSetup({ navigate: false });
+}
+/** Legacy (v22.2.x) refresh, kept for reference / emergency fallback. */
+async function refreshLiveOpeningsLegacyV22() {
   if (STATE._liveBusy) return;
   STATE._liveBusy = true;
   render();
@@ -3386,7 +3756,7 @@ function wireJobs() {
   $("btnSearchJobsEmpty")?.addEventListener("click", doRefresh);
   // Auto-recommend when opening Find Jobs with empty / stale list
   const stale = !STATE._lastLiveOpeningsAt || (Date.now() - STATE._lastLiveOpeningsAt > 10 * 60 * 1000);
-  if ((!STATE._lastLiveOpenings || !STATE._lastLiveOpenings.length || stale) && !STATE._liveBusy) {
+  if (stale && !STATE._liveBusy) { // V22.3.0: stale/never-fetched only (an empty-but-fresh result must not loop)
     setTimeout(doRefresh, 200);
   }
   if (typeof wireV20ApplyCards === "function") wireV20ApplyCards();
@@ -6434,7 +6804,7 @@ function v22AreaObj() { const a = v22tf().area; return a ? TOKYO_AREAS.find(x =>
 function v22TypeOk(j) {
   const tf = v22tf(), ty = v22JobType(j);
   if (tf.type === "full" && ty !== "full") return false;
-  if (tf.type === "part" && ty !== "part") return false;
+  if (tf.type === "part" && ty !== "part" && !passesWorkTypeFilter(j, "part")) return false; // V22.3.0: keep unknown-type jobs
   if (tf.type === "remote" && !j.remote) return false;
   if (tf.type === "visa" && (j.visaStatus || (j.visa ? "yes" : "unknown")) !== "yes") return false;
   const ar = v22AreaObj();
@@ -6800,19 +7170,9 @@ function wireV22() {
     render();
     window.scrollTo(0, 0);
     try {
-      const role = v22FpRole(f);
-      const gen = generateJpKeywords(role.label, f.work === "part" ? "part" : "full", f.loc === "Any" ? "Tokyo" : f.loc);
-      // Real JP part-time jobs via Apify when token present
-      if (f.work === "part" && typeof fetchApifyPartTimeJobs === "function") {
-        try {
-          STATE._apifyJobs = await fetchApifyPartTimeJobs(gen.keywords[0] || gen.primary, gen.locJp);
-        } catch (_) { STATE._apifyJobs = []; }
-      }
-      // Always also pull public feeds + merge (company-unique, max 25)
-      if (typeof refreshLiveOpeningsV20 === "function") {
-        STATE._liveBusy = false; // allow refresh to run
-        await refreshLiveOpeningsV20();
-      }
+      // V22.3.0: same real-jobs pipeline as the resume flow (Apify + ATS + Remotive/Jobicy), then land on Jobs → Apply
+      STATE._liveBusy = false; // loadJobsAfterSetup manages the busy flag itself
+      await loadJobsAfterSetup({ navigate: true });
     } catch (_) {
       STATE._apifyJobs = STATE._apifyJobs || [];
     } finally {
@@ -6833,9 +7193,6 @@ function wireV22() {
         STATE._lastLiveOpenings = list;
         STATE._lastLiveOpeningsAt = Date.now();
       }
-      if (STATE._lastLiveOpenings && STATE._lastLiveOpenings.length) {
-        say(tx(`${STATE._lastLiveOpenings.length} best-fit openings ready`, `おすすめ求人 ${STATE._lastLiveOpenings.length}件`), 1);
-      }
       render();
     }
   });
@@ -6850,11 +7207,7 @@ function wireV22() {
     STATE._apifyBusy = true;
     render();
     try {
-      const role = v22FpRole(f);
-      const gen = generateJpKeywords(role.label, f.work === "part" ? "part" : "full", f.loc === "Any" ? "Tokyo" : f.loc);
-      if (f.work === "part" && typeof fetchApifyPartTimeJobs === "function") {
-        STATE._apifyJobs = await fetchApifyPartTimeJobs(gen.keywords[0] || gen.primary, gen.locJp);
-      }
+      // V22.3.0: refresh already runs Apify (Indeed JP + Baitoru) in parallel — no separate pre-fetch (avoids double Apify usage)
       STATE._apifyBusy = false;
       if (typeof refreshLiveOpeningsV20 === "function") await refreshLiveOpeningsV20();
       else if (STATE._apifyJobs && STATE._apifyJobs.length) {

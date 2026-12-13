@@ -1,10 +1,12 @@
-# FindJob Now PWA V22.2.3
+# FindJob Now PWA V22.3.0
 
 ## Highlights
-- Up to **25** best-fit openings, **one company each**
+- **Find Jobs** shows up to **120** real Japan-market openings (Apify + ATS + Remotive/Jobicy)
+- **Company dedupe**: each company appears at most twice; exact (company + title + location) duplicates are removed
+- **Resume upload** and **no-resume** both auto-fetch and land on Jobs → Apply
+- Header shows "N jobs · M companies"
 - No-resume part-time: real jobs first (Apify + feeds), search links second
-- Auto “N best-fit openings ready” after search
 
 ## Deploy
-Hard-refresh for service worker `fj-v22.2.3`.
-Set Apify token under Tools for Japanese part-time listings (Baitoru / Indeed JP).
+Hard-refresh for `fj-v22.3.0`.
+Set Apify token under Tools for Japanese part-time listings (Baitoru / Indeed JP). Without a token the list is still filled from ATS + Remotive + Jobicy.
