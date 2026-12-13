@@ -1,3 +1,4 @@
+// FindJob Now V22.1.0 — Apify Baitoru + Indeed JP real part-time jobs, Japanese keyword mapping, settings token, results order (live first / search fallback).
 // FindJob Now V22.0.0 — Role→industry suggestions, part-time/hourly cards & filters, no-resume fast path, shift jobs tracker column, trial-shift checklist.
 // FindJob Now V21.1.0 — Auto-created, editable Default Application Note reused for every job ({{role}}/{{company}} placeholders); readiness note credit fixed.
 // FindJob Now V21.0.1 — Fix const-TDZ crash in buildJobRecommendations, keep senior Current Identity, Arabic pack embassy queries, jump-to-note button.
@@ -11,7 +12,7 @@
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "22.0.0";
+const APP_VERSION = "22.1.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -4014,13 +4015,14 @@ function renderExtraBoards(role) {
   const part = (o.workTypes || []).includes("part");
   const overseas = selectedLocations().includes("Overseas");
   if (!part && !overseas) return "";
-  const q = encodeURIComponent(role || "jobs");
+  const jp = roleToJapanese(role) || role || "jobs";
+  const q = encodeURIComponent(jp);
   const chip = (name, href) => `<a class="chip" href="${esc(safeUrl(href))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">${esc(name)}</a>`;
   let html = "";
   if (part) {
     html += `<div class="card accent" style="margin-bottom:12px"><div style="font-size:13px;font-weight:700">🕒 ${tx("Part-time job sites (Japan)", "パート・アルバイト求人サイト（日本）")}</div>
     <p class="sub" style="margin:2px 0 6px">${tx("Most part-time jobs are not in public feeds. These sites list them. Check each listing yourself.", "パート・アルバイト求人は公開フィードにほとんどありません。以下のサイトで探せます。各求人はご自身で確認してください。")}</p>
-    <div class="chip-row">${chip("Indeed Japan", "https://jp.indeed.com/jobs?q=" + q + "+%E3%82%A2%E3%83%AB%E3%83%90%E3%82%A4%E3%83%88")}${chip("GaijinPot", "https://jobs.gaijinpot.com/en/job?keywords=" + q + "+part+time")}${chip("Hello Work (official)", "https://www.hellowork.mhlw.go.jp/")}${chip("Baitoru", "https://www.baitoru.com/")}${chip("Townwork", "https://townwork.net/")}${chip("Mynavi Baito", "https://baito.mynavi.jp/")}${chip("Timee", "https://timee.co.jp/")}</div></div>`;
+    <div class="chip-row">${chip("Indeed Japan", "https://jp.indeed.com/jobs?q=" + q + "+%E3%82%A2%E3%83%AB%E3%83%90%E3%82%A4%E3%83%88")}${chip("GaijinPot", "https://jobs.gaijinpot.com/en/job?keywords=" + q)}${chip("Hello Work (official)", "https://www.hellowork.mhlw.go.jp/")}${chip("Baitoru", "https://www.baitoru.com/")}${chip("Townwork", "https://townwork.net/")}${chip("Mynavi Baito", "https://baito.mynavi.jp/")}${chip("Timee", "https://timee.co.jp/")}</div></div>`;
   }
   if (overseas) {
     html += `<div class="card accent" style="margin-bottom:12px"><div style="font-size:13px;font-weight:700">🌏 ${tx("Overseas job search", "海外の求人検索")}</div>
@@ -4092,12 +4094,14 @@ function renderMatchesTab() {
 
 /* ---------- Boards tab ---------- */
 function renderBoardsTab() {
-  const role = encodeURIComponent(getActiveRole());
+  const active = getActiveRole();
+  const role = encodeURIComponent(roleToJapanese(active) || active);
   const search = JAPAN_BOARDS.filter(b => b.q && !b.linkOnly), links = JAPAN_BOARDS.filter(b => b.linkOnly);
   return `
   <div class="card">
     <div style="font-size:13px;font-weight:700;margin-bottom:4px">${tx("Japan job boards — search your role", "日本の求人ボード — 職種で検索")}</div>
     ${renderRolePicker(false)}
+    <p class="sub" style="margin:0 0 6px;font-size:11px">${tx("Search uses Japanese keywords when available.", "可能な場合は日本語キーワードで検索します。")} <strong>${esc(roleToJapanese(active) || active)}</strong></p>
     <div class="chip-row" style="flex-wrap:wrap;gap:8px">
       ${search.map(b => `<a class="chip" href="${esc(safeUrl(b.q + role))}" target="_blank" rel="noopener" style="text-decoration:none;min-width:120px;justify-content:center">${esc(b.name)}</a>`).join("")}
     </div>
@@ -4879,6 +4883,7 @@ function renderTools() {
     <button type="button" class="tool-card" data-tool="jpresume"><span class="icon">📝</span><span class="label">${t("jp_resume")}</span></button>
     <button type="button" class="tool-card" data-tool="jlpt"><span class="icon">📚</span><span class="label">${t("jlpt_resources")}</span></button>
     <button type="button" class="tool-card" data-tool="areas"><span class="icon">🗺</span><span class="label">${t("tokyo_areas")}</span></button>
+    <button type="button" class="tool-card" data-tool="apify"><span class="icon">⚙</span><span class="label">${tx("Apify settings", "Apify設定")}</span></button>
   </div>
   <div id="toolPanel" class="tool-panel ${tool ? "" : "hidden"}"></div>
   ${renderTierNote()}
@@ -4920,7 +4925,27 @@ function renderToolPanel(tool) {
   if (tool === "jpresume") return renderJpResume();
   if (tool === "jlpt") return renderJlpt();
   if (tool === "areas") return renderTokyoAreas();
+  if (tool === "apify") return renderApifySettings();
   return "";
+}
+function renderApifySettings() {
+  const token = getApifyToken();
+  const masked = token ? (token.slice(0, 6) + "…" + token.slice(-4)) : "";
+  return `
+  <h3>⚙ ${tx("Apify settings", "Apify設定")}</h3>
+  <p class="sub">${tx("Optional. Your personal Apify API token lets the app fetch real Japanese part-time listings (Baitoru / Indeed JP). Stored only in this browser — never sent to our servers.", "任意。個人のApify APIトークンを設定すると、実際の日本語パート求人（バイトル / Indeed JP）を取得できます。このブラウザのみに保存され、当方サーバーには送信されません。")}</p>
+  <div class="card" style="margin:10px 0;padding:12px">
+    <label class="sub" style="display:block;margin-bottom:6px">${tx("Apify API token", "Apify APIトークン")}</label>
+    <input type="password" class="input" id="apifyTokenInput" value="${esc(token)}" placeholder="apify_api_…" autocomplete="off" style="width:100%">
+    ${token ? `<p class="sub" style="margin:6px 0 0;font-size:11px">${tx("Saved", "保存済み")}: ${esc(masked)}</p>` : ""}
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <button type="button" class="btn primary sm" id="apifyTokenSave">${tx("Save token", "トークンを保存")}</button>
+      <button type="button" class="btn ghost sm" id="apifyTokenClear">${tx("Clear", "削除")}</button>
+    </div>
+    <p class="sub" style="margin:10px 0 0;font-size:11px">🔒 ${tx("Privacy: token stays on this device (localStorage key fj_apify_token). The app only calls api.apify.com with your token when you search part-time jobs.", "プライバシー：トークンはこの端末（localStorageキー fj_apify_token）にのみ保存。パート検索時のみ api.apify.com に送信されます。")}</p>
+  </div>
+  <p class="sub" style="font-size:12px">${tx("Get a free token at", "無料トークンの取得先")}: <a href="https://console.apify.com/account/integrations" target="_blank" rel="noopener">console.apify.com</a></p>
+  `;
 }
 
 function renderMasterProfile() {
@@ -5064,6 +5089,21 @@ function wireToolPanel(tool) {
     $("copyFollowUp")?.addEventListener("click", () => {
       const text = $("fuTemplate")?.textContent || "";
       navigator.clipboard?.writeText(text).then(() => say(tx("Copied", "コピーしました"), 1)).catch(() => say(tx("Copy failed", "コピー失敗"), 0));
+    });
+  }
+  if (tool === "apify") {
+    $("apifyTokenSave")?.addEventListener("click", () => {
+      const v = ($("apifyTokenInput")?.value || "").trim();
+      setApifyToken(v);
+      say(v ? tx("Apify token saved on this device", "Apifyトークンをこの端末に保存しました") : tx("Token cleared", "トークンを削除しました"), 1);
+      const p = $("toolPanel");
+      if (p) { p.innerHTML = renderApifySettings(); wireToolPanel("apify"); }
+    });
+    $("apifyTokenClear")?.addEventListener("click", () => {
+      setApifyToken("");
+      say(tx("Token cleared", "トークンを削除しました"), 1);
+      const p = $("toolPanel");
+      if (p) { p.innerHTML = renderApifySettings(); wireToolPanel("apify"); }
     });
   }
 }
@@ -5709,6 +5749,155 @@ async function extractPdfText(file) {
   return text.trim();
 }
 
+/* ========== V22.1.0 — Apify real part-time jobs + Japanese keyword mapping ========== */
+const ROLE_TO_JP = {
+  "Restaurant / Café": "レストラン ホール アルバイト",
+  "Restaurant Staff": "レストラン ホール アルバイト",
+  "Retail / Convenience": "コンビニ スタッフ",
+  "Retail Staff": "コンビニ スタッフ",
+  "Hotel / Front desk": "ホテル フロント",
+  "Hotel Staff": "ホテル フロント",
+  "Travel / Tour": "旅行 観光 スタッフ",
+  "Tour Guide": "旅行 観光 スタッフ",
+  "Warehouse / Logistics": "倉庫 軽作業",
+  "Warehouse Staff": "倉庫 軽作業",
+  "Cleaning / Facility": "清掃 スタッフ",
+  "Cleaning": "清掃 スタッフ",
+  "Cleaner": "清掃 スタッフ",
+  "English teacher": "英会話 講師",
+  "English Teacher": "英会話 講師",
+  "Office / IT": "事務 アルバイト",
+  "Administrative Assistant": "事務 アルバイト",
+  "Caregiver": "介護 スタッフ",
+  "Software Engineer": "エンジニア"
+};
+function roleToJapanese(role) {
+  if (!role) return "";
+  const s = String(role).trim();
+  if (ROLE_TO_JP[s]) return ROLE_TO_JP[s];
+  // fuzzy: match by key contains or value
+  for (const [en, jp] of Object.entries(ROLE_TO_JP)) {
+    if (s.toLowerCase().includes(en.toLowerCase().split("/")[0].trim()) || en.toLowerCase().includes(s.toLowerCase())) return jp;
+  }
+  // fall back to V22_PRESETS kwjp when possible
+  const pid = typeof v22PresetIdFor === "function" ? v22PresetIdFor(s) : "";
+  if (pid && V22_PRESETS[pid] && V22_PRESETS[pid].kwjp) return V22_PRESETS[pid].kwjp;
+  return s;
+}
+function getApifyToken() {
+  try { return (localStorage.getItem("fj_apify_token") || "").trim(); } catch { return ""; }
+}
+function setApifyToken(t) {
+  try {
+    const v = String(t || "").trim();
+    if (v) localStorage.setItem("fj_apify_token", v);
+    else localStorage.removeItem("fj_apify_token");
+  } catch {}
+}
+function mapApifyItem(item, sourceLabel) {
+  if (!item) return null;
+  const applyUrl = item.applyUrl || item.url || item.jobUrl || item.link || item.detailUrl || "";
+  if (!applyUrl) return null;
+  const wageRaw = item.hourlyWage ?? item.wage ?? item.salary ?? item.pay ?? item.hourly ?? null;
+  let hourlyWage = 0, wageMax = 0;
+  if (typeof wageRaw === "number") hourlyWage = wageRaw;
+  else if (typeof wageRaw === "string") {
+    const nums = wageRaw.replace(/,/g, "").match(/\d{3,5}/g);
+    if (nums && nums.length) { hourlyWage = parseInt(nums[0], 10); if (nums[1]) wageMax = parseInt(nums[1], 10); }
+  } else if (item.wageMin || item.minWage) {
+    hourlyWage = Number(item.wageMin || item.minWage) || 0;
+    wageMax = Number(item.wageMax || item.maxWage) || 0;
+  }
+  const id = "apify-" + (item.id || item.jobId || applyUrl).toString().replace(/\W+/g, "").slice(0, 40);
+  return {
+    id,
+    title: item.title || item.jobTitle || item.name || tx("Part-time role", "アルバイト"),
+    company: item.company || item.companyName || item.employer || "",
+    hourlyWage,
+    wageMax: wageMax || hourlyWage,
+    wageSource: hourlyWage ? "feed" : "typical",
+    location: item.location || item.area || item.address || item.city || "",
+    nearestStation: item.station || item.nearestStation || "",
+    applyUrl,
+    url: applyUrl,
+    source: sourceLabel || "バイトル/Indeedより取得",
+    type: "part",
+    workType: "part",
+    roles: [],
+    isTemplate: false,
+    daysPerWeek: item.daysPerWeek || item.days || "",
+    shift: item.shift || item.shifts || "",
+    conditions: Array.isArray(item.conditions) ? item.conditions : [],
+    languageFit: item.languageFit || "bilingual",
+    urgency: item.urgency || ""
+  };
+}
+async function fetchBaitoruJobs(keywordJp, locationJp) {
+  const token = getApifyToken();
+  if (!token) return [];
+  const body = {
+    keyword: keywordJp || "",
+    location: locationJp || "東京",
+    country: "JP",
+    jobType: "part-time",
+    maxItems: 20,
+    sortBy: "date"
+  };
+  try {
+    const r = await fetch(
+      "https://api.apify.com/v2/acts/scrapeai~baitoru-jobs-scraper/run-sync-get-dataset-items?token=" + encodeURIComponent(token),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    );
+    if (!r.ok) return [];
+    const data = await r.json();
+    const arr = Array.isArray(data) ? data : (data.items || data.results || []);
+    return arr.map(it => mapApifyItem(it, "バイトル")).filter(Boolean);
+  } catch (e) {
+    console.warn("fetchBaitoruJobs", e);
+    return [];
+  }
+}
+async function fetchIndeedJpJobs(keywordJp, locationJp) {
+  const token = getApifyToken();
+  if (!token) return [];
+  const body = {
+    keyword: keywordJp || "",
+    location: locationJp || "東京",
+    country: "JP",
+    jobType: "part-time",
+    maxItems: 15,
+    sortBy: "date"
+  };
+  try {
+    const r = await fetch(
+      "https://api.apify.com/v2/acts/cloud9_ai~japan-jobs-scraper/run-sync-get-dataset-items?token=" + encodeURIComponent(token),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    );
+    if (!r.ok) return [];
+    const data = await r.json();
+    const arr = Array.isArray(data) ? data : (data.items || data.results || []);
+    return arr.map(it => mapApifyItem(it, "Indeed JP")).filter(Boolean);
+  } catch (e) {
+    console.warn("fetchIndeedJpJobs", e);
+    return [];
+  }
+}
+async function fetchApifyPartTimeJobs(keywordJp, locationJp) {
+  const [a, b] = await Promise.all([
+    fetchBaitoruJobs(keywordJp, locationJp),
+    fetchIndeedJpJobs(keywordJp, locationJp)
+  ]);
+  const seen = new Set();
+  const out = [];
+  for (const j of [...a, ...b]) {
+    const key = (j.applyUrl || j.url || "").split("?")[0];
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(j);
+  }
+  return out;
+}
+
 /* ========== V22.0.0 — Role→Industry, Part-time/hourly, No-resume fast path, UX polish ========== */
 const ROLE_INDUSTRY_MAP = [
   { re: /restaurant|caf[eé]|coffee|barista|kitchen|chef|\bcook\b|waiter|waitress|\bserver\b|food|izakaya|bakery|飲食|レストラン|カフェ|居酒屋|キッチン|ホールスタッフ/i, ind: ["Food & Beverage", "Hospitality"] },
@@ -5852,14 +6041,20 @@ function v22City() {
 }
 function v22CityJp(city) { return ({ Tokyo: "東京", Osaka: "大阪", Nagoya: "名古屋", Fukuoka: "福岡" })[city] || city; }
 function v22BoardLinks(kw, kwjp, city, part) {
-  const q = encodeURIComponent(kw || "jobs"), qp = encodeURIComponent((kw || "jobs") + (part ? " part time" : ""));
-  const jq = encodeURIComponent((kwjp || kw || "") + (part ? " アルバイト" : "")), c = encodeURIComponent(city + ", Japan"), cj = encodeURIComponent(v22CityJp(city));
+  // Prefer Japanese keywords for JP boards (mandatory mapping via roleToJapanese upstream)
+  const jpBase = (kwjp || (typeof roleToJapanese === "function" ? roleToJapanese(kw) : "") || kw || "").trim();
+  const enBase = (kw || "").trim();
+  const q = encodeURIComponent(enBase || "jobs");
+  const qp = encodeURIComponent((enBase || "jobs") + (part ? " part time" : ""));
+  const jq = encodeURIComponent(jpBase + (part ? (jpBase.includes("アルバイト") ? "" : " アルバイト") : ""));
+  const c = encodeURIComponent((city || "Tokyo") + ", Japan");
+  const cj = encodeURIComponent(v22CityJp(city || "Tokyo"));
   return [
-    { id: "gaijinpot", name: "GaijinPot", url: "https://jobs.gaijinpot.com/en/job?keywords=" + qp + "+" + encodeURIComponent(city) },
-    { id: "careercross", name: "CareerCross", url: "https://www.careercross.com/en/job-search?keywords=" + q + "+" + encodeURIComponent(city) },
-    { id: "daijob", name: "Daijob", url: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=" + q + "+" + encodeURIComponent(city) },
-    { id: "jobsinjapan", name: "Jobs in Japan", url: "https://jobsinjapan.com/?s=" + q + "+" + encodeURIComponent(city) },
-    { id: "linkedin", name: "LinkedIn JP", url: "https://www.linkedin.com/jobs/search/?keywords=" + qp + "&location=" + c },
+    { id: "gaijinpot", name: "GaijinPot", url: "https://jobs.gaijinpot.com/en/job?keywords=" + encodeURIComponent(jpBase || enBase) + "+" + encodeURIComponent(city || "Tokyo") },
+    { id: "careercross", name: "CareerCross", url: "https://www.careercross.com/en/job-search?keywords=" + encodeURIComponent(jpBase || enBase) + "+" + encodeURIComponent(city || "Tokyo") },
+    { id: "daijob", name: "Daijob", url: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=" + encodeURIComponent(jpBase || enBase) + "+" + encodeURIComponent(city || "Tokyo") },
+    { id: "jobsinjapan", name: "Jobs in Japan", url: "https://jobsinjapan.com/?s=" + encodeURIComponent(jpBase || enBase) + "+" + encodeURIComponent(city || "Tokyo") },
+    { id: "linkedin", name: "LinkedIn JP", url: "https://www.linkedin.com/jobs/search/?keywords=" + encodeURIComponent(jpBase || qp) + "&location=" + c },
     { id: "indeed", name: "Indeed JP", url: "https://jp.indeed.com/jobs?q=" + jq + "&l=" + cj }
   ];
 }
@@ -6046,20 +6241,48 @@ function renderFastPath() {
 }
 function v22FpResults() {
   const fp = v22Fp(), r = v22FpRole(fp), city = fp.loc === "Any" ? "Tokyo" : fp.loc, part = fp.work === "part";
-  const live = (STATE.jobs || []).filter(j => j && j.source !== "Seed" && !j.isTemplate && r.match.test(`${j.title || ""} ${String(j.description || "").slice(0, 300)}`) && (part ? v22JobType(j) === "part" : true)).slice(0, 5);
-  const boards = v22BoardLinks(r.kw, r.kwjp, city, part);
-  boards.forEach(b => { V22_PT_CACHE["fp-board-" + b.id] = { id: "fp-board-" + b.id, title: r.label, company: b.name, source: "Search link", url: b.url, location: tx(city, v22CityJp(city)), type: part ? "part" : "full", workType: part ? "part" : "unknown", roles: [] }; });
+  const kwJp = roleToJapanese(r.label) || r.kwjp || r.kw || r.label;
+  const locJp = v22CityJp(city);
+  const boards = v22BoardLinks(r.kw, kwJp, city, part);
+  boards.forEach(b => { V22_PT_CACHE["fp-board-" + b.id] = { id: "fp-board-" + b.id, title: r.label, company: b.name, source: "Search link", url: b.url, location: tx(city, locJp), type: part ? "part" : "full", workType: part ? "part" : "unknown", roles: [] }; });
   const tpl = part ? v22TemplateJob(r.pid, r.label, city) : null;
+  const apifyJobs = (STATE._apifyJobs || []).slice(0, 20);
+  apifyJobs.forEach(j => { V22_PT_CACHE[j.id] = j; });
+  const token = getApifyToken();
+  const loading = !!STATE._apifyBusy;
+  const feedLive = (STATE.jobs || []).filter(j => j && j.source !== "Seed" && !j.isTemplate && r.match.test(`${j.title || ""} ${String(j.description || "").slice(0, 300)}`) && (part ? v22JobType(j) === "part" : true)).slice(0, 5);
+
+  let realBlock = "";
+  if (part) {
+    if (loading) {
+      realBlock = `<div class="card" style="padding:16px;text-align:center"><div class="sub">⏳ ${tx("Loading real Japanese part-time jobs…", "実際の日本語パート求人を読み込み中…")}</div></div>`;
+    } else if (!token) {
+      realBlock = `<div class="card" style="padding:12px;border:1px dashed rgba(212,179,106,.45)">
+        <p class="sub" style="margin:0 0 8px">${tx("Set an Apify token to show real job postings (Baitoru / Indeed JP).", "Apifyトークンを設定すると実際の求人が表示されます")}</p>
+        <button type="button" class="btn secondary sm" data-open-apify-settings="1">⚙ ${tx("Open settings", "設定を開く")}</button>
+        <p class="sub" style="margin:8px 0 0;font-size:11px">${tx("Token is stored only on this device and never sent to our server.", "トークンはこの端末のみに保存され、当方サーバーには送信されません。")}</p>
+      </div>`;
+    } else if (apifyJobs.length) {
+      realBlock = apifyJobs.map(j => renderPartTimeCard(Object.assign({}, j, { wageSource: j.hourlyWage ? "feed" : "typical", source: j.source || "バイトル/Indeedより取得" }))).join("");
+    } else {
+      realBlock = `<p class="sub">${tx("No Apify listings returned for this search. Try another role or check the search links below.", "この条件のApify求人がありません。別の職種を試すか、下の検索リンクをご利用ください。")}</p>`;
+    }
+  }
+
   return `<h2>${tx("Your instant results", "すぐに使える結果")}</h2>
-    <p class="sub">${esc(r.label)} · ${esc(tx(city, v22CityJp(city)))} · ${part ? tx("Hourly / Part-time", "アルバイト") : tx("Full-time", "フルタイム")}</p>
+    <p class="sub">${esc(r.label)} · ${esc(tx(city, locJp))} · ${part ? tx("Hourly / Part-time", "アルバイト") : tx("Full-time", "フルタイム")}${part ? " · " + esc(kwJp) : ""}</p>
     ${v22FilterBar()}
-    <h3 class="v22-h">1 · ${tx("Live openings from connected feeds", "接続フィードの求人")}</h3>
-    ${live.length ? live.map(j => v22JobType(j) === "part" ? renderPartTimeCard(Object.assign({}, j, { wageSource: j.hourlyWage ? "feed" : "typical" })) : renderJobCard(j)).join("") : `<p class="sub">${tx("No live feed opening matched yet. Connected feeds cover only part of the Japan market — use the search cards below.", "接続フィードに該当がありません。フィードは日本市場の一部のみです。下の検索カードをお使いください。")}</p>`}
+    ${part ? `<h3 class="v22-h">1 · ${tx("Jobs you can apply to now", "今すぐ応募できる求人")}</h3>
+    <p class="sub" style="margin:0 0 8px;font-size:11px">${tx("From Baitoru / Indeed JP via Apify. Always verify on the listing page.", "バイトル/Indeedより取得。必ず求人ページで内容を確認してください。")}</p>
+    ${realBlock}
+    <button type="button" class="btn secondary sm" data-fp-apify="1" ${loading ? "disabled" : ""} style="margin-top:8px">🔄 ${tx("Refresh real jobs", "実際の求人を更新")}</button>` : ""}
+    <h3 class="v22-h">${part ? "2" : "1"} · ${tx("Live openings from connected feeds", "接続フィードの求人")}</h3>
+    ${feedLive.length ? feedLive.map(j => v22JobType(j) === "part" ? renderPartTimeCard(Object.assign({}, j, { wageSource: j.hourlyWage ? "feed" : "typical" })) : renderJobCard(j)).join("") : `<p class="sub">${tx("No live feed opening matched yet. Connected feeds cover only part of the Japan market — use the search cards below.", "接続フィードに該当がありません。フィードは日本市場の一部のみです。下の検索カードをお使いください。")}</p>`}
     <button type="button" class="btn secondary sm" data-fp-live="1" ${STATE._liveBusy ? "disabled" : ""}>🔄 ${tx("Check live feeds", "ライブフィードを確認")}</button>
-    <h3 class="v22-h">2 · ${tx("Search now on the 6 main boards", "主要6サイトで今すぐ検索")}</h3>
-    <div class="fp-boards">${boards.map(b => `<div class="card fp-board"><strong>${esc(b.name)}</strong><span class="sub" style="margin:0">${esc(r.label)} · ${esc(tx(city, v22CityJp(city)))}</span><button type="button" class="btn primary sm" data-fp-board="fp-board-${b.id}">🔎 ${tx("Search & prepare note", "検索＋応募文を準備")}</button></div>`).join("")}</div>
+    <h3 class="v22-h">${part ? "3" : "2"} · ${tx("Search more", "もっと探す")}</h3>
+    <div class="fp-boards">${boards.map(b => `<div class="card fp-board"><strong>${esc(b.name)}</strong><span class="sub" style="margin:0">${esc(kwJp || r.label)} · ${esc(tx(city, locJp))}</span><button type="button" class="btn primary sm" data-fp-board="fp-board-${b.id}">🔎 ${tx("Search & prepare note", "検索＋応募文を準備")}</button></div>`).join("")}</div>
     <p class="sub" style="font-size:11px">${tx("Search pages are not vacancy records. Always check the listing on the employer / board page.", "検索ページは求人情報ではありません。必ず求人ページで内容を確認してください。")}</p>
-    ${part ? `<h3 class="v22-h">3 · ${tx("Typical part-time conditions", "パートの一般的な条件（目安）")}</h3>${renderPartTimeCard(tpl)}` : ""}
+    ${part ? `<h3 class="v22-h">4 · ${tx("Typical part-time conditions", "パートの一般的な条件（目安）")}</h3>${renderPartTimeCard(tpl)}` : ""}
     <button type="button" class="btn secondary" id="fpFull" style="width:100%;margin-top:12px">${tx("Open the full app →", "アプリ全体を開く →")}</button>`;
 }
 
@@ -6138,12 +6361,53 @@ function wireV22() {
   $$("[data-fp-work]").forEach(b => b.addEventListener("click", () => { const f = v22Fp(); f.work = b.dataset.fpWork; f.step = 3; re(); }));
   $$("[data-fp-loc]").forEach(b => b.addEventListener("click", () => { v22Fp().loc = b.dataset.fpLoc; re(); }));
   $$("[data-fp-ja]").forEach(b => b.addEventListener("click", () => { v22Fp().ja = b.dataset.fpJa; re(); }));
-  $("fpShow")?.addEventListener("click", () => { const f = v22Fp(); if (!f.loc || !f.ja) return; f.step = 4; v22FpCommit(); ensureDefaultNote(); re(); window.scrollTo(0, 0); });
+  $("fpShow")?.addEventListener("click", async () => {
+    const f = v22Fp();
+    if (!f.loc || !f.ja) return;
+    f.step = 4;
+    v22FpCommit();
+    ensureDefaultNote();
+    // Kick off Apify fetch for part-time
+    if (f.work === "part") {
+      STATE._apifyBusy = true;
+      STATE._apifyJobs = [];
+      render();
+      window.scrollTo(0, 0);
+      try {
+        const role = v22FpRole(f);
+        const kwJp = roleToJapanese(role.label) || role.kwjp || role.kw || role.label;
+        const locJp = v22CityJp(f.loc === "Any" ? "Tokyo" : f.loc);
+        STATE._apifyJobs = await fetchApifyPartTimeJobs(kwJp, locJp);
+      } catch (_) { STATE._apifyJobs = []; }
+      finally { STATE._apifyBusy = false; render(); }
+    } else {
+      re();
+      window.scrollTo(0, 0);
+    }
+  });
   $("fpBack")?.addEventListener("click", () => { const f = v22Fp(); if (f.step > 1) { f.step--; re(); } else { STATE.view = "landing"; re(); } window.scrollTo(0, 0); });
   $$("[data-fp-board]").forEach(b => b.addEventListener("click", () => { const job = V22_PT_CACHE[b.dataset.fpBoard]; if (job) { ensureDefaultNote(); applyNowFlow(job); } }));
   $$("[data-fp-live]").forEach(b => b.addEventListener("click", async () => {
     try { if (typeof searchLiveJobs === "function") await searchLiveJobs(); } catch (_) {}
     render();
+  }));
+  $$("[data-fp-apify]").forEach(b => b.addEventListener("click", async () => {
+    const f = v22Fp();
+    STATE._apifyBusy = true;
+    render();
+    try {
+      const role = v22FpRole(f);
+      const kwJp = roleToJapanese(role.label) || role.kwjp || role.kw || role.label;
+      const locJp = v22CityJp(f.loc === "Any" ? "Tokyo" : f.loc);
+      STATE._apifyJobs = await fetchApifyPartTimeJobs(kwJp, locJp);
+    } catch (_) { STATE._apifyJobs = []; }
+    finally { STATE._apifyBusy = false; render(); }
+  }));
+  $$("[data-open-apify-settings]").forEach(b => b.addEventListener("click", () => {
+    STATE.view = "tools";
+    STATE._tool = "apify";
+    render();
+    window.scrollTo(0, 0);
   }));
   $("fpFull")?.addEventListener("click", () => { v22FpCommit(); finalizeWizard(); });
 }

@@ -1,13 +1,13 @@
-# FindJob Now PWA V22.0.0
+# FindJob Now PWA V22.1.0
 
-Executive-focused ranking for senior travel / Arabic-background profiles in Japan.
+Japan-focused, on-device, no-account job PWA.
 
-- Archetypes: Travel Executive / Executive Leader (not Career Generalist)
-- Hard-filters junior/clerical roles for 10+ year careers
-- High-match titles: Country Manager, Director, GM, Head of Partnerships…
-- Institutional & Embassy Direct priority when Arabic detected
-- Score boosts: Director/Manager titles, OTA/B2B/P&L, Arabic/Middle East
-- Executive Easy Apply rail + missing default-note warning
+## V22.1.0
+- Real Japanese part-time jobs first (Apify: Baitoru + Indeed JP)
+- ROLE_TO_JP / roleToJapanese() for all JP board searches
+- Tools → Apify settings (token in localStorage `fj_apify_token` only)
+- Result order for part-time: 今すぐ応募できる求人 → feeds → もっと探す → typical card
 
-Upload all files to GitHub Pages root. Hard-refresh for fj-v22.0.0.
-After deploy: re-open Tools or re-save profile so archetype re-runs on CV text.
+## Deploy
+Upload all files to GitHub Pages root. Hard-refresh for `fj-v22.1.0` service worker cache.
+Set Apify token under Tools → Apify settings to enable live Baitoru/Indeed listings.

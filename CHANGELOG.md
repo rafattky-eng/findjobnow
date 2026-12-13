@@ -1,3 +1,11 @@
+# V22.1.0
+
+1. Apify integration: Baitoru + Indeed JP scrapers (run-sync-get-dataset-items). Token in localStorage `fj_apify_token`. Settings under Tools → Apify settings.
+2. Japanese keyword mapping (ROLE_TO_JP + roleToJapanese): all JP board search URLs use Japanese queries for part-time roles.
+3. Part-time result order: (1) 今すぐ応募できる求人 from Apify, (2) connected feeds, (3) もっと探す board links, (4) typical-range card. Loading state + missing-token message.
+4. Privacy: token never leaves the device except to api.apify.com when the user searches. Results labelled 「バイトル/Indeedより取得」.
+5. CSP connect-src allows https://api.apify.com. Footer bumped to v22.1.0.
+
 # V22.0.0
 
 1. Role → industry auto-suggestion (ROLE_INDUSTRY_MAP, suggestIndustriesForRole): top 2 pre-selected, hint + "Use X →" / "Choose different industry", always editable.
