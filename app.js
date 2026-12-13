@@ -1,3 +1,4 @@
+// FindJob Now V22.0.0 — Role→industry suggestions, part-time/hourly cards & filters, no-resume fast path, shift jobs tracker column, trial-shift checklist.
 // FindJob Now V21.1.0 — Auto-created, editable Default Application Note reused for every job ({{role}}/{{company}} placeholders); readiness note credit fixed.
 // FindJob Now V21.0.1 — Fix const-TDZ crash in buildJobRecommendations, keep senior Current Identity, Arabic pack embassy queries, jump-to-note button.
 // FindJob Now V21.0.0 — Executive ranking: Travel Executive / Executive Leader archetype, junior hard-filter, institutional priority, Arabic/OTA scoring boosts.
@@ -10,7 +11,7 @@
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "21.1.0";
+const APP_VERSION = "22.0.0";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -139,6 +140,7 @@ function getMasterProfile() {
 /* ---------- V21.1 Default Application Note: auto-create, edit, reuse for any job ---------- */
 const NOTE_JP_RE = /[\u3040-\u30ff\u4e00-\u9fff]/;
 function generateDefaultNote(lang) {
+  if (!STATE.cvText && STATE.onboarding && STATE.onboarding.hasResume === false && typeof v22PartTimeNote === "function") return v22PartTimeNote(lang);
   const p = STATE.profile || {}, mp = getMasterProfile(), o = STATE.onboarding || {};
   const name = String(mp.name || p.name || "").trim();
   const yrs = Math.max(Number(STATE.dna?.yrs) || 0, Number(p.yrs) || 0);
@@ -188,7 +190,7 @@ function noteForJob(job) { return personalizeNote((STATE.masterNote || "").trim(
 /** Create the default note once, from the CV/profile, so the user never starts from a blank box. Always editable. */
 function ensureDefaultNote() {
   if ((STATE.masterNote || "").trim()) return;
-  if (!(STATE.cvText || STATE.profile?.name || STATE.cvFileMeta)) return;
+  if (!(STATE.cvText || STATE.profile?.name || STATE.cvFileMeta || STATE.onboarding?.fastDone)) return;
   STATE.masterNote = generateDefaultNote(STATE.settings?.lang === "jp" ? "jp" : "en").slice(0, 4000);
   STATE.masterNoteAuto = true;
   persist();
@@ -2433,9 +2435,11 @@ function showApplySheet(job, copied) {
       </div>
     </div>
 
+    ${v22TrialChecklist(job)}
     <button type="button" class="btn ghost sm" id="sheetClose" style="margin-top:10px;width:100%">${tx("Close", "閉じる")}</button>
   </div>`;
   document.body.appendChild(el);
+  v22WireSheet(el);
   const box = document.getElementById("applyNoteBox");
   let dirty = false;
   const rebuild = () => { if (!dirty) box.value = buildApplicationNote(lang, role, company, name, jobNoteContext(job)); };
@@ -3011,7 +3015,8 @@ function renderMasterNoteEditor() {
 function renderApplySection() {
   ensureDefaultNote();
   const active = getActiveRole();
-  const openings = STATE._lastLiveOpenings || [];
+  const openingsAll = STATE._lastLiveOpenings || [];
+  const openings = filteredJobs(openingsAll);
   const at = STATE._lastLiveOpeningsAt ? new Date(STATE._lastLiveOpeningsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const p = STATE.profile || {};
   const langs = (p.languages || []).filter(l => l.rank >= 3).map(l => l.lang + (l.rank === 5 ? " (native)" : "")).join(" · ");
@@ -3039,10 +3044,12 @@ function renderApplySection() {
     ${at ? `<p class="sub" style="margin:6px 0 0;font-size:11px">${tx("Updated", "更新")}: ${at} · ${openings.length} ${tx("shown", "件表示")}</p>` : ""}
   </div>
 
+  ${v22FilterBar()}
+  ${v22PartTimeBlock()}
   <div style="margin-top:12px">
     <div style="font-size:14px;font-weight:800">🎯 ${tx("A1 · Best-fit openings (top 5)", "A1 · おすすめ求人（上位5件）")}</div>
     ${STATE._liveBusy ? `<p class="sub">${tx("Fetching public ATS feeds…", "公開ATSフィードを取得中…")}</p>` : ""}
-    ${openings.length ? openings.map(renderOpeningCard).join("") : `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No live opening matched this role in the connected feeds. Try another role, or use institutional portals and Search & check boards.", "接続フィードにこの職種の一致がありません。職種を変えるか、公的ポータルと「探して確認」を使ってください。")}</p></div>`}
+    ${openings.length ? openings.map(renderOpeningCard).join("") : openingsAll.length ? `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No opening matches the current filters — change the chips above.", "現在の条件に合う求人がありません。上のチップを変更してください。")}</p></div>` : `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No live opening matched this role in the connected feeds. Try another role, or use institutional portals and Search & check boards.", "接続フィードにこの職種の一致がありません。職種を変えるか、公的ポータルと「探して確認」を使ってください。")}</p></div>`}
   </div>
 
   ${renderInstitutionalTrack()}
@@ -3061,6 +3068,8 @@ function renderCheckSection() {
     <div style="font-size:14px;font-weight:800">🔎 ${tx("Search & check", "探して確認")}</div>
     <p class="sub" style="margin:4px 0 0">${tx("Search-only. These sites do not accept one-click CV + note from FindJob Now.", "検索専用。これらのサイトはFindJob Nowからのワンクリック履歴書＋メモ応募に対応していません。")}</p>
   </div>
+  ${v22FilterBar()}
+  ${v22PartTimeBlock()}
   ${renderRolePicker(false)}
   ${typeof renderArabicJapanSearchCard === "function" ? renderArabicJapanSearchCard() : ""}
   ${typeof renderKeywordPackCard === "function" ? renderKeywordPackCard(active) : ""}
@@ -4057,6 +4066,8 @@ function renderMatchesTab() {
   </div>
   ${liveInfoLine()}
   ${renderVerifyBanner()}
+  ${v22FilterBar()}
+  ${v22PartTimeBlock()}
   ${renderJobFilters()}
   ${list.length ? `
     <p class="sub" style="margin:10px 0 6px">${tx("Results returned by connected public feeds — check each employer page", "接続した公開フィードの結果 — 各雇用主のページで確認してください")} · ${list.length}${list.length !== byRole.length ? "/" + byRole.length : ""}</p>
@@ -4632,6 +4643,7 @@ function jobFilterState() { if (!STATE._jf) STATE._jf = { visa: false, noJa: fal
 function filteredJobs(jobs) {
   const f = jobFilterState();
   return jobs.filter(j => {
+    if (!v22TypeOk(j)) return false;
     if (f.visa && (j.visaStatus || (j.visa ? "yes" : "unknown")) !== "yes") return false;
     if (f.remote && !j.remote) return false;
     const jr = j.japaneseRequirement || detectJapaneseRequirement(`${j.title || ""} ${j.description || ""}`);
@@ -5390,13 +5402,14 @@ function renderTracker() {
 
   <div class="kanban">
     ${COLS.map(col => {
-      const items = apps[col.id] || [];
+      const items = (apps[col.id] || []).filter(i => !v22IsPartItem(i));
       return `
       <div class="kanban-col" data-col="${col.id}">
         <h4>${tx(col.en, col.jp)} (${items.length})</h4>
         ${items.length ? items.map(item => renderTrackerItem(item, col.id)).join("") : `<p class="muted" style="font-size:12px">${tx("Empty", "なし")}</p>`}
       </div>`;
     }).join("")}
+    ${v22ShiftColumn(apps)}
   </div>
   <button type="button" class="btn secondary" id="btnAddManual" style="margin-top:12px">${tx("+ Add manually", "+ 手動追加")}</button>
   <div id="manualForm" class="card hidden" style="margin-top:10px">
@@ -5601,6 +5614,7 @@ function wireLanding() {
     runAnalysis(text, true);
   });
   $("btnSkip")?.addEventListener("click", () => {
+    if (typeof v22StartFastPath === "function") { v22StartFastPath(); return; }
     STATE.onboarding.hasResume = false;
     STATE.onboarding.step = 2;
     STATE.onboarding.wizardStep = 1;
@@ -5695,6 +5709,445 @@ async function extractPdfText(file) {
   return text.trim();
 }
 
+/* ========== V22.0.0 — Role→Industry, Part-time/hourly, No-resume fast path, UX polish ========== */
+const ROLE_INDUSTRY_MAP = [
+  { re: /restaurant|caf[eé]|coffee|barista|kitchen|chef|\bcook\b|waiter|waitress|\bserver\b|food|izakaya|bakery|飲食|レストラン|カフェ|居酒屋|キッチン|ホールスタッフ/i, ind: ["Food & Beverage", "Hospitality"] },
+  { re: /hotel|front desk|reception|concierge|bellhop|hospitality|ホテル|フロント|宿泊/i, ind: ["Hospitality", "Hotel"] },
+  { re: /travel|\btour|airline|cabin crew|ground staff|inbound|旅行|ツアー|観光|航空/i, ind: ["Travel", "Tourism", "Airline"] },
+  { re: /retail|cashier|convenience|\bshop\b|store staff|sales floor|販売|レジ|コンビニ|店員/i, ind: ["Retail", "Customer Service"] },
+  { re: /warehouse|delivery|\bdriver\b|logistic|picker|courier|forklift|倉庫|配送|物流|ドライバー/i, ind: ["Logistics", "Manufacturing"] },
+  { re: /clean|janitor|housekeep|清掃|掃除/i, ind: ["Hospitality", "Operations"] },
+  { re: /english teacher|eikaiwa|\balt\b|teacher|instructor|tutor|英会話|講師|教師/i, ind: ["Education"] },
+  { re: /care ?giver|caregiv|care worker|nurse|nursing|介護|看護/i, ind: ["Healthcare & Care"] },
+  { re: /software|developer|engineer|programmer|data analyst|devops|\bit\b|web dev|システム|エンジニア/i, ind: ["Technology"] },
+  { re: /translat|interpret|localiz|翻訳|通訳/i, ind: ["Translation", "International Business"] },
+  { re: /recruit|talent|\bhr\b|human resources|人事|採用/i, ind: ["Recruitment"] },
+  { re: /\bfinanc|accountant|accounting|auditor|bookkeep|経理|財務|会計/i, ind: ["Finance"] },
+  // extras (never override the rows above)
+  { re: /customer success/i, ind: ["Customer Success"] },
+  { re: /customer (support|service)|help ?desk|call cent|カスタマー|サポート/i, ind: ["Customer Service"] },
+  { re: /sales|account manager|business development|営業/i, ind: ["Sales"] },
+  { re: /marketing|content writer|designer|マーケ/i, ind: ["Marketing"] },
+  { re: /product manager|product owner/i, ind: ["Technology"] },
+  { re: /operations|administrative|office|事務|アシスタント/i, ind: ["Operations"] },
+  { re: /partnership|international/i, ind: ["International Business"] },
+  { re: /manager|director|executive|head of|部長|マネージャー/i, ind: ["Management"] }
+];
+
+/** Returns de-duplicated industry names (valid INDUSTRIES entries only), in priority order. */
+function suggestIndustriesForRole(roleText) {
+  const roles = Array.isArray(roleText) ? roleText : [roleText];
+  const out = [];
+  roles.map(r => String(r || "")).filter(Boolean).forEach(r => {
+    ROLE_INDUSTRY_MAP.forEach(m => {
+      if (m.re.test(r)) m.ind.forEach(i => { if (INDUSTRIES.includes(i) && !out.includes(i)) out.push(i); });
+    });
+  });
+  return out;
+}
+
+/** Pre-selects the top 2 suggested industries unless the user already chose their own for this role set. */
+function v22ApplyIndustrySuggestion() {
+  const o = STATE.onboarding; if (!o) return;
+  const roles = (Array.isArray(o.desiredRoles) ? o.desiredRoles : (o.desiredRole ? [o.desiredRole] : [])).filter(Boolean);
+  const key = roles.join("|");
+  if (o._indKey !== key) { o._indKey = key; o._indManual = false; o._indOfferHidden = false; }
+  if (o._indManual || !roles.length) return;
+  const all = suggestIndustriesForRole(roles);
+  if (!all.length) return;
+  const top = all.slice(0, 2);
+  o.desiredIndustries = top;
+  o.desiredIndustry = top.join(" / ");
+  STATE.targetJobs = STATE.targetJobs || {};
+  STATE.targetJobs.industries = top;
+  persist();
+}
+
+function v22IndustryHint() {
+  const o = STATE.onboarding || {};
+  const roles = (Array.isArray(o.desiredRoles) ? o.desiredRoles : []).filter(Boolean);
+  const all = suggestIndustriesForRole(roles);
+  if (!all.length) return "";
+  const shown = all.slice(0, 2).join(", ");
+  const roleLabel = roles.slice(0, 2).join(", ") + (roles.length > 2 ? "…" : "");
+  const single = all.length === 1 && !o._indOfferHidden && (o.desiredIndustries || []).includes(all[0]);
+  return `<div class="card accent v22-hint" style="margin:8px 0;padding:10px 12px">
+    <div style="font-size:13px">💡 ${tx("Suggested for", "おすすめ：")} <strong>${esc(roleLabel)}</strong>: ${esc(shown)} — ${tx("tap to change.", "タップで変更できます。")}</div>
+    ${single ? `<div class="btn-row" style="margin-top:8px;gap:8px">
+      <button type="button" class="btn primary sm" id="btnUseInd" style="flex:1">${tx("Use", "使う：")} ${esc(all[0])} →</button>
+      <button type="button" class="btn ghost sm" id="btnDiffInd" style="flex:1">${tx("Choose different industry", "別の業界を選ぶ")}</button>
+    </div>` : ""}
+  </div>`;
+}
+
+/* ---------- Part-time / hourly ---------- */
+const V22_SHIFTS = [
+  { id: "morning", en: "Morning", jp: "朝", ico: "🌅" },
+  { id: "afternoon", en: "Afternoon", jp: "昼", ico: "☀️" },
+  { id: "evening", en: "Evening", jp: "夕方", ico: "🌆" },
+  { id: "night", en: "Night", jp: "夜勤", ico: "🌙" },
+  { id: "weekend", en: "Weekend", jp: "週末", ico: "📅" }
+];
+const V22_LANGFIT = {
+  "en-ok": { en: "English OK", jp: "英語OK" },
+  "jp-required": { en: "Japanese required", jp: "日本語必須" },
+  "bilingual": { en: "Bilingual", jp: "バイリンガル" }
+};
+// Typical ranges only — these are NOT live vacancies and are always labelled as such.
+const V22_PRESETS = {
+  restaurant: { en: "Restaurant / Café staff", jp: "飲食・カフェスタッフ", wage: [1200, 1400], days: "3–5", shifts: ["afternoon", "evening", "weekend"], lang: "bilingual", kw: "restaurant staff", kwjp: "飲食 ホール", match: /restaurant|caf[eé]|coffee|barista|kitchen|chef|cook|waiter|server|food|izakaya|飲食|カフェ/i,
+    conds: [["Often no experience needed", "未経験歓迎の店も多い"], ["Staff meals (まかない) at many shops — confirm", "まかない付きの店も多い（要確認）"], ["Uniform usually provided — confirm", "制服貸与が一般的（要確認）"], ["Evening & weekend shifts are common", "夕方・週末シフトが多い"]] },
+  retail: { en: "Retail / Convenience store", jp: "販売・コンビニスタッフ", wage: [1150, 1350], days: "3–5", shifts: ["morning", "afternoon", "evening", "night"], lang: "jp-required", kw: "retail staff", kwjp: "コンビニ 販売", match: /retail|cashier|convenience|shop|store|販売|コンビニ|レジ/i,
+    conds: [["Training provided at most chains — confirm", "多くのチェーンで研修あり（要確認）"], ["Basic Japanese usually needed with customers", "接客に基本的な日本語が必要なことが多い"], ["Shift-based weekly schedule", "週ごとのシフト制"], ["Uniform provided — confirm", "制服貸与（要確認）"]] },
+  hotel: { en: "Hotel / Front desk", jp: "ホテル・フロント", wage: [1200, 1500], days: "3–5", shifts: ["morning", "afternoon", "night", "weekend"], lang: "bilingual", kw: "hotel front desk", kwjp: "ホテル フロント", match: /hotel|front desk|reception|concierge|hospitality|ホテル|フロント/i,
+    conds: [["English is valued in tourist areas", "観光エリアでは英語が歓迎される"], ["Early-morning or night shifts may apply — confirm", "早朝・夜勤の可能性あり（要確認）"], ["Uniform provided — confirm", "制服貸与（要確認）"], ["Basic Japanese helps with coworkers", "同僚との会話に基本的な日本語が役立つ"]] },
+  travel: { en: "Travel / Tour staff", jp: "旅行・ツアースタッフ", wage: [1200, 1600], days: "2–5", shifts: ["morning", "afternoon", "weekend"], lang: "bilingual", kw: "tour guide travel", kwjp: "旅行 ツアー", match: /travel|tour|airline|inbound|旅行|ツアー|観光/i,
+    conds: [["Foreign-language skills are valued for inbound tourists", "訪日客対応で外国語が歓迎される"], ["Weekend & holiday work is common", "土日祝の勤務が多い"], ["Seasonal / short-term roles exist — confirm", "季節・短期の求人もあり（要確認）"]] },
+  warehouse: { en: "Warehouse / Logistics", jp: "倉庫・軽作業", wage: [1250, 1600], days: "3–5", shifts: ["morning", "afternoon", "night"], lang: "en-ok", kw: "warehouse staff", kwjp: "倉庫 軽作業", match: /warehouse|logistic|delivery|picker|driver|倉庫|軽作業|配送/i,
+    conds: [["Picking / packing — experience usually not required", "ピッキング・梱包が中心、未経験可が多い"], ["Night work (22:00–5:00) carries a legal premium", "深夜（22〜5時）は法定の割増あり"], ["Safety shoes may be required — confirm", "安全靴が必要な場合あり（要確認）"], ["Shuttle bus at some sites — confirm", "送迎バスがある現場も（要確認）"]] },
+  cleaning: { en: "Cleaning staff", jp: "清掃スタッフ", wage: [1150, 1400], days: "2–5", shifts: ["morning", "afternoon"], lang: "en-ok", kw: "cleaning staff", kwjp: "清掃", match: /clean|janitor|housekeep|清掃|掃除/i,
+    conds: [["Short shifts (2–4 h) possible", "2〜4時間の短時間勤務も可能"], ["Early-morning or daytime shifts", "早朝または日中のシフト"], ["Limited Japanese needed at many sites — confirm", "日本語が少なくて済む現場も多い（要確認）"]] },
+  teacher: { en: "English teacher (part-time)", jp: "英語講師（パート）", wage: [1500, 3000], days: "2–5", shifts: ["evening", "weekend"], lang: "en-ok", kw: "English teacher", kwjp: "英会話 講師", match: /teacher|eikaiwa|instructor|tutor|英会話|講師/i,
+    conds: [["Native-level English is usually required", "ネイティブレベルの英語が求められることが多い"], ["Lessons mostly evenings & weekends", "レッスンは夕方・週末が中心"], ["Check whether pay is per lesson or per hour", "レッスン単位か時給かを確認"]] },
+  office: { en: "Office / IT assistant", jp: "事務・ITアシスタント", wage: [1200, 1800], days: "3–5", shifts: ["morning", "afternoon"], lang: "bilingual", kw: "office assistant", kwjp: "事務 アシスタント", match: /office|admin|assistant|clerk|data entry|\bit\b|事務|アシスタント/i,
+    conds: [["Basic PC skills (Word / Excel)", "基本的なPCスキル（Word/Excel）"], ["Japanese level varies by company — check", "日本語レベルは会社により異なる（要確認）"], ["Weekday daytime shifts", "平日の日中シフト"]] },
+  other: { en: "Part-time role", jp: "アルバイト・パート", wage: [1150, 1500], days: "2–5", shifts: ["morning", "afternoon", "evening"], lang: "bilingual", kw: "", kwjp: "", match: /$^/,
+    conds: [["Requirements vary — read the listing", "条件は求人ごとに異なります"], ["Ask about trial shift and transport allowance", "体験シフトと交通費の有無を確認"]] }
+};
+function v22PresetIdFor(text) {
+  const s = String(text || "");
+  for (const id of Object.keys(V22_PRESETS)) { if (id !== "other" && V22_PRESETS[id].match.test(s)) return id; }
+  return "other";
+}
+function v22tf() {
+  if (!STATE._tf || typeof STATE._tf !== "object") STATE._tf = { type: "all", firstJob: false, shifts: [], area: "" };
+  if (!Array.isArray(STATE._tf.shifts)) STATE._tf.shifts = [];
+  return STATE._tf;
+}
+function v22JobType(job) {
+  if (!job) return "full";
+  if (job.type === "part" || job.type === "full") return job.type;
+  if (job.workType === "part") return "part";
+  if (/part[- ]?time|arubaito|アルバイト|パート|hourly|時給/i.test(`${job.title || ""} ${String(job.description || "").slice(0, 600)}`)) return "part";
+  return "full";
+}
+function v22IsPartItem(item) { return v22JobType(item) === "part"; }
+function v22AreaObj() { const a = v22tf().area; return a ? TOKYO_AREAS.find(x => x.id === a) : null; }
+function v22TypeOk(j) {
+  const tf = v22tf(), ty = v22JobType(j);
+  if (tf.type === "full" && ty !== "full") return false;
+  if (tf.type === "part" && ty !== "part") return false;
+  if (tf.type === "remote" && !j.remote) return false;
+  if (tf.type === "visa" && (j.visaStatus || (j.visa ? "yes" : "unknown")) !== "yes") return false;
+  const ar = v22AreaObj();
+  if (ar && j.location && !(String(j.location).toLowerCase().includes(ar.en.toLowerCase().replace(/ō/g, "o").replace(/ū/g, "u")) || String(j.location).includes(ar.jp.replace(/[区市]$/, "")))) return false;
+  if (tf.shifts.length && ty === "part" && Array.isArray(j.shifts) && j.shifts.length && !j.shifts.some(s => tf.shifts.includes(s))) return false;
+  return true;
+}
+const V22_PT_CACHE = Object.create(null);
+function v22Yen(n) { return "¥" + Number(n).toLocaleString("en-US"); }
+function v22City() {
+  const l = selectedLocations()[0] || "Tokyo";
+  return l === "Any" || l === "Remote" || l === "Overseas" ? "Tokyo" : l;
+}
+function v22CityJp(city) { return ({ Tokyo: "東京", Osaka: "大阪", Nagoya: "名古屋", Fukuoka: "福岡" })[city] || city; }
+function v22BoardLinks(kw, kwjp, city, part) {
+  const q = encodeURIComponent(kw || "jobs"), qp = encodeURIComponent((kw || "jobs") + (part ? " part time" : ""));
+  const jq = encodeURIComponent((kwjp || kw || "") + (part ? " アルバイト" : "")), c = encodeURIComponent(city + ", Japan"), cj = encodeURIComponent(v22CityJp(city));
+  return [
+    { id: "gaijinpot", name: "GaijinPot", url: "https://jobs.gaijinpot.com/en/job?keywords=" + qp + "+" + encodeURIComponent(city) },
+    { id: "careercross", name: "CareerCross", url: "https://www.careercross.com/en/job-search?keywords=" + q + "+" + encodeURIComponent(city) },
+    { id: "daijob", name: "Daijob", url: "https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=" + q + "+" + encodeURIComponent(city) },
+    { id: "jobsinjapan", name: "Jobs in Japan", url: "https://jobsinjapan.com/?s=" + q + "+" + encodeURIComponent(city) },
+    { id: "linkedin", name: "LinkedIn JP", url: "https://www.linkedin.com/jobs/search/?keywords=" + qp + "&location=" + c },
+    { id: "indeed", name: "Indeed JP", url: "https://jp.indeed.com/jobs?q=" + jq + "&l=" + cj }
+  ];
+}
+function v22TemplateJob(presetId, roleLabel, city) {
+  const p = V22_PRESETS[presetId] || V22_PRESETS.other;
+  const ar = v22AreaObj();
+  const place = ar ? `${tx(ar.en, ar.jp)}, ${tx("Tokyo", "東京")}` : tx(city, v22CityJp(city));
+  const kw = p.kw || roleLabel || "";
+  const links = v22BoardLinks(kw, p.kwjp || roleLabel, ar ? "Tokyo" : city, true);
+  const job = {
+    id: `pt-typ-${presetId}-${(ar ? ar.id : city).toLowerCase()}`,
+    title: roleLabel || tx(p.en, p.jp), company: "", source: "Typical example", url: links[5].url, // Indeed JP search page
+    type: "part", workType: "part", roles: [],
+    hourlyWage: p.wage[0], wageMax: p.wage[1], wageSource: "typical", wageNote: "typical range",
+    daysPerWeek: p.days, shift: p.shifts.map(s => { const o = V22_SHIFTS.find(x => x.id === s); return tx(o.en, o.jp); }).join(" / "), shifts: p.shifts.slice(),
+    location: place, nearestStation: "", conditions: p.conds.map(c => tx(c[0], c[1])),
+    languageFit: p.lang, urgency: "typical", isTemplate: true
+  };
+  V22_PT_CACHE[job.id] = job;
+  return job;
+}
+function renderPartTimeCard(job) {
+  V22_PT_CACHE[job.id] = V22_PT_CACHE[job.id] || job;
+  const typical = job.wageSource !== "feed";
+  const hasWage = Number(job.hourlyWage) > 0;
+  const wage = hasWage
+    ? (job.wageMax && job.wageMax !== job.hourlyWage ? `${v22Yen(job.hourlyWage)}–${v22Yen(job.wageMax)}` : v22Yen(job.hourlyWage))
+    : tx("Wage not stated", "時給の記載なし");
+  const lf = V22_LANGFIT[job.languageFit];
+  const conds = (job.conditions || []).slice(0, 5);
+  return `<div class="card pt-card" data-ptid="${esc(job.id)}">
+    <div class="pt-head">
+      <div class="pt-title">${esc(job.title || tx("Part-time role", "アルバイト"))}</div>
+      <div class="pt-tags"><span class="chip on">⏱ ${tx("Part-time", "パート")}</span>${typical ? `<span class="chip pt-typical">${tx("Typical range", "目安")}</span>` : ""}${lf ? `<span class="chip">${tx(lf.en, lf.jp)}</span>` : ""}</div>
+    </div>
+    ${job.company ? `<div class="sub" style="margin:0">${esc(job.company)}${job.source ? " · " + esc(job.source) : ""}</div>` : ""}
+    <div class="pt-wage">${esc(wage)}${hasWage ? ` <small>/ ${tx("hour", "時間")}</small>` : ""}</div>
+    ${typical ? `<p class="sub pt-honest">${tx("Typical range for this role in this area — open live listing to confirm.", "この地域・職種の一般的な目安です — 実際の求人ページで必ず確認してください。")}${job.isTemplate ? " " + tx("Not a live vacancy.", "実際の求人ではありません。") : ""}</p>` : ""}
+    <div class="pt-facts">
+      <div><span>${tx("Days", "週")}</span><strong>${esc(job.daysPerWeek ? job.daysPerWeek + " " + tx("days/wk", "日") : "—")}</strong></div>
+      <div><span>${tx("Shift", "シフト")}</span><strong>${esc(job.shift || "—")}</strong></div>
+      <div><span>${tx("Place", "場所")}</span><strong>${esc(job.location || "—")}</strong></div>
+      <div><span>${tx("Access", "アクセス")}</span><strong>${esc(job.nearestStation || tx("Check listing", "求人で確認"))}</strong></div>
+    </div>
+    ${conds.length ? `<ul class="pt-conds">${conds.map(c => `<li>✓ ${esc(c)}</li>`).join("")}</ul>` : ""}
+    ${job.urgency && job.urgency !== "typical" ? `<div class="sub" style="margin:4px 0">🔥 ${esc(job.urgency)}</div>` : ""}
+    <div class="pt-actions">
+      <button type="button" class="btn primary" data-pt-apply="${esc(job.id)}">⚡ ${tx("Apply", "応募")}</button>
+      <button type="button" class="btn secondary" data-pt-save="${esc(job.id)}">🔖 ${tx("Save", "保存")}</button>
+    </div>
+  </div>`;
+}
+function v22ActiveRoleText() {
+  const o = STATE.onboarding || {};
+  const r = (Array.isArray(o.desiredRoles) && o.desiredRoles[0]) || o.desiredRole || "";
+  return r || (typeof getActiveRole === "function" ? (getActiveRole() === "jobs in Japan" ? "" : getActiveRole()) : "");
+}
+function v22LivePartJobs() {
+  const seen = new Set();
+  return [...(STATE._lastLiveOpenings || []), ...(STATE.jobs || [])].filter(j => {
+    if (!j || seen.has(j.id) || j.source === "Seed" || j.isTemplate) return false;
+    seen.add(j.id); return v22JobType(j) === "part";
+  }).slice(0, 8);
+}
+function v22PartTimeBlock() {
+  const tf = v22tf();
+  if (tf.type !== "part") return "";
+  const role = v22ActiveRoleText(), city = v22City();
+  const pid = v22PresetIdFor(role);
+  const live = v22LivePartJobs().filter(v22TypeOk);
+  const tpl = v22TemplateJob(pid, role, city);
+  const showTpl = !tf.shifts.length || tpl.shifts.some(s => tf.shifts.includes(s));
+  return `<div class="v22-ptblock" style="margin-top:8px">
+    <div style="font-size:14px;font-weight:800">⏱ ${tx("Part-time (hourly) jobs", "パート・アルバイト（時給）")}</div>
+    <p class="sub" style="margin:2px 0 6px">${tx("Live feed listings come first. Template cards show a typical range and link to real job boards.", "実際の求人を先に表示します。目安カードは一般的な条件で、実際の求人サイトへ移動します。")}</p>
+    ${live.map(j => renderPartTimeCard(Object.assign({}, j, { wageSource: j.hourlyWage ? "feed" : "typical" }))).join("")}
+    ${showTpl ? renderPartTimeCard(tpl) : `<p class="sub">${tx("No template matches your shift choice — clear a shift chip.", "選んだシフトに合う目安カードがありません。シフトの選択を外してください。")}</p>`}
+  </div>`;
+}
+function v22FilterBar() {
+  const tf = v22tf(), f = jobFilterState();
+  const tab = (id, label) => `<button type="button" class="chip ${tf.type === id ? "on" : ""}" data-tf-type="${id}">${label}</button>`;
+  const shifts = V22_SHIFTS.map(s => `<button type="button" class="chip ${tf.shifts.includes(s.id) ? "on" : ""}" data-tf-shift="${s.id}">${s.ico} ${tx(s.en, s.jp)}</button>`).join("");
+  return `<div class="card v22-filter" style="margin:8px 0;padding:10px">
+    <div class="chip-row">${tab("all", tx("All", "すべて"))}${tab("full", tx("Full-time", "フルタイム"))}${tab("part", tx("Part-time (hourly)", "パート（時給）"))}${tab("remote", tx("Remote", "リモート"))}${tab("visa", tx("Visa support", "ビザ支援"))}</div>
+    <div class="sub" style="margin:6px 0 2px;font-size:11px">${tx("Shift availability", "勤務可能シフト")}</div>
+    <div class="chip-row">${shifts}</div>
+    <div class="v22-row">
+      <select class="input" id="tfArea" aria-label="${tx("Near me (Tokyo area)", "近くのエリア（東京）")}">
+        <option value="">📍 ${tx("Near me: all areas", "近く：すべてのエリア")}</option>
+        ${TOKYO_AREAS.map(a => `<option value="${a.id}" ${tf.area === a.id ? "selected" : ""}>${esc(tx(a.en, a.jp))}</option>`).join("")}
+      </select>
+      <button type="button" class="chip ${tf.firstJob ? "on" : ""}" data-tf-first="1">🆕 ${tx("First job in Japan?", "日本で初めての仕事？")}</button>
+    </div>
+    ${tf.firstJob ? `<div class="v22-first">
+      <div class="chip-row">
+        <button type="button" class="chip ${f.visa ? "on" : ""}" data-tf-flag="visa">🛂 ${tx("Visa-friendly", "ビザ支援あり")}</button>
+        <button type="button" class="chip ${f.noJa ? "on" : ""}" data-tf-flag="noJa">🇬🇧 ${tx("No Japanese needed", "日本語不要")}</button>
+      </div>
+      <ol class="v22-guide">
+        <li>${tx("Check your residence card allows work — student / dependent visas need 資格外活動許可 (usually max 28 h/week).", "在留カードで就労可否を確認 — 留学・家族滞在は資格外活動許可が必要（原則週28時間まで）。")}</li>
+        <li>${tx("Prepare: residence card, bank account, My Number and health insurance.", "準備：在留カード・銀行口座・マイナンバー・健康保険証。")}</li>
+        <li>${tx("Apply with a short note, then ask for a trial shift — many shops reply within days.", "短い応募文で応募し、体験シフトを依頼 — 数日で返事が来る店が多いです。")}</li>
+      </ol>
+    </div>` : ""}
+  </div>`;
+}
+
+/* ---------- No-resume fast path ---------- */
+const V22_FP_ROLES = [
+  { id: "restaurant", ico: "🍽", en: "Restaurant / Café", jp: "飲食・カフェ", role: "Restaurant Staff", match: V22_PRESETS.restaurant.match },
+  { id: "retail", ico: "🏪", en: "Retail / Convenience", jp: "販売・コンビニ", role: "Retail Staff", match: V22_PRESETS.retail.match },
+  { id: "hotel", ico: "🏨", en: "Hotel / Front desk", jp: "ホテル・フロント", role: "Hotel Staff", match: V22_PRESETS.hotel.match },
+  { id: "travel", ico: "🧳", en: "Travel / Tour", jp: "旅行・ツアー", role: "Tour Guide", match: V22_PRESETS.travel.match },
+  { id: "warehouse", ico: "📦", en: "Warehouse / Logistics", jp: "倉庫・物流", role: "Warehouse Staff", match: V22_PRESETS.warehouse.match },
+  { id: "cleaning", ico: "🧹", en: "Cleaning", jp: "清掃", role: "Cleaner", match: V22_PRESETS.cleaning.match },
+  { id: "teacher", ico: "🎓", en: "English teacher", jp: "英語講師", role: "English Teacher", match: V22_PRESETS.teacher.match },
+  { id: "office", ico: "💻", en: "Office / IT", jp: "事務・IT", role: "Administrative Assistant", match: V22_PRESETS.office.match },
+  { id: "other", ico: "✏️", en: "Other…", jp: "その他…", role: "", match: /$^/ }
+];
+const V22_JA = [{ id: "none", en: "None yet", jp: "まだ無し" }, { id: "N5", en: "N5", jp: "N5" }, { id: "N4", en: "N4", jp: "N4" }, { id: "N3", en: "N3", jp: "N3" }, { id: "N2", en: "N2", jp: "N2" }, { id: "N1", en: "N1", jp: "N1" }];
+const V22_FP_LOCS = ["Tokyo", "Osaka", "Nagoya", "Fukuoka", "Any"];
+function v22Fp() { if (!STATE._fp || typeof STATE._fp !== "object") STATE._fp = { step: 1, roleId: "", other: "", work: "", loc: "", ja: "" }; return STATE._fp; }
+function v22FpRole(fp) {
+  const r = V22_FP_ROLES.find(x => x.id === fp.roleId) || V22_FP_ROLES[V22_FP_ROLES.length - 1];
+  const label = r.id === "other" ? (fp.other || "").trim() : r.role;
+  const pid = r.id === "other" ? v22PresetIdFor(label) : r.id;
+  const p = V22_PRESETS[pid] || V22_PRESETS.other;
+  return { label: label || tx("Part-time role", "アルバイト"), pid, kw: p.kw || label, kwjp: p.kwjp || label, match: r.id === "other" ? new RegExp((label || "x").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : r.match };
+}
+function v22StartFastPath() {
+  const o = STATE.onboarding;
+  o.hasResume = false; o.step = 2;
+  STATE._fp = { step: 1, roleId: "", other: "", work: "", loc: "", ja: "" };
+  STATE.view = "fastpath";
+  persist(); render(); window.scrollTo(0, 0);
+}
+function v22FpCommit() {
+  const fp = v22Fp(), o = STATE.onboarding, r = v22FpRole(fp);
+  o.hasResume = false; o.step = 2; o.fastDone = true;
+  o.desiredRoles = [r.label]; o.desiredRole = r.label;
+  STATE.targetJobs = STATE.targetJobs || {}; STATE.targetJobs.titles = [r.label];
+  o.workTypes = fp.work ? [fp.work] : [];
+  o.locations = [fp.loc || "Tokyo"]; o.location = fp.loc || "Tokyo";
+  o.japanese = ({ none: 1, N5: 1, N4: 2, N3: 3, N2: 4, N1: 5 })[fp.ja] || 1; o.jaNone = fp.ja === "none";
+  o._indManual = false; o._indKey = ""; v22ApplyIndustrySuggestion();
+  STATE.profile = STATE.profile || { name: "", skills: [], yrs: 0, jlpt: fp.ja && fp.ja !== "none" ? fp.ja : "", strengths: [], missing: [tx("Upload a resume for full analysis", "詳細分析には履歴書を")] };
+  STATE.scores = STATE.scores || { resume: 40, japan: 40, language: 30, experience: 30, visa: 50, readiness: 40 };
+  const tf = v22tf(); tf.type = fp.work === "part" ? "part" : "full";
+  persist();
+}
+function renderFastPath() {
+  const fp = v22Fp(), step = fp.step || 1;
+  const chip = (attr, val, on, label) => `<button type="button" class="chip fp-chip ${on ? "on" : ""}" ${attr}="${esc(val)}">${label}</button>`;
+  let body = "";
+  if (step === 1) {
+    body = `<h2>${tx("What kind of job?", "どんな仕事を探しますか？")}</h2>
+      <p class="sub">${tx("Easiest-to-get-hired first. No resume needed.", "採用されやすい順に表示。履歴書は不要です。")}</p>
+      <div class="fp-grid">${V22_FP_ROLES.map(r => `<button type="button" class="fp-tile ${fp.roleId === r.id ? "on" : ""}" data-fp-role="${r.id}"><span class="fp-ico">${r.ico}</span><span>${tx(r.en, r.jp)}</span></button>`).join("")}</div>
+      ${fp.roleId === "other" ? `<input class="input" id="fpOther" value="${esc(fp.other)}" maxlength="60" placeholder="${tx("Type the job, e.g. Barista", "職種を入力（例：バリスタ）")}" style="margin-top:10px">
+      <button type="button" class="btn primary" id="fpOtherGo" style="width:100%;margin-top:8px">${tx("Next", "次へ")}</button>` : ""}`;
+  } else if (step === 2) {
+    body = `<h2>${tx("Work type", "勤務形態")}</h2>
+      <div class="fp-grid fp-grid-2">
+        <button type="button" class="fp-tile fp-hot ${fp.work === "part" ? "on" : ""}" data-fp-work="part"><span class="fp-ico">⏱</span><span>${tx("Hourly / Part-time", "アルバイト・パート")}</span><span class="fp-badge">⚡ ${tx("fast hire", "採用が早い")}</span></button>
+        <button type="button" class="fp-tile ${fp.work === "full" ? "on" : ""}" data-fp-work="full"><span class="fp-ico">🏢</span><span>${tx("Full-time", "フルタイム")}</span></button>
+      </div>`;
+  } else if (step === 3) {
+    body = `<h2>${tx("Where and Japanese level", "場所と日本語レベル")}</h2>
+      <div class="sub" style="margin-top:6px">${tx("Location", "勤務地")}</div>
+      <div class="chip-row">${V22_FP_LOCS.map(l => { const o = LOCATION_OPTS.find(x => x.id === l); return chip("data-fp-loc", l, fp.loc === l, tx(o.en, o.jp)); }).join("")}</div>
+      <div class="sub" style="margin-top:10px">${tx("Japanese level (JLPT)", "日本語レベル（JLPT）")}</div>
+      <div class="chip-row">${V22_JA.map(j => chip("data-fp-ja", j.id, fp.ja === j.id, tx(j.en, j.jp))).join("")}</div>
+      <button type="button" class="btn primary btn-lg" id="fpShow" style="width:100%;margin-top:12px" ${fp.loc && fp.ja ? "" : "disabled"}>${tx("Show my results", "結果を見る")}</button>`;
+  } else {
+    body = v22FpResults();
+  }
+  return `<div class="card">
+    <div class="step-badge">${tx("No resume · quick start", "履歴書なし・クイックスタート")} · ${Math.min(step, 4)}/4</div>
+    <div class="wizard-progress">${[1, 2, 3, 4].map(i => `<div class="wizard-dot ${i === step ? "on" : i < step ? "done" : ""}"></div>`).join("")}</div>
+    ${body}
+  </div>
+  <div class="sticky-cta">${step > 1 ? `<button type="button" class="btn ghost" id="fpBack">${tx("Back", "戻る")}</button>` : `<button type="button" class="btn ghost" id="fpBack">${tx("← Upload a resume instead", "← 履歴書をアップロードする")}</button>`}</div>`;
+}
+function v22FpResults() {
+  const fp = v22Fp(), r = v22FpRole(fp), city = fp.loc === "Any" ? "Tokyo" : fp.loc, part = fp.work === "part";
+  const live = (STATE.jobs || []).filter(j => j && j.source !== "Seed" && !j.isTemplate && r.match.test(`${j.title || ""} ${String(j.description || "").slice(0, 300)}`) && (part ? v22JobType(j) === "part" : true)).slice(0, 5);
+  const boards = v22BoardLinks(r.kw, r.kwjp, city, part);
+  boards.forEach(b => { V22_PT_CACHE["fp-board-" + b.id] = { id: "fp-board-" + b.id, title: r.label, company: b.name, source: "Search link", url: b.url, location: tx(city, v22CityJp(city)), type: part ? "part" : "full", workType: part ? "part" : "unknown", roles: [] }; });
+  const tpl = part ? v22TemplateJob(r.pid, r.label, city) : null;
+  return `<h2>${tx("Your instant results", "すぐに使える結果")}</h2>
+    <p class="sub">${esc(r.label)} · ${esc(tx(city, v22CityJp(city)))} · ${part ? tx("Hourly / Part-time", "アルバイト") : tx("Full-time", "フルタイム")}</p>
+    ${v22FilterBar()}
+    <h3 class="v22-h">1 · ${tx("Live openings from connected feeds", "接続フィードの求人")}</h3>
+    ${live.length ? live.map(j => v22JobType(j) === "part" ? renderPartTimeCard(Object.assign({}, j, { wageSource: j.hourlyWage ? "feed" : "typical" })) : renderJobCard(j)).join("") : `<p class="sub">${tx("No live feed opening matched yet. Connected feeds cover only part of the Japan market — use the search cards below.", "接続フィードに該当がありません。フィードは日本市場の一部のみです。下の検索カードをお使いください。")}</p>`}
+    <button type="button" class="btn secondary sm" data-fp-live="1" ${STATE._liveBusy ? "disabled" : ""}>🔄 ${tx("Check live feeds", "ライブフィードを確認")}</button>
+    <h3 class="v22-h">2 · ${tx("Search now on the 6 main boards", "主要6サイトで今すぐ検索")}</h3>
+    <div class="fp-boards">${boards.map(b => `<div class="card fp-board"><strong>${esc(b.name)}</strong><span class="sub" style="margin:0">${esc(r.label)} · ${esc(tx(city, v22CityJp(city)))}</span><button type="button" class="btn primary sm" data-fp-board="fp-board-${b.id}">🔎 ${tx("Search & prepare note", "検索＋応募文を準備")}</button></div>`).join("")}</div>
+    <p class="sub" style="font-size:11px">${tx("Search pages are not vacancy records. Always check the listing on the employer / board page.", "検索ページは求人情報ではありません。必ず求人ページで内容を確認してください。")}</p>
+    ${part ? `<h3 class="v22-h">3 · ${tx("Typical part-time conditions", "パートの一般的な条件（目安）")}</h3>${renderPartTimeCard(tpl)}` : ""}
+    <button type="button" class="btn secondary" id="fpFull" style="width:100%;margin-top:12px">${tx("Open the full app →", "アプリ全体を開く →")}</button>`;
+}
+
+/* ---------- Tracker: Shift jobs column ---------- */
+function v22ShiftColumn(apps) {
+  const rows = [];
+  COLS.forEach(col => (apps[col.id] || []).forEach(it => { if (v22IsPartItem(it)) rows.push({ it, col }); }));
+  return `<div class="kanban-col v22-shiftcol" data-col="shift">
+    <h4>⏱ ${tx("Shift jobs", "シフトの仕事")} (${rows.length})</h4>
+    ${rows.length ? rows.map(({ it, col }) => `<div class="v22-stat">${tx(col.en, col.jp)}</div>${renderTrackerItem(it, col.id)}`).join("") : `<p class="muted" style="font-size:12px">${tx("Part-time applications appear here", "パートの応募はここに表示されます")}</p>`}
+  </div>`;
+}
+
+/* ---------- Apply Kit: Trial shift checklist ---------- */
+const V22_TRIAL = [
+  ["residence", "Residence card (在留カード) — check it allows work", "在留カード — 就労可否を確認"],
+  ["insurance", "Health insurance card", "健康保険証"],
+  ["bank", "Bank account (for wage payment)", "銀行口座（給与振込用）"],
+  ["mynumber", "My Number (card or notice)", "マイナンバー（カードまたは通知書）"],
+  ["uniform", "Uniform / shoes (ask what to bring)", "制服・靴（持ち物を確認）"]
+];
+function v22TrialChecklist(job) {
+  if (v22JobType(job) !== "part") return "";
+  const c = STATE.trialChecks || {};
+  return `<div class="wiz-step v22-trial"><div class="wiz-n">✓</div><div class="wiz-body">
+    <div class="wiz-title">${tx("Trial shift ready", "体験シフトの準備")}</div>
+    ${V22_TRIAL.map(([id, en, jp]) => `<label class="v22-check"><input type="checkbox" data-trial="${id}" ${c[id] ? "checked" : ""}> <span>${tx(en, jp)}</span></label>`).join("")}
+  </div></div>`;
+}
+function v22WireSheet(el) {
+  el.querySelectorAll("[data-trial]").forEach(cb => cb.addEventListener("change", () => {
+    STATE.trialChecks = STATE.trialChecks || {};
+    STATE.trialChecks[cb.dataset.trial] = cb.checked; persist();
+  }));
+}
+
+/* ---------- Default note for the no-resume path ---------- */
+function v22PartTimeNote(lang) {
+  const o = STATE.onboarding || {}, ja = (STATE._fp && STATE._fp.ja) || "";
+  const lv = ja && ja !== "none" ? ja : (o.japanese >= 1 && !o.jaNone ? JA_LABELS[o.japanese] : "");
+  if (lang === "jp") return ["ご担当者様", "", "{{company}}の{{role}}（アルバイト）に応募いたします。", "シフトに柔軟に対応でき、時間厳守で責任を持って働きます。" + (lv ? `日本語レベルはJLPT ${lv}です。` : ""), "面接・体験シフトにもすぐに対応できます。", "", "よろしくお願いいたします。", "{{name}}"].join("\n");
+  return ["Hello,", "", "I would like to apply for the {{role}} part-time position at {{company}}.", "I am reliable and punctual, and flexible with shifts." + (lv ? ` My Japanese level is JLPT ${lv}.` : "") + " I can attend an interview or a trial shift at short notice.", "", "Thank you for your time.", "{{name}}"].join("\n");
+}
+
+/* ---------- Wiring (idempotent per render) ---------- */
+function wireV22() {
+  const re = () => { persist(); render(); };
+  $$("[data-tf-type]").forEach(b => b.addEventListener("click", () => { v22tf().type = b.dataset.tfType; re(); }));
+  $$("[data-tf-shift]").forEach(b => b.addEventListener("click", () => {
+    const tf = v22tf(), id = b.dataset.tfShift, i = tf.shifts.indexOf(id);
+    if (i >= 0) tf.shifts.splice(i, 1); else tf.shifts.push(id); re();
+  }));
+  $$("[data-tf-first]").forEach(b => b.addEventListener("click", () => { const tf = v22tf(); tf.firstJob = !tf.firstJob; re(); }));
+  $$("[data-tf-flag]").forEach(b => b.addEventListener("click", () => { const f = jobFilterState(); f[b.dataset.tfFlag] = !f[b.dataset.tfFlag]; re(); }));
+  $("tfArea")?.addEventListener("change", e => { v22tf().area = e.target.value; re(); });
+  $$("[data-pt-apply]").forEach(b => b.addEventListener("click", () => {
+    const job = V22_PT_CACHE[b.dataset.ptApply] || (STATE.jobs || []).find(j => j.id === b.dataset.ptApply);
+    if (job) applyNowFlow(job);
+  }));
+  $$("[data-pt-save]").forEach(b => b.addEventListener("click", () => {
+    const job = V22_PT_CACHE[b.dataset.ptSave] || (STATE.jobs || []).find(j => j.id === b.dataset.ptSave);
+    if (!job) return;
+    const A = STATE.applications || (STATE.applications = { saved: [], applied: [], interview: [], offer: [], rejected: [] });
+    if (COLS.some(c => (A[c.id] || []).some(x => x.id === job.id))) { say(tx("Already in your tracker", "すでにトラッカーにあります"), 1); return; }
+    A.saved = A.saved || [];
+    A.saved.unshift(Object.assign({}, job, { type: "part", workType: "part", status: "saved", savedAt: today(), notes: job.isTemplate ? tx("Typical-range example — confirm on the live listing", "目安の例 — 実際の求人で確認") : "", salary: "", followUp: "", interviewDate: "" }));
+    persist(); say(tx("Saved under Tracker → Shift jobs", "トラッカーの「シフトの仕事」に保存しました"), 1);
+  }));
+  // onboarding industry hint
+  $("btnUseInd")?.addEventListener("click", () => { STATE.onboarding.wizardStep = 3; re(); window.scrollTo(0, 0); });
+  $("btnDiffInd")?.addEventListener("click", () => { const o = STATE.onboarding; o._indManual = true; o._indOfferHidden = true; o.desiredIndustries = []; o.desiredIndustry = ""; STATE.targetJobs.industries = []; re(); });
+  // fast path
+  $$("[data-fp-role]").forEach(b => b.addEventListener("click", () => { const f = v22Fp(); f.roleId = b.dataset.fpRole; if (f.roleId !== "other") f.step = 2; re(); }));
+  $("fpOther")?.addEventListener("input", e => { v22Fp().other = e.target.value.slice(0, 60); persist(); });
+  $("fpOtherGo")?.addEventListener("click", () => { const f = v22Fp(); f.other = ($("fpOther")?.value || "").trim().slice(0, 60); if (!f.other) { say(tx("Type a job first", "職種を入力してください"), 0); return; } f.step = 2; re(); });
+  $$("[data-fp-work]").forEach(b => b.addEventListener("click", () => { const f = v22Fp(); f.work = b.dataset.fpWork; f.step = 3; re(); }));
+  $$("[data-fp-loc]").forEach(b => b.addEventListener("click", () => { v22Fp().loc = b.dataset.fpLoc; re(); }));
+  $$("[data-fp-ja]").forEach(b => b.addEventListener("click", () => { v22Fp().ja = b.dataset.fpJa; re(); }));
+  $("fpShow")?.addEventListener("click", () => { const f = v22Fp(); if (!f.loc || !f.ja) return; f.step = 4; v22FpCommit(); ensureDefaultNote(); re(); window.scrollTo(0, 0); });
+  $("fpBack")?.addEventListener("click", () => { const f = v22Fp(); if (f.step > 1) { f.step--; re(); } else { STATE.view = "landing"; re(); } window.scrollTo(0, 0); });
+  $$("[data-fp-board]").forEach(b => b.addEventListener("click", () => { const job = V22_PT_CACHE[b.dataset.fpBoard]; if (job) { ensureDefaultNote(); applyNowFlow(job); } }));
+  $$("[data-fp-live]").forEach(b => b.addEventListener("click", async () => {
+    try { if (typeof searchLiveJobs === "function") await searchLiveJobs(); } catch (_) {}
+    render();
+  }));
+  $("fpFull")?.addEventListener("click", () => { v22FpCommit(); finalizeWizard(); });
+}
+
 /* ========== ONBOARDING WIZARD (6 questions) ========== */
 function renderOnboarding() {
   const o = STATE.onboarding || {};
@@ -5730,6 +6183,7 @@ function renderOnboarding() {
   } else if (ws === 2) {
     body = `
       <h2>${t("wizard_industry")}</h2>
+      ${v22IndustryHint()}
       <div class="chip-row">
         ${INDUSTRIES.map(ind =>
           `<button type="button" class="chip ${(o.desiredIndustries || []).includes(ind) ? "on" : ""}" data-ind="${esc(ind)}">${esc(ind)}</button>`
@@ -5851,18 +6305,21 @@ function wireOnboarding() {
     const list = Array.isArray(o.desiredIndustries) ? o.desiredIndustries.slice() : [];
     const i = list.indexOf(b.dataset.ind);
     if (i >= 0) list.splice(i, 1); else list.push(b.dataset.ind);
+    o._indManual = true;
     o.desiredIndustries = list;
     o.desiredIndustry = list.join(" / ");
     STATE.targetJobs.industries = list;
     persist(); render();
   }));
   $("btnSelectAllInd")?.addEventListener("click", () => {
+    o._indManual = true;
     o.desiredIndustries = [...INDUSTRIES];
     o.desiredIndustry = o.desiredIndustries.join(" / ");
     STATE.targetJobs.industries = o.desiredIndustries;
     persist(); render();
   });
   $("btnClearInd")?.addEventListener("click", () => {
+    o._indManual = true;
     o.desiredIndustries = [];
     o.desiredIndustry = "";
     STATE.targetJobs.industries = [];
@@ -6388,7 +6845,7 @@ function render() {
   $("btnEn")?.classList.toggle("active", STATE.settings.lang !== "jp");
   const backButton = $("btnBack");
   if (backButton) {
-    backButton.classList.toggle("hidden", !["jobs", "tools", "tracker", "onboarding", "resume-results"].includes(v));
+    backButton.classList.toggle("hidden", !["jobs", "tools", "tracker", "onboarding", "resume-results", "fastpath"].includes(v));
     backButton.setAttribute("aria-label", STATE.settings.lang === "jp" ? "戻る" : "Back");
     backButton.title = STATE.settings.lang === "jp" ? "戻る" : "Back";
   }
@@ -6402,7 +6859,13 @@ function render() {
     document.body.classList.add("no-nav");
     if (progress) progress.classList.add("hidden");
     wireLanding();
+  } else if (v === "fastpath") {
+    main.innerHTML = renderFastPath();
+    if (nav) nav.style.display = "none";
+    document.body.classList.add("no-nav");
+    if (progress) progress.classList.add("hidden");
   } else if (v === "onboarding") {
+    try { v22ApplyIndustrySuggestion(); } catch (_) {}
     main.innerHTML = renderOnboarding();
     if (nav) nav.style.display = "none";
     document.body.classList.add("no-nav");
@@ -6435,6 +6898,7 @@ function render() {
     wireNextPointer();
   }
 
+  try { wireV22(); } catch (e) { console.error("wireV22", e); }
   $$("#bottomNav button").forEach(b => {
     b.classList.toggle("active", b.dataset.view === v);
   });
@@ -6471,6 +6935,7 @@ function wireChrome() {
     document.addEventListener("click", e => { const a = e.target.closest && e.target.closest("a[data-track-link],a[data-src-open]"); if (a && a.href) { markOpened(a.href); STATE.jobsViewed = (STATE.jobsViewed || 0) + 1; persist(); } }, true);
   }
   $("btnBack")?.addEventListener("click", () => {
+    if (STATE.view === "fastpath") { $("fpBack")?.click(); return; }
     if (STATE.view === "onboarding") {
       const step = STATE.onboarding?.wizardStep || 1;
       if (step > 1) STATE.onboarding.wizardStep = step - 1;

@@ -1,3 +1,10 @@
+# V22.0.0
+
+1. Role → industry auto-suggestion (ROLE_INDUSTRY_MAP, suggestIndustriesForRole): top 2 pre-selected, hint + "Use X →" / "Choose different industry", always editable.
+2. Part-time / hourly: extended job shape, renderPartTimeCard, filter row (All · Full-time · Part-time · Remote · Visa support). Wages not from a live feed are labelled "typical range".
+3. No-resume fast path: role (easy-to-hire first) → work type → location + Japanese level → instant results (live feed, 6 board search cards, typical part-time card).
+4. UX: First job in Japan guide, shift chips, near-me (TOKYO_AREAS), Tracker "Shift jobs" column, Trial-shift checklist in the Apply Wizard.
+
 # V21.1.0
 
 1. Default Application Note is auto-created from your CV/profile (EN or 日本語), fully editable in Jobs A3 and Tools.
