@@ -1,3 +1,11 @@
+# V22.2.0
+
+1. Japanese-job-first: centralized JP_JOB_MAP (restaurant/retail/hotel/travel/warehouse/cleaning/teacher/office/caregiver/engineer) with multi-keyword variants per work type.
+2. generateJpKeywords(role, workType, location) appends location (東京/大阪/新宿…); Restaurant+Part-time → ホールスタッフ アルバイト 東京 etc.
+3. Tiered boards: Tier1 Indeed JP / バイトル / タウンワーク / マイナビバイト / 求人ボックス → Tier2 Yolo / GaijinPot / Jobs in Japan / Nippon Job → Tier3 LinkedIn / CareerCross / Daijob.
+4. UI: Japanese keyword bar + copy button; real Apify jobs first; urgency boost for 急募/積極採用/大量募集/即日勤務/未経験歓迎.
+5. Resume & no-resume paths both convert selections to Japanese keywords before search.
+
 # V22.1.0
 
 1. Apify integration: Baitoru + Indeed JP scrapers (run-sync-get-dataset-items). Token in localStorage `fj_apify_token`. Settings under Tools → Apify settings.

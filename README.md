@@ -1,13 +1,15 @@
-# FindJob Now PWA V22.1.0
+# FindJob Now PWA V22.2.0
 
-Japan-focused, on-device, no-account job PWA.
+Japan-job-first, on-device, no-account PWA.
 
-## V22.1.0
-- Real Japanese part-time jobs first (Apify: Baitoru + Indeed JP)
-- ROLE_TO_JP / roleToJapanese() for all JP board searches
-- Tools → Apify settings (token in localStorage `fj_apify_token` only)
-- Result order for part-time: 今すぐ応募できる求人 → feeds → もっと探す → typical card
+## V22.2.0 — Japanese-job-first
+- **JP_JOB_MAP**: multi-keyword Japanese hiring terms per industry × work type (e.g. Restaurant + Part-time → ホールスタッフ アルバイト, カフェスタッフ アルバイト, バリスタ アルバイト…)
+- Location appended automatically (東京 / 大阪 / 新宿…)
+- **Tiered boards**: ① Indeed JP · バイトル · タウンワーク · マイナビバイト · 求人ボックス → ② Yolo · GaijinPot · Jobs in Japan → ③ LinkedIn · CareerCross · Daijob
+- Keyword bar + **Copy** button on results and Boards tab
+- Real Apify jobs first; boost listings with 急募 / 未経験歓迎 / 即日勤務 etc.
+- Resume mode & no-resume mode both convert selections → Japanese keywords → search
 
 ## Deploy
-Upload all files to GitHub Pages root. Hard-refresh for `fj-v22.1.0` service worker cache.
-Set Apify token under Tools → Apify settings to enable live Baitoru/Indeed listings.
+Upload all files to GitHub Pages root. Hard-refresh for service worker `fj-v22.2.0`.
+Optional: Tools → Apify settings for live Baitoru/Indeed dataset items.
