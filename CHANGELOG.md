@@ -1,3 +1,11 @@
+# V22.2.2
+
+1. **Find Jobs restored**: after resume analysis or no-resume / wizard finish, land on **Jobs → Apply now** and auto-fetch real openings.
+2. Auto-refresh when opening Find Jobs if the list is empty or older than 10 minutes.
+3. Work-type filter softened for part-time so public ATS feeds are not emptied (unknown types kept).
+4. Senior junior-role hard-filter skipped when user wants part-time.
+5. Apply section: real openings first; Japanese board search links second; full Search & check third.
+
 # V22.2.1
 
 1. **Fixed NaN% Match / Ready scores**: scoreJobMatch returns an object; filteredJobs was assigning the object to matchScore → Math.round(object)=NaN. Now extracts .score safely.

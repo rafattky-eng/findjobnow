@@ -1,47 +1,93 @@
-// InterpretLiveNow service worker V2.3: Network-First for HTML, cache for assets
-const CACHE = "iln-v2-3-0";
-const ASSETS = ["./manifest.webmanifest", "logo-160.png", "favicon-32.png", "icon-180.png", "icon-192.png", "icon-512.png", "maskable-512.png"];
+// FindJob Now V22.2.2 PWA service worker
+const V = "fj-v22.2.2";
+const BASE = new URL("./", self.location).pathname;
+const SHELL = [
+  BASE,
+  BASE + "index.html",
+  BASE + "manifest.webmanifest",
+  BASE + "styles.css",
+  BASE + "app.js",
+  BASE + "icon-192.png",
+  BASE + "icon-512.png",
+  BASE + "apple-touch-icon.png",
+  BASE + "icon-maskable-512.png",
+  BASE + "favicon-32.png"
+];
+const PDF = [
+  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
+];
+const CDN_HOSTS = new Set(["cdnjs.cloudflare.com"]);
 
-self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+self.addEventListener("install", event => {
+  self.skipWaiting();
+  event.waitUntil((async () => {
+    const cache = await caches.open(V);
+    await Promise.all(SHELL.map(async path => {
+      try {
+        const response = await fetch(path, { cache: "reload" });
+        if (response.ok) await cache.put(path, response);
+      } catch (_) {}
+    }));
+    await Promise.all(PDF.map(async url => {
+      try {
+        const response = await fetch(url, { mode: "no-cors" });
+        await cache.put(url, response);
+      } catch (_) {}
+    }));
+  })());
 });
-self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k.startsWith("fj-") && k !== V).map(k => caches.delete(k)));
+    await self.clients.claim();
+  })());
 });
 
-self.addEventListener("fetch", e => {
-  const r = e.request;
-  if (r.method !== "GET" || new URL(r.url).origin !== self.location.origin) return;
+self.addEventListener("fetch", event => {
+  const request = event.request;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  const isNavigation = request.mode === "navigate";
 
-  const url = new URL(r.url);
-  const isHTML = r.mode === "navigate" || url.pathname.endsWith("/") || url.pathname.endsWith("index.html") || url.pathname === "" || /InterpretLiveNow\/?$/.test(url.pathname);
-
-  if (isHTML) {
-    // Network First for HTML so deploys are visible immediately
-    e.respondWith(
-      fetch(r).then(res => {
-        if (res.ok) {
-          const clone = res.clone();
-          caches.open(CACHE).then(c => c.put(r, clone));
+  if (url.origin === self.location.origin) {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request);
+        if (response && response.ok) {
+          const cache = await caches.open(V);
+          try { await cache.put(request, response.clone()); } catch (_) {}
         }
-        return res;
-      }).catch(() => caches.match(r, { ignoreSearch: true }).then(hit => hit || caches.match("./") || caches.match("index.html")))
-    );
+        return response;
+      } catch (_) {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        if (isNavigation) {
+          const shell = await caches.match(BASE + "index.html") || await caches.match(BASE);
+          if (shell) return shell;
+        }
+        throw _;
+      }
+    })());
     return;
   }
 
-  // Cache-first for static assets
-  e.respondWith(
-    caches.open(CACHE).then(async c => {
-      const hit = await c.match(r, { ignoreSearch: true });
-      if (hit) return hit;
+  if (CDN_HOSTS.has(url.hostname)) {
+    event.respondWith((async () => {
+      const cached = await caches.match(request);
+      if (cached) return cached;
       try {
-        const res = await fetch(r);
-        if (res.ok) c.put(r, res.clone());
-        return res;
-      } catch {
-        return hit || Response.error();
+        const response = await fetch(request);
+        if (response && (response.ok || response.type === "opaque")) {
+          const cache = await caches.open(V);
+          try { await cache.put(request, response.clone()); } catch (_) {}
+        }
+        return response;
+      } catch (_) {
+        return cached || Response.error();
       }
-    })
-  );
+    })());
+  }
 });

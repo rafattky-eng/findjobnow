@@ -1,3 +1,4 @@
+// FindJob Now V22.2.2 — Restore Find Jobs auto-recommendations (resume + no-resume → Apply now); search links second; soften part-time filter so feeds are not emptied.
 // FindJob Now V22.2.1 — Fix NaN% match/ready scores; A1 best-fit up to 15; bilingual JP+EN keyword chips with per-keyword / copy-all.
 // FindJob Now V22.2.0 — Japanese-job-first: JP_JOB_MAP multi-keyword generation, tiered JP boards (Indeed/Baitoru/TownWork first), location-appended keywords, urgency boost (急募/未経験歓迎), keyword display + copy.
 // FindJob Now V22.1.0 — Apify Baitoru + Indeed JP real part-time jobs, Japanese keyword mapping, settings token, results order (live first / search fallback).
@@ -14,7 +15,7 @@
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "22.2.1";
+const APP_VERSION = "22.2.2";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -1568,14 +1569,19 @@ function finalizeWizard() {
   buildTargetDNA({ dna: STATE.dna, scores: STATE.scores, missing: STATE.profile?.missing, name: STATE.profile?.name });
   // Auto-add foreigner-friendly companies into targets
   if (typeof autoSuggestTargetCompanies === "function") autoSuggestTargetCompanies();
-  STATE.view = "dashboard";
+  // Always land on Find Jobs → Apply now with automatic recommendations
+  STATE.view = "jobs";
+  STATE._jobsSection = "apply";
   persist();
   say(t("analysis_done"), 1);
   render();
-  // Kick off live job search in background so Matches tab is populated
-  if (typeof searchLiveJobs === "function") {
-    setTimeout(() => searchLiveJobs(), 400);
-  }
+  // Auto-fetch real openings (ATS feeds) + broader live search
+  setTimeout(() => {
+    try {
+      if (typeof refreshLiveOpeningsV20 === "function") refreshLiveOpeningsV20();
+      else if (typeof searchLiveJobs === "function") searchLiveJobs();
+    } catch (_) {}
+  }, 250);
 }
 // FindJob Now V7.2 — Japan-focused job discovery + company directory + multi-role + richer live matches
 
@@ -1647,7 +1653,8 @@ function workTypeAllowed(job) {
   const w = Array.isArray(o.workTypes) ? o.workTypes : [];
   if (!w.length || w.length >= 2) return true;
   const t = job.workType || "unknown";
-  if (w[0] === "part") return t === "part";               // part time needs explicit evidence
+  // Part preference: keep explicit part + unknown (many ATS posts omit type). Full posts still allowed so recommendations are not empty.
+  if (w[0] === "part") return t === "part" || t === "unknown" || t === "other";
   return t === "full" || t === "unknown";                  // full time: stated or not stated
 }
 function workTypeJobLabel(t) {
@@ -2931,8 +2938,10 @@ async function recommendLiveOpenings() {
       }
     }
     // V21: hard-filter junior roles for senior / executive profiles
+    // Skip this filter when user explicitly wants part-time / hourly (service roles)
+    const wantsPart = (STATE.onboarding?.workTypes || []).includes("part") || (typeof v22tf === "function" && v22tf().type === "part");
     const yrs = STATE.dna?.yrs || 0;
-    const senior = yrs >= 10 || STATE.dna?.seniority === "executive" || /executive_leader|travel_executive/i.test(STATE.dna?.archetype?.id || "");
+    const senior = !wantsPart && (yrs >= 10 || STATE.dna?.seniority === "executive" || /executive_leader|travel_executive/i.test(STATE.dna?.archetype?.id || ""));
     if (senior && /\bassistant\b|\bjunior\b|\bclerk\b|receptionist|\bcoordinator\b|\bspecialist\b|\brepresentative\b|support agent|entry[- ]level|intern\b|trainee|front desk/i.test(job.title || "")) continue;
 
     const scored = scoreJobMatch(job, STATE.profile, STATE.targetDNA, STATE.onboarding);
@@ -3041,11 +3050,17 @@ function renderApplySection() {
   const at = STATE._lastLiveOpeningsAt ? new Date(STATE._lastLiveOpeningsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const p = STATE.profile || {};
   const langs = (p.languages || []).filter(l => l.rank >= 3).map(l => l.lang + (l.rank === 5 ? " (native)" : "")).join(" · ");
+  const wantsPart = (STATE.onboarding?.workTypes || []).includes("part") || (typeof v22tf === "function" && v22tf().type === "part");
+  const loc = (selectedLocations()[0] || STATE.onboarding?.location || "Tokyo");
+  const gen = typeof generateJpKeywords === "function" ? generateJpKeywords(active, wantsPart ? "part" : "full", loc) : null;
+  const tierBoards = (gen && typeof buildTieredBoardLinks === "function")
+    ? buildTieredBoardLinks(gen.primary, gen.locJp, wantsPart).filter(b => b.tier === 1).slice(0, 5)
+    : [];
   return `
   ${renderNextStepRail()}
   ${!(STATE.masterNote || "").trim() ? `<div class="card accent" id="v21NoteWarn" style="margin:8px 0;padding:16px;border:3px solid var(--ac,#F5B400)">
     <div style="font-size:20px;font-weight:900;line-height:1.3;color:var(--ac,#F5B400)">⚠ ${tx("Missing Default Note! Write it in Tools to hit 100% Readiness.", "標準の応募文がありません！ツールで書いて準備度100%を目指しましょう。")}</div>
-    <p class="sub" style="margin:8px 0 10px">${tx("Executive applications need a strong default note. You can write it right here (section A3 below) or in Tools.", "エグゼクティブ応募には強い応募文が必要です。下のA3、またはツールで書けます。")}</p>
+    <p class="sub" style="margin:8px 0 10px">${tx("A short default note helps every application. Write it here (A3) or in Tools.", "短い標準の応募文があると毎回の応募がスムーズです。A3またはツールで作成できます。")}</p>
     <button type="button" class="btn primary" id="btnJumpNote" style="width:100%">✍ ${tx("Create my default note now", "標準の応募文を今すぐ作成")}</button>
   </div>` : ""}
   ${STATE.masterNoteAuto && (STATE.masterNote || "").trim() ? `<div class="card" style="margin:8px 0;padding:12px;border:2px solid #3FB68B">
@@ -3054,10 +3069,10 @@ function renderApplySection() {
     <button type="button" class="btn secondary sm" id="btnJumpNote2">✍ ${tx("Review / edit note", "応募文を確認・編集")}</button>
   </div>` : ""}
   <div class="card" style="margin:8px 0;padding:12px">
-    <div style="font-size:14px;font-weight:800">⚡ ${tx("Apply now — executive openings", "今すぐ応募 — エグゼクティブ求人")}</div>
-    <p class="sub" style="margin:4px 0 8px">${tx("Resume-matched ATS openings and institutional portals. You always submit on the employer site.", "履歴書に合うATS求人と公的ポータル。送信は常に雇用主サイトで行います。")}</p>
-    <div style="font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ac)">${tx("FROM YOUR RESUME", "履歴書から")}</div>
-    <p class="sub" style="margin:4px 0 8px">${p.yrs ? `<strong>${p.yrs}+ ${tx("yrs", "年")}</strong>` : ""}${langs ? " · " + esc(langs) : ""}${p.seniority ? " · " + esc(p.seniority) : ""}</p>
+    <div style="font-size:14px;font-weight:800">⚡ ${tx("Apply now — real openings", "今すぐ応募 — 実際の求人")}</div>
+    <p class="sub" style="margin:4px 0 8px">${tx("Automatic recommendations from public job feeds. Ranked for your role. You always submit on the employer site.", "公開フィードから自動おすすめ。職種に合わせて並べ替え。送信は常に雇用主サイトで行います。")}</p>
+    <div style="font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ac)">${STATE.cvText || STATE.cvFileMeta ? tx("FROM YOUR RESUME", "履歴書から") : tx("FROM YOUR SELECTIONS", "選択条件から")}</div>
+    <p class="sub" style="margin:4px 0 8px">${p.yrs ? `<strong>${p.yrs}+ ${tx("yrs", "年")}</strong>` : ""}${langs ? " · " + esc(langs) : ""}${active ? " · " + esc(active) : ""}${p.seniority ? " · " + esc(p.seniority) : ""}</p>
     ${renderRolePicker(false)}
     <button type="button" class="btn primary" id="btnSearchJobs" style="width:100%" ${STATE._liveBusy ? "disabled" : ""}>
       ${STATE._liveBusy ? tx("Refreshing live openings…", "ライブ求人を更新中…") : tx("🔄 Refresh live openings", "🔄 ライブ求人を更新")}
@@ -3070,13 +3085,24 @@ function renderApplySection() {
   <div style="margin-top:12px">
     <div style="font-size:14px;font-weight:800">🎯 ${tx("A1 · Best-fit openings (top 15)", "A1 · おすすめ求人（上位15件）")}</div>
     ${STATE._liveBusy ? `<p class="sub">${tx("Fetching public ATS feeds…", "公開ATSフィードを取得中…")}</p>` : ""}
-    ${openings.length ? openings.map(renderOpeningCard).join("") : openingsAll.length ? `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No opening matches the current filters — change the chips above.", "現在の条件に合う求人がありません。上のチップを変更してください。")}</p></div>` : `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No live opening matched this role in the connected feeds. Try another role, or use institutional portals and Search & check boards.", "接続フィードにこの職種の一致がありません。職種を変えるか、公的ポータルと「探して確認」を使ってください。")}</p></div>`}
+    ${openings.length ? openings.map(renderOpeningCard).join("") : openingsAll.length ? `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0">${tx("No opening matches the current filters — change the chips above.", "現在の条件に合う求人がありません。上のチップを変更してください。")}</p></div>` : `<div class="card" style="padding:14px;margin-top:8px"><p class="sub" style="margin:0 0 8px">${tx("Loading recommendations… or tap Refresh. Public feeds cover part of the market — Japanese boards below help for part-time and local roles.", "おすすめを読み込み中…または「更新」をタップ。公開フィードは市場の一部です。パート・地元求人は下の日本語サイトが有効です。")}</p>
+      <button type="button" class="btn primary sm" id="btnSearchJobsEmpty" ${STATE._liveBusy ? "disabled" : ""}>🔄 ${tx("Fetch real openings now", "実際の求人を取得")}</button>
+    </div>`}
   </div>
+
+  ${gen ? renderJpKeywordBar(gen.pairs || gen.keywordsWithLoc, gen.primary) : ""}
+  ${tierBoards.length ? `<div class="card" style="margin-top:10px;padding:12px">
+    <div style="font-size:13px;font-weight:800">② ${tx("Search Japanese boards (second option)", "日本語求人サイトで検索（2番目の方法）")}</div>
+    <p class="sub" style="margin:4px 0 8px;font-size:11px">${tx("Open a board with your Japanese keywords pre-filled when feeds have few matches.", "フィードが少ないときは、日本語キーワード入りで求人サイトを開いてください。")}</p>
+    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${tierBoards.map(b =>
+      `<a class="chip board-chip" href="${esc(safeUrl(b.url))}" target="_blank" rel="noopener" data-track-link style="text-decoration:none">${esc(b.name)}</a>`
+    ).join("")}</div>
+  </div>` : ""}
 
   ${renderInstitutionalTrack()}
   ${renderMasterNoteEditor()}
   ${typeof renderAddJobByUrlCard === "function" ? renderAddJobByUrlCard() : ""}
-  <p class="sub" style="margin:12px 0 0">${tx("Need more boards and Arabic / keyword search?", "他の求人ボードやアラビア語・キーワード検索は？")}
+  <p class="sub" style="margin:12px 0 0">${tx("More boards, agencies, and keyword search:", "他の求人ボード・エージェント・キーワード検索：")}
     <button type="button" class="btn secondary sm" data-jsec="check">🔎 ${tx("Search & check", "探して確認")}</button>
   </p>`;
 }
@@ -3269,10 +3295,17 @@ function wireJobs() {
   wireSwipeTabs();
   if (typeof wireBoost === "function") wireBoost();
   if (typeof wireSources === "function") wireSources();
-  $("btnSearchJobs")?.addEventListener("click", () => {
+  const doRefresh = () => {
     if (typeof refreshLiveOpeningsV20 === "function") refreshLiveOpeningsV20();
-    else searchLiveJobs();
-  });
+    else if (typeof searchLiveJobs === "function") searchLiveJobs();
+  };
+  $("btnSearchJobs")?.addEventListener("click", doRefresh);
+  $("btnSearchJobsEmpty")?.addEventListener("click", doRefresh);
+  // Auto-recommend when opening Find Jobs with empty / stale list
+  const stale = !STATE._lastLiveOpeningsAt || (Date.now() - STATE._lastLiveOpeningsAt > 10 * 60 * 1000);
+  if ((!STATE._lastLiveOpenings || !STATE._lastLiveOpenings.length || stale) && !STATE._liveBusy) {
+    setTimeout(doRefresh, 200);
+  }
   if (typeof wireV20ApplyCards === "function") wireV20ApplyCards();
   if (typeof wireDiscoveryExtras === "function") wireDiscoveryExtras();
   if (typeof wireLive === "function") wireLive();
