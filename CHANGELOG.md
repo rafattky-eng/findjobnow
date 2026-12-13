@@ -1,3 +1,23 @@
+# V22.3.2
+
+1. **Root-cause fix for unrelated jobs**: the no-resume results screen listed saved jobs with no role check, and older versions had saved unrelated jobs (e.g. Notion “Enablement” roles). A display-time relevance guard now runs on **every** screen (Apply now, no-resume results, part-time block).
+2. **Stale data purge**: saved job lists from versions before 22.3.2 are cleared once on update and re-fetched with the relevance filter.
+3. No-resume results: header shows real count, up to 120 jobs (max 2 per company), no 25-job cap.
+4. Job-board results also match on company name (e.g. 旅行 companies); templates / search links are never listed as jobs.
+5. Travel/Hotel roles also query extra travel-company ATS boards (best effort).
+6. Service worker revalidates app files on every load; `app.js` URL is versioned so the new version loads without a hard refresh.
+7. Version shown next to the live list header (v22.3.2) so you can confirm which build you are on.
+
+# V22.3.1
+
+1. **Relevance filter**: every job must match the selected role(s). ATS / remote-feed jobs need a title match; Indeed JP / Baitoru results need a title or description match. Unrelated roles (e.g. “Enablement Program Manager” for Travel / Tour) are dropped.
+2. **Role families** (Travel/Tour, Hotel, Restaurant, Retail, Warehouse, Cleaning, Teacher, Caregiver, Engineer, Office) with Japanese + English synonyms (e.g. ツアーガイド, 添乗員, インバウンド, 旅行カウンター).
+3. **More searches**: up to 6 role-specific Japanese keywords per Apify actor; Remotive/Jobicy searched with the role’s English terms; all selected roles are searched.
+4. Relevant jobs rank first; legacy fallback is also relevance-filtered.
+5. “Typical range” example card moved below real jobs, collapsed and labelled “not a live vacancy”; no duplicate list.
+6. Clear tip when few jobs match, with a shortcut to Apify settings (needed for Indeed JP / Baitoru volume).
+7. Hourly wage chip on board results; “unknown” work type shown as “Type not stated”.
+
 # V22.3.0
 
 1. **More real jobs, both flows**: `fetchRealJapanJobs()` runs

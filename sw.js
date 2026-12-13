@@ -1,5 +1,5 @@
-// FindJob Now V22.3.0 PWA service worker
-const V = "fj-v22.3.0";
+// FindJob Now V22.3.2 PWA service worker
+const V = "fj-v22.3.2";
 const BASE = new URL("./", self.location).pathname;
 const SHELL = [
   BASE,
@@ -55,14 +55,14 @@ self.addEventListener("fetch", event => {
   if (url.origin === self.location.origin) {
     event.respondWith((async () => {
       try {
-        const response = await fetch(request);
+        const response = await fetch(request, { cache: "no-cache" }); // always revalidate so new versions show up without a hard refresh
         if (response && response.ok) {
           const cache = await caches.open(V);
           try { await cache.put(request, response.clone()); } catch (_) {}
         }
         return response;
       } catch (_) {
-        const cached = await caches.match(request);
+        const cached = await caches.match(request, { ignoreSearch: true });
         if (cached) return cached;
         if (isNavigation) {
           const shell = await caches.match(BASE + "index.html") || await caches.match(BASE);
