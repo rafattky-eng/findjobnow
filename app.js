@@ -1,4 +1,3 @@
-// FindJob Now V22.4.0 — Professional mode: industry detected from resume, role+industry matching, one-tap market searches, employer directory, redesigned Apply screen.
 // FindJob Now V22.3.2 — Relevance guard on every screen (fast-path + Apply), stale saved results purged, cache revalidation.
 // FindJob Now V22.3.1 — Role-relevance filter: only jobs matching the selected role are shown; role-specific JP keywords; template card demoted.
 // FindJob Now V22.3.0 — Real Japan job fetcher (Apify + ATS + Remotive/Jobicy), pool up to 120, max 2 roles per company; resume + no-resume both land on Jobs → Apply.
@@ -20,7 +19,7 @@
 // FindJob Now V17.0.2 — Smart Apply reliability and job-source accuracy: Master Application Profile, Default Application Note, Apply Readiness Score, enhanced Apply Kit. Local-only, never auto-submit.
 // FindJob Now V16.0.0 — Easy Apply evidence, freshness, ranking, visa signals, filters, funnel analytics
 // FindJob Now V9.9.0 — Real-job-first ranking + foreigner-focused filters
-const APP_VERSION = "22.4.0";
+const APP_VERSION = "22.3.2";
 const DNA_ENGINE_VERSION = 7;
 const STORAGE_KEY = "fj2_state";
 
@@ -51,8 +50,6 @@ function defaultState() {
     _jobsSection: "apply",
     _lastLiveOpenings: [],
     _lastLiveOpeningsAt: 0,
-    _indSel: null,
-    _qSel: 0,
     _activeRole: null,
     scores: null,
     matches: null,
@@ -126,13 +123,12 @@ function migrate(raw) {
   if (!s._jobsSection) s._jobsSection = "apply";
   if (!Array.isArray(s._lastLiveOpenings)) s._lastLiveOpenings = [];
   // V22.3.2: old versions saved unrelated jobs — drop stale fetched results once per version so a fresh, role-filtered list is fetched
-  if (!Array.isArray(s._indSel)) s._indSel = null;
-  if (s._listVersion !== "22.4.0") {
+  if (s._listVersion !== "22.3.2") {
     s._lastLiveOpenings = [];
     s._apifyJobs = [];
     s._lastLiveOpeningsAt = 0;
     if (Array.isArray(s.jobs)) s.jobs = s.jobs.filter(j => j && !/greenhouse|lever|ashby|smartrecruiters|remotive|jobicy|バイトル|indeed|apify/i.test(String(j.source || "")));
-    s._listVersion = "22.4.0";
+    s._listVersion = "22.3.2";
   }
   if (s._lastLiveOpeningsAt == null) s._lastLiveOpeningsAt = 0;
   // Seed masterProfile name from existing profile / onboarding when empty
@@ -1252,18 +1248,6 @@ function v22RelevanceTier(job, profiles, isBoard) {
   const title = String(job.title || ""), desc = String(job.description || "");
   let best = 0;
   for (const p of profiles) {
-    if (p.kind === "pro") {
-      // Professional / executive: role fit + industry fit (a shared word like "Director" is NOT enough)
-      const company = String(job.company || "");
-      const indFit = !p.indRe ? true : (p.indRe.test(title) || (p.indCo && p.indCo.test(company)) || v22CountMatches(p.indRe, desc) >= 3);
-      const roleT = p.roleFit.test(title);
-      let t = 0;
-      if (roleT && indFit) t = 3;
-      else if (p.indRe && indFit && (V22_SENIOR_TITLE.test(title) || (p.fnRe && p.fnRe.test(title)))) t = 2;
-      else if (roleT) t = 1; // transferable leadership role in another industry
-      best = Math.max(best, t);
-      continue;
-    }
     if (p.exclude && p.exclude.test(title)) continue;
     if (p.title.test(title)) return 2;
     if (isBoard && (desc || job.company) && p.title.test(desc + " " + String(job.company || ""))) best = Math.max(best, 1);
@@ -1275,164 +1259,6 @@ function v22RelevanceTier(job, profiles, isBoard) {
   }
   return best;
 }
-
-/* ============================================================
-   V22.4.0 — Profile intelligence (professional / executive mode)
-   Detects industry + seniority from the resume, then matches jobs on
-   ROLE + INDUSTRY (not just a shared word like "Director").
-   ============================================================ */
-const V22_INDUSTRIES = {
-  travel: {
-    en: "Travel, Tourism & Hospitality", jp: "旅行・観光・ホテル", q: ["travel", "tourism", "hospitality"], qjp: ["旅行", "観光", "インバウンド"],
-    re: /\btravel|tourism|\btours?\b|\bota\b|inbound|itinerar|airline|aviation|airport|cruise|resort|hotel|hospitality|ryokan|\bmice\b|destination|vacation|旅行|観光|ホテル|宿泊|航空|インバウンド|トラベル|ツアー/i,
-    co: /airbnb|expedia|booking\.com|agoda|trip\.com|tripadvisor|klook|getyourguide|viator|skyscanner|rakuten travel|楽天トラベル|jalan|じゃらん|ikyu|一休|\bjtb\b|エイチ・アイ・エス|^h\.?i\.?s\.?(\b|$)|kintetsu|近畿日本ツーリスト|日本旅行|\bana\b|\bjal\b|全日空|日本航空|hoshino|星野リゾート|marriott|hilton|hyatt|\bihg\b|accor|four seasons|kayak|trivago|hopper|amadeus|sabre|travelport|ctrip|soho house|peninsula/i
-  },
-  tech: { en: "Technology & Software", jp: "IT・ソフトウェア", q: ["software", "SaaS", "technology"], qjp: ["IT", "ソフトウェア"],
-    re: /software|\bsaas\b|\bcloud\b|\bai\b|artificial intelligence|cyber|semiconductor|developer platform|ソフトウェア|クラウド|情報システム|システム開発/i },
-  ecommerce: { en: "E-commerce & Retail", jp: "EC・小売", q: ["e-commerce", "retail", "marketplace"], qjp: ["EC", "小売"],
-    re: /e-?commerce|marketplace|\bretail|consumer goods|\bd2c\b|通販|小売|ＥＣ|ネット販売/i },
-  finance: { en: "Finance & Insurance", jp: "金融・保険", q: ["finance", "banking", "insurance"], qjp: ["金融", "保険"],
-    re: /\bbank|banking|fintech|insurance|asset management|investment|securities|wealth|payments?\b|銀行|金融|保険|証券|決済/i },
-  healthcare: { en: "Healthcare & Pharma", jp: "医療・製薬", q: ["healthcare", "pharma", "medical"], qjp: ["医療", "製薬"],
-    re: /healthcare|medical|pharma|biotech|clinical|hospital|医療|製薬|ヘルスケア|病院/i },
-  marketing: { en: "Marketing, Media & Advertising", jp: "マーケ・広告", q: ["marketing", "advertising", "media"], qjp: ["マーケティング", "広告"],
-    re: /marketing|advertis|\bmedia\b|\bpr\b|public relations|広告|マーケティング|広報/i },
-  education: { en: "Education & Training", jp: "教育", q: ["education", "training"], qjp: ["教育"],
-    re: /education|\bschool|university|edtech|curriculum|教育|学校|大学/i },
-  logistics: { en: "Logistics & Supply Chain", jp: "物流", q: ["logistics", "supply chain"], qjp: ["物流"],
-    re: /logistic|supply chain|freight|shipping|warehouse|3pl|物流|倉庫|貨物/i },
-  manufacturing: { en: "Manufacturing & Automotive", jp: "製造・自動車", q: ["manufacturing", "automotive"], qjp: ["製造", "自動車"],
-    re: /manufactur|automotive|industrial|machinery|製造|自動車|機械/i },
-  consulting: { en: "Consulting & Advisory", jp: "コンサル", q: ["consulting", "advisory"], qjp: ["コンサルタント"],
-    re: /consult|advisory|strategy firm|コンサル/i },
-  realestate: { en: "Real Estate", jp: "不動産", q: ["real estate", "property"], qjp: ["不動産"],
-    re: /real estate|\bproperty\b|leasing|不動産/i },
-  fnb: { en: "Food & Beverage", jp: "飲食・フード", q: ["restaurant", "food and beverage"], qjp: ["飲食"],
-    re: /restaurant|food service|food and beverage|\bf&b\b|beverage|飲食|フード|外食/i }
-};
-
-const V22_EXEC_TITLE = /director|head of|\bhead\b|chief|\bvp\b|vice president|president|general manager|managing|country|executive|\bmanager\b|\blead\b|部長|責任者|統括|本部長|代表|取締役|マネージャー/i;
-const V22_SENIOR_TITLE = /manager|head|lead|director|principal|senior|chief|\bvp\b|president|supervisor|責任者|マネージャー|部長|リーダー|統括/i;
-const V22_FN_TERMS = [
-  [/operation|オペレーション|運営/i, "operations|オペレーション|運営"],
-  [/business development|\bbd\b|alliance|partnership|事業開発|アライアンス/i, "business development|\\bbd\\b|partner|alliance|事業開発|アライアンス|提携"],
-  [/sales|営業/i, "sales|営業"],
-  [/marketing|マーケ/i, "marketing|マーケ"],
-  [/product|プロダクト/i, "product|プロダクト"],
-  [/customer|support|サポート/i, "customer|support|サポート|顧客"],
-  [/finance|財務/i, "finance|財務|経理"],
-  [/hr|people|人事/i, "\\bhr\\b|people|talent|人事"]
-];
-const V22_ROLE_JP = [[/country manager/i, "カントリーマネージャー"], [/operations director/i, "オペレーション ディレクター"], [/general manager/i, "ゼネラルマネージャー"], [/director/i, "ディレクター"], [/head of/i, "責任者"], [/business development/i, "事業開発"], [/manager/i, "マネージャー"]];
-
-function v22CountMatches(re, text) {
-  if (!re || !text) return 0;
-  const m = String(text).match(new RegExp(re.source, "gi"));
-  return m ? m.length : 0;
-}
-
-/** Industries inferred from resume text + profile fields (unless the user has overridden them). */
-function v22DetectIndustries() {
-  const score = {};
-  const add = (id, n) => { score[id] = (score[id] || 0) + n; };
-  const cv = String(STATE.cvText || "");
-  const explicit = [].concat(STATE.onboarding?.desiredIndustries || [], STATE.onboarding?.desiredIndustry || [], STATE.targetJobs?.industries || [], STATE.masterProfile?.preferredIndustries || []).map(x => String(x || "")).filter(Boolean);
-  const fields = [].concat(STATE.dna?.archetype?.en || "", STATE.targetDNA?.currentIdentity || "", STATE.targetDNA?.targetIdentity || "", STATE.profile?.skills || [], STATE.masterProfile?.preferredRoles || [], STATE.targetJobs?.titles || [], STATE.onboarding?.desiredRole || "").join(" \n ");
-  for (const [id, ind] of Object.entries(V22_INDUSTRIES)) {
-    add(id, v22CountMatches(ind.re, cv));
-    add(id, 4 * v22CountMatches(ind.re, fields));
-    explicit.forEach(e => { if (ind.re.test(e) || e.toLowerCase().includes(id)) add(id, 10); });
-  }
-  const ranked = Object.entries(score).filter(([, n]) => n >= 4).sort((a, b) => b[1] - a[1]);
-  if (!ranked.length) return [];
-  const top = ranked[0][1];
-  return ranked.filter(([, n]) => n >= Math.max(4, top * 0.5)).slice(0, 2).map(([id]) => id);
-}
-/** Industries in use: the user's override (chips) or the detected ones. */
-function v22Industries() {
-  const sel = Array.isArray(STATE._indSel) ? STATE._indSel : v22DetectIndustries();
-  return sel.filter(id => V22_INDUSTRIES[id]);
-}
-
-/** Professional / executive mode: resume present, not a part-time search, and senior or non-service targets. */
-function v22IsProMode() {
-  if (!(STATE.cvText || STATE.cvFileMeta)) return false;
-  const wts = STATE.onboarding?.workTypes || [];
-  let tfType = ""; try { tfType = typeof v22tf === "function" ? v22tf().type : ""; } catch (_) {}
-  if ((wts.includes("part") && !wts.includes("full")) || tfType === "part") return false;
-  const titles = [...(STATE.targetJobs?.titles || []), STATE.onboarding?.desiredRole].filter(Boolean);
-  if (titles.some(t => V22_EXEC_TITLE.test(t))) return true;
-  const yrs = Number(STATE.profile?.yrs) || 0;
-  const allService = titles.length > 0 && titles.every(t => { const p = v22RoleProfile(t); return p && !p.custom; });
-  return yrs >= 8 && !allService;
-}
-
-/** Title-level "role fit" regex for one target title (e.g. Country Manager → country manager / GM / MD / regional head). */
-function v22RoleFitRe(title) {
-  const t = String(title || "").toLowerCase();
-  if (!t.trim()) return null;
-  const parts = [];
-  if (/country/.test(t)) parts.push("country (manager|head|director|lead|representative)", "general manager", "managing director", "regional (director|manager|head)", "head of");
-  if (/director|head|chief|\bvp\b|president/.test(t)) parts.push("director", "head of", "\\bvp\\b", "vice president", "chief", "president", "general manager", "managing director", "部長", "本部長", "事業部長", "統括", "代表", "取締役", "執行役員");
-  if (!/country/.test(t) && !/director|head|chief|\bvp\b|president/.test(t) && /manager|lead|supervisor/.test(t)) parts.push("manager", "\\blead\\b", "マネージャー", "責任者", "リーダー");
-  const stop = /^(country|director|head|chief|manager|lead|operations|executive|management|senior|junior)$/;
-  t.split(/[^a-z0-9\u3040-\u30ff\u4e00-\u9fff]+/).filter(x => x.length >= 3 && !V22_GENERIC_WORDS.test(x) && !stop.test(x)).forEach(x => parts.push(x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  return parts.length ? parts.join("|") : null;
-}
-
-/** The professional search profile used for fetching, matching and the UI. */
-function v22ProProfile() {
-  const all = [...new Set([...(STATE.targetJobs?.titles || []), STATE.onboarding?.desiredRole].map(x => String(x || "").trim()).filter(Boolean))];
-  const picked = STATE._jobRole && all.includes(STATE._jobRole) ? [STATE._jobRole] : all;
-  const roles = picked.slice(0, 4);
-  const soft = [...new Set((STATE.masterProfile?.preferredRoles || []).map(x => String(x || "").trim()).filter(Boolean))].filter(r => !all.includes(r)).slice(0, 3);
-  const fitSrc = roles.map(v22RoleFitRe).filter(Boolean).join("|");
-  const roleFit = new RegExp(fitSrc || "$^", "i");
-  const industries = v22Industries();
-  const defs = industries.map(id => V22_INDUSTRIES[id]);
-  const indRe = defs.length ? new RegExp(defs.map(d => d.re.source).join("|"), "i") : null;
-  const coSrc = defs.filter(d => d.co).map(d => d.co.source).join("|");
-  const indCo = coSrc ? new RegExp(coSrc, "i") : null;
-  const fnText = [...roles, ...soft].join(" ");
-  const fnSrc = V22_FN_TERMS.filter(([re]) => re.test(fnText)).map(([, src]) => src).join("|");
-  const fnRe = fnSrc ? new RegExp(fnSrc, "i") : null;
-  return { kind: "pro", id: "pro", role: roles[0] || "", roles, soft, industries, title: roleFit, roleFit, indRe, indCo, fnRe, exclude: null, custom: false, en: [], jp: [] };
-}
-
-/** Search queries for the professional profile: role × industry, English + Japanese. */
-function v22ProQueries(p) {
-  const defs = (p.industries || []).map(id => V22_INDUSTRIES[id]).filter(Boolean);
-  const en = [], jp = [];
-  const roles = (p.roles || []).slice(0, 3);
-  if (defs.length) {
-    defs.slice(0, 2).forEach(d => roles.forEach(r => en.push(`${r} ${d.q[0]}`)));
-    (p.soft || []).slice(0, 2).forEach(r => en.push(defs.some(d => d.re.test(r)) ? r : `${r} ${defs[0].q[0]}`));
-    defs.slice(0, 2).forEach(d => en.push(`head ${d.q[0]} Japan`));
-  } else {
-    roles.forEach(r => en.push(r));
-    (p.soft || []).forEach(r => en.push(r));
-  }
-  const jpRole = r => { for (const [re, jpw] of V22_ROLE_JP) if (re.test(r)) return jpw; return ""; };
-  defs.slice(0, 2).forEach(d => roles.forEach(r => { const j = jpRole(r); if (j) jp.push(`${j} ${d.qjp[0]}`); }));
-  defs.slice(0, 2).forEach(d => { jp.push(`${d.qjp[0]} 事業部長`); jp.push(`${d.qjp[0]} マネージャー`); });
-  if (!defs.length) roles.forEach(r => { const j = jpRole(r); if (j) jp.push(j); });
-  const uniq = a => [...new Set(a.map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean))];
-  return { en: uniq(en).slice(0, 8), jp: uniq(jp).slice(0, 4) };
-}
-
-/** Profiles used for relevance: professional profile, or one profile per selected service/entry role. */
-function v22ActiveProfiles() {
-  if (v22IsProMode()) return [v22ProProfile()];
-  return v22SelectedRoles().map(v22RoleProfile).filter(Boolean);
-}
-
-const V22_EMPLOYERS = {
-  travel: ["HIS", "JTB", "Klook", "Tripadvisor", "Expedia", "Booking.com", "Agoda", "Trip.com", "Rakuten Travel", "Airbnb", "Skyscanner", "GetYourGuide", "Viator", "Kintetsu International", "ANA", "JAL", "Hoshino Resorts", "Marriott", "Hilton", "Hyatt", "IHG", "Accor"],
-  tech: ["Google", "Amazon", "Microsoft", "Salesforce", "Rakuten", "Mercari", "LINE Yahoo", "SmartNews", "Indeed"],
-  finance: ["Goldman Sachs", "JPMorgan", "Morgan Stanley", "Citi", "Rakuten Group", "SBI", "PayPay", "Stripe"],
-  ecommerce: ["Amazon Japan", "Rakuten", "Mercari", "ZOZO", "Shopify", "Uniqlo"],
-  healthcare: ["Pfizer", "Novartis", "Takeda", "Johnson & Johnson", "Roche", "MSD"]
-};
 
 /** Roles currently selected by the user (active role first). */
 function v22SelectedRoles() {
@@ -1446,20 +1272,13 @@ function v22SelectedRoles() {
  * only jobs that really match the selected role(s) are ever shown. Templates / seeds are never listed.
  */
 function v22VisibleOpenings(list) {
-  const profs = v22ActiveProfiles();
-  const pro = profs.length && profs[0].kind === "pro";
+  const profs = v22SelectedRoles().map(v22RoleProfile).filter(Boolean);
   return (list || []).filter(j => {
     if (!j || !j.title || j.isTemplate || j.source === "Seed" || j.source === "Search link") return false;
     if (!profs.length) return true;
     const board = /バイトル|baitoru|indeed|apify/i.test(String(j.source || ""));
-    return v22RelevanceTier(j, profs, board) >= (pro ? 2 : (board ? 1 : 2));
+    return v22RelevanceTier(j, profs, board) >= (board ? 1 : 2);
   });
-}
-/** Professional mode only: leadership roles in Japan whose INDUSTRY differs (shown collapsed, clearly labelled). */
-function v22TransferOpenings(list) {
-  const profs = v22ActiveProfiles();
-  if (!profs.length || profs[0].kind !== "pro") return [];
-  return (list || []).filter(j => j && j.title && !j.isTemplate && j.region === "japan" && v22RelevanceTier(j, profs, false) === 1).slice(0, 15);
 }
 
 /** Build the JP keyword list (multi-variant) for role+workType+location. */
@@ -1590,36 +1409,26 @@ function v22IsBoardSource(src) { return /バイトル|baitoru|indeed|apify/i.tes
 async function fetchRealJapanJobs({ role, roles, workType, location, atsSlugs = [] } = {}) {
   const token = (typeof getApifyToken === "function" ? getApifyToken() : "") || L("fj_apify_token", "") || STATE.settings?.apifyToken || "";
   const roleList = [...new Set([role, ...(Array.isArray(roles) ? roles : [])].map(r => String(r || "").trim()).filter(r => r && r !== "jobs in Japan"))].slice(0, 3);
-  const pro = v22IsProMode();
-  const proProfile = pro ? v22ProProfile() : null;
-  const profiles = pro ? [proProfile] : roleList.map(v22RoleProfile).filter(Boolean);
-  const proQ = pro ? v22ProQueries(proProfile) : null;
+  const profiles = roleList.map(v22RoleProfile).filter(Boolean);
 
   // Keywords: every selected role contributes its own JP keywords (round-robin), up to 6 variants
   const perRole = roleList.length ? roleList.map(r => buildJpKeywords(r, workType, location)) : [buildJpKeywords("", workType, location)];
   const kwList = [];
-  if (pro) {
-    // Professional: role × industry queries in English and Japanese (no part-time words)
-    [...proQ.en.slice(0, 4), ...proQ.jp.slice(0, 2)].forEach(k => { if (k && !kwList.includes(k)) kwList.push(k); });
-  } else {
-    for (let i = 0; kwList.length < 6 && i < 8; i++) perRole.forEach(arr => { if (arr[i] && !kwList.includes(arr[i]) && kwList.length < 6) kwList.push(arr[i]); });
-  }
-  if (!kwList.length) kwList.push(pro ? "manager" : "アルバイト");
+  for (let i = 0; kwList.length < 6 && i < 8; i++) perRole.forEach(arr => { if (arr[i] && !kwList.includes(arr[i]) && kwList.length < 6) kwList.push(arr[i]); });
+  if (!kwList.length) kwList.push("アルバイト");
 
   let locJp = "";
   try { locJp = location && !/^(any|overseas)$/i.test(location) && typeof locToJapanese === "function" ? locToJapanese(location) : ""; } catch (_) {}
   const baseBody = { location: locJp || "東京", country: "JP", maxItems: 60, sortBy: "date" };
-  if (workType === "part" && !pro) baseBody.jobType = "part-time";
+  if (workType === "part") baseBody.jobType = "part-time";
 
   const wantsOverseas = (typeof selectedLocations === "function" ? selectedLocations() : []).includes("Overseas");
 
   // --- Japan boards via Apify (primary): every actor x every keyword variant, all in parallel ---
-  const actors = pro
-    ? [{ id: "cloud9_ai~japan-jobs-scraper", label: "Indeed JP" }] // Baitoru is a part-time board — skipped for professional searches
-    : [
-        { id: "cloud9_ai~japan-jobs-scraper",   label: "Indeed JP" },
-        { id: "scrapeai~baitoru-jobs-scraper",  label: "バイトル" }
-      ];
+  const actors = [
+    { id: "cloud9_ai~japan-jobs-scraper",   label: "Indeed JP" },
+    { id: "scrapeai~baitoru-jobs-scraper",  label: "バイトル" }
+  ];
   const apifyRuns = [];
   for (const a of actors) {
     for (const kw of kwList) {
@@ -1637,9 +1446,7 @@ async function fetchRealJapanJobs({ role, roles, workType, location, atsSlugs = 
 
   // --- ATS feeds + public remote feeds (searched with the role's English terms), in parallel ---
   const atsP = fetchAtsFeeds(atsSlugs && atsSlugs.length ? atsSlugs : defaultAtsSlugs()).catch(() => []);
-  const enTerms = pro
-    ? [...new Set([...proQ.en.slice(0, 3), ...proProfile.industries.flatMap(id => V22_INDUSTRIES[id].q.slice(0, 2))])].slice(0, 6)
-    : [...new Set(profiles.flatMap(p => p.en || []).concat(roleList))].slice(0, 4);
+  const enTerms = [...new Set(profiles.flatMap(p => p.en || []).concat(roleList))].slice(0, 4);
   const feedsP = (async () => {
     const out = [];
     try {
@@ -1663,9 +1470,8 @@ async function fetchRealJapanJobs({ role, roles, workType, location, atsSlugs = 
     if (!job || !job.title) return null;
     if (!passesWorkTypeFilter(job, workType)) return null;
     const tier = v22RelevanceTier(job, profiles, isBoard);
-    if (tier < (pro ? 1 : (isBoard ? 1 : 2))) return null; // ATS/remote must match by title; boards by title or description
+    if (tier < (isBoard ? 1 : 2)) return null; // ATS/remote must match by title; boards by title or description
     job._tier = tier;
-    job._pro = pro;
     if (!isBoard) {
       let jp = true;
       try { jp = typeof isJapanEligibleListing === "function" ? isJapanEligibleListing(job) : (typeof isJapanListing === "function" ? isJapanListing(job) : true); } catch (_) {}
@@ -1684,14 +1490,8 @@ async function fetchRealJapanJobs({ role, roles, workType, location, atsSlugs = 
   all.push(...feedJp);
   if (all.length < 15) all.push(...feedOther.slice(0, 15 - all.length)); // relevant remote roles only as a fallback
 
-  // Professional mode: tier-1 (other-industry leadership) roles must be in Japan and are limited to 15
-  let pool = all;
-  if (pro) {
-    const transfer = all.filter(j => j._tier === 1 && j.region === "japan").slice(0, 15);
-    pool = all.filter(j => j._tier >= 2).concat(transfer);
-  }
-  pool.forEach(j => v22ScoreFetchedJob(j, (j._board ? 8 : 0) + (j._tier === 3 ? 20 : j._tier === 2 ? 10 : 0)));
-  return dedupeAndRank(pool);
+  all.forEach(j => v22ScoreFetchedJob(j, (j._board ? 12 : 0) + (j._tier === 2 ? 15 : 0)));
+  return dedupeAndRank(all);
 }
 
 /** Normalise a company name so "株式会社ABC", "ABC Co., Ltd." and "abc" count as one company. */
@@ -1767,7 +1567,6 @@ async function loadJobsAfterSetup(opts = {}) {
     let workType = wts.length === 1 ? wts[0] : (o.workType && o.workType !== "any" ? o.workType : "any");
     try { if (workType === "any" && typeof v22tf === "function" && v22tf().type === "part") workType = "part"; } catch (_) {}
     if (workType !== "part" && workType !== "full") workType = "any";
-    if (v22IsProMode()) workType = "full";
     const location = ((typeof selectedLocations === "function" ? selectedLocations() : []).find(l => l && !/^(any|overseas)$/i.test(l))) || o.location || "";
 
     STATE._liveBusy = true;
@@ -1783,7 +1582,7 @@ async function loadJobsAfterSetup(opts = {}) {
       if (!jobs.length && typeof recommendLiveOpenings === "function") {
         try {
           // legacy fallback — but ONLY keep jobs that really match the selected role
-          const profs = v22ActiveProfiles();
+          const profs = [role, ...roles].map(v22RoleProfile).filter(Boolean);
           jobs = ((await recommendLiveOpenings()) || []).filter(j => v22RelevanceTier(j, profs, false) >= 2);
         } catch (_) {}
       }
@@ -1845,101 +1644,19 @@ function escapeHtml(s) {
 }
 function escapeAttr(s) { return escapeHtml(s); }
 
-/* ============================================================
-   V22.4.0 — Professional-mode UI blocks
-   ============================================================ */
-function v22ProfileSummary() {
-  if (!v22IsProMode()) return "";
-  const prof = v22ProProfile();
-  const inds = prof.industries;
-  const rest = Object.keys(V22_INDUSTRIES).filter(id => !inds.includes(id));
-  const label = id => tx(V22_INDUSTRIES[id].en, V22_INDUSTRIES[id].jp);
-  return `<div class="card" style="margin:8px 0;padding:10px;border:1px solid rgba(245,180,0,.35)">
-    <div style="font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ac)">${tx("YOUR SEARCH PROFILE · PROFESSIONAL", "検索プロフィール・プロフェッショナル")}</div>
-    <p class="sub" style="margin:4px 0">${tx("Jobs must match your role AND industry — a shared word like “Director” is not enough.", "職種と業界の両方に一致する求人のみ表示します（「ディレクター」だけでは不十分）。")}</p>
-    <div class="sub" style="margin:6px 0 4px">${tx("Industry (detected from your resume — tap to remove)", "業界（履歴書から検出・タップで削除）")}</div>
-    <div class="chip-row" style="flex-wrap:wrap;gap:6px">
-      ${inds.map(id => `<button type="button" class="chip on" data-ind-toggle="${id}">${esc(label(id))} ✕</button>`).join("")}
-      ${rest.length ? `<select data-ind-add style="padding:6px 10px;border-radius:999px;border:1px solid var(--line,#2b3a55);background:transparent;color:inherit;font-size:13px">
-        <option value="">＋ ${tx("Add industry", "業界を追加")}</option>
-        ${rest.map(id => `<option value="${id}">${esc(label(id))}</option>`).join("")}
-      </select>` : ""}
-    </div>
-    ${inds.length ? "" : `<p class="sub" style="margin:6px 0 0">${tx("No industry detected — matching on role only. Add one to sharpen results.", "業界が検出されませんでした（職種のみで照合）。業界を追加すると精度が上がります。")}</p>`}
-  </div>`;
-}
-
-function v22TransferBlock() {
-  const list = v22TransferOpenings(STATE._lastLiveOpenings || []);
-  if (!list.length) return "";
-  return `<details style="margin-top:12px">
-    <summary style="font-size:13px;font-weight:800;cursor:pointer">↗ ${tx(`Leadership roles in other industries (${list.length}) — transferable`, `他業界のリーダー職（${list.length}件）— 転用可能`)}</summary>
-    <p class="sub" style="margin:6px 0">${tx("Same seniority, different industry. Shown separately so they never mix with your industry matches.", "同じ役職レベルで業界が異なる求人です。業界一致の求人とは分けて表示します。")}</p>
-    ${list.map(renderOpeningCard).join("")}
-  </details>`;
-}
-
-function v22MarketSearch() {
-  if (!v22IsProMode()) return "";
-  const prof = v22ProProfile();
-  const q = v22ProQueries(prof);
-  const all = [...q.en, ...q.jp];
-  if (!all.length) return "";
-  const sel = Math.min(Math.max(Number(STATE._qSel) || 0, 0), all.length - 1);
-  const query = all[sel];
-  const e = encodeURIComponent;
-  const boards = [
-    { name: "Google Jobs", url: `https://www.google.com/search?q=${e(query + " Japan")}&ibp=htl;jobs` },
-    { name: "LinkedIn", url: `https://www.linkedin.com/jobs/search/?keywords=${e(query)}&location=${e("Japan")}` },
-    { name: "Indeed Japan", url: `https://jp.indeed.com/jobs?q=${e(query)}&l=${e("日本")}` },
-    { name: "GaijinPot", url: `https://jobs.gaijinpot.com/en/job?keywords=${e(query)}` },
-    { name: "CareerCross", url: `https://www.careercross.com/en/job-search?keywords=${e(query)}` },
-    { name: "Daijob", url: `https://www.daijob.com/jobs/search?job_search_form_with_keyword%5Bkeyword%5D=${e(query)}` },
-    { name: "Jobs in Japan", url: `https://jobsinjapan.com/?s=${e(query)}` }
-  ];
-  const agencies = [
-    ["JAC Recruitment", "jac-recruitment.jp"], ["Robert Walters", "robertwalters.co.jp"], ["Michael Page", "michaelpage.co.jp"],
-    ["Hays", "hays.co.jp"], ["Randstad", "randstad.co.jp"], ["en Japan", "en-japan.com"]
-  ].map(([name, dom]) => ({ name, url: `https://www.google.com/search?q=${e(query)}+site%3A${dom}` }));
-  const link = b => `<a class="chip board-chip" href="${esc(safeUrl(b.url))}" target="_blank" rel="noopener" data-track-link style="text-decoration:none">${esc(b.name)}</a>`;
-  return `<div class="card" style="margin-top:12px;padding:12px">
-    <div style="font-size:14px;font-weight:800">🔎 ${tx("Search the whole market — one tap", "市場全体を検索 — ワンタップ")}</div>
-    <p class="sub" style="margin:4px 0 8px">${tx("These searches are built from your role + industry. Pick one, then open it on the sites below. Found a job? Paste its link under “Add a job by link” — the app scores it and prepares your CV note.", "職種＋業界から作成した検索です。1つ選び、下のサイトで開いてください。見つけた求人は「リンクから追加」に貼り付けると、スコア表示と応募文の準備ができます。")}</p>
-    <div class="chip-row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">${all.map((x, i) => `<button type="button" class="chip ${i === sel ? "on" : ""}" data-qsel="${i}">${esc(x)}</button>`).join("")}</div>
-    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${boards.map(link).join("")}</div>
-    <div class="sub" style="margin:10px 0 4px;font-weight:700">${tx("Executive recruiters (search on their site)", "エグゼクティブ向けエージェント（各社サイト内検索）")}</div>
-    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${agencies.map(link).join("")}</div>
-  </div>`;
-}
-
-function v22EmployerDirectory() {
-  if (!v22IsProMode()) return "";
-  const names = [];
-  v22Industries().forEach(id => (V22_EMPLOYERS[id] || []).forEach(n => { if (!names.includes(n)) names.push(n); }));
-  if (!names.length) return "";
-  const e = encodeURIComponent;
-  return `<details class="card" style="margin-top:10px;padding:12px">
-    <summary style="font-size:13px;font-weight:800;cursor:pointer">🏢 ${tx(`Approach employers directly (${names.length})`, `企業に直接アプローチ（${names.length}社）`)}</summary>
-    <p class="sub" style="margin:6px 0 8px">${tx("Senior roles are often filled by direct approach. Each chip searches that company’s Japan careers page.", "上位職は直接アプローチで決まることも多いです。各チップでその企業の日本の採用ページを検索します。")}</p>
-    <div class="chip-row" style="flex-wrap:wrap;gap:6px">${names.map(n => `<a class="chip board-chip" href="https://www.google.com/search?q=${e(n + " careers Japan")}" target="_blank" rel="noopener" data-track-link style="text-decoration:none">${esc(n)}</a>`).join("")}</div>
-  </details>`;
-}
-
 /** Live openings block: header "N jobs · M companies" + the full deduped pool (no cap below 120). */
 function renderLiveOpenings(list) {
   const jobs = Array.isArray(list) ? list : (STATE._lastLiveOpenings || []);
   const companies = [...new Set(jobs.map(j => v22CompanyKey(j.company) || String(j.company || "").toLowerCase()))];
   const hasToken = typeof getApifyToken === "function" && !!getApifyToken();
   let roleLabel = "";
-  const proMode = v22IsProMode();
   try { roleLabel = (typeof getActiveRole === "function" && getActiveRole()) || ""; if (roleLabel === "jobs in Japan") roleLabel = ""; } catch (_) {}
-  if (proMode) { try { const pp = v22ProProfile(); roleLabel = [pp.roles[0], pp.industries[0] ? V22_INDUSTRIES[pp.industries[0]].q[0] : ""].filter(Boolean).join(" · "); } catch (_) {} }
   const tip = (!hasToken || jobs.length < 10) ? `
     <div class="card" style="margin:6px 0 10px;padding:12px;border:1px dashed var(--ac,#F5B400)">
       <div style="font-weight:800;font-size:13px">💡 ${jobs.length
         ? tx(`Only ${jobs.length} real opening${jobs.length === 1 ? "" : "s"} matched${roleLabel ? " “" + roleLabel + "”" : ""} — unrelated jobs are hidden on purpose.`, `${roleLabel ? "「" + roleLabel + "」に一致する" : "一致する"}実際の求人は${jobs.length}件のみ — 無関係な求人は意図的に非表示です。`)
         : tx("No real openings matched your selection from the free feeds.", "無料フィードでは選択条件に合う求人が見つかりませんでした。")}</div>
-      <p class="sub" style="margin:6px 0 0">${proMode ? tx("Free public feeds carry few senior roles for Japan. Use “Search the whole market” below — it opens Google Jobs, LinkedIn, Indeed and recruiter sites with your role + industry already typed in." + (hasToken ? "" : " Adding an Apify token (Tools → Apify) also pulls Indeed Japan listings into this list."), "無料の公開フィードには日本の上位職がほとんどありません。下の「市場全体を検索」から、職種＋業界を入力済みのGoogle求人・LinkedIn・Indeed・エージェントを開けます。" + (hasToken ? "" : "Apifyトークン（ツール→Apify）を追加するとIndeed Japanの求人もこの一覧に表示されます。")) : hasToken
+      <p class="sub" style="margin:6px 0 0">${hasToken
         ? tx("Try another keyword/role, or open the Japanese boards below (keywords pre-filled).", "別の職種を試すか、下の日本の求人サイトを開いてください（キーワード入力済み）。")
         : tx("For many more real listings, add a free Apify token in Tools → Apify. That turns on Indeed JP and Baitoru searches with role-specific Japanese keywords (the free public feeds rarely carry Japan service / travel jobs).", "もっと多くの実際の求人を表示するには、ツール→Apifyで無料トークンを追加してください。職種別の日本語キーワードでIndeed JP・バイトルを検索します（無料の公開フィードには日本のサービス・旅行系求人が少ないため）。")}</p>
       <button type="button" class="btn secondary sm" data-open-apify-settings style="margin-top:8px">⚙ ${tx("Open Apify settings", "Apify設定を開く")}</button>
@@ -3843,7 +3560,6 @@ function renderOpeningCard(job) {
       </div>
     </div>
     <div class="chip-row" style="margin:8px 0;gap:6px">
-      ${job._pro && job._tier === 3 ? `<span class="chip" style="border-color:var(--ac,#F5B400);color:var(--ac,#F5B400)">★ ${tx("Role + industry match", "職種・業界一致")}</span>` : job._pro && job._tier === 2 ? `<span class="chip">${tx("Industry match", "業界一致")}</span>` : ""}
       <span class="chip">${esc(!job.workType || job.workType === "unknown" ? tx("Type not stated", "勤務形態：記載なし") : job.workType)}</span>
       ${job.hourlyWage ? `<span class="chip">¥${Number(job.hourlyWage).toLocaleString("en-US")}${job.wageMax && job.wageMax !== job.hourlyWage ? "–¥" + Number(job.wageMax).toLocaleString("en-US") : ""}/h</span>` : ""}
       <span class="chip">${esc(visa)}</span>
@@ -3915,7 +3631,6 @@ function renderApplySection() {
   const wantsPart = (STATE.onboarding?.workTypes || []).includes("part") || (typeof v22tf === "function" && v22tf().type === "part");
   const loc = (selectedLocations()[0] || STATE.onboarding?.location || "Tokyo");
   const gen = typeof generateJpKeywords === "function" ? generateJpKeywords(active, wantsPart ? "part" : "full", loc) : null;
-  const pro = v22IsProMode();
   const tierBoards = (gen && typeof buildTieredBoardLinks === "function")
     ? buildTieredBoardLinks(gen.primary, gen.locJp, wantsPart).filter(b => b.tier === 1).slice(0, 5)
     : [];
@@ -3937,7 +3652,6 @@ function renderApplySection() {
     <div style="font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ac)">${STATE.cvText || STATE.cvFileMeta ? tx("FROM YOUR RESUME", "履歴書から") : tx("FROM YOUR SELECTIONS", "選択条件から")}</div>
     <p class="sub" style="margin:4px 0 8px">${p.yrs ? `<strong>${p.yrs}+ ${tx("yrs", "年")}</strong>` : ""}${langs ? " · " + esc(langs) : ""}${active ? " · " + esc(active) : ""}${p.seniority ? " · " + esc(p.seniority) : ""}</p>
     ${renderRolePicker(false)}
-    ${v22ProfileSummary()}
     <button type="button" class="btn primary" id="btnSearchJobs" style="width:100%" ${STATE._liveBusy ? "disabled" : ""}>
       ${STATE._liveBusy ? tx("Refreshing live openings…", "ライブ求人を更新中…") : tx("🔄 Refresh live openings", "🔄 ライブ求人を更新")}
     </button>
@@ -3952,12 +3666,9 @@ function renderApplySection() {
     </div>`}
   </div>
 
-  ${v22TransferBlock()}
-  ${v22MarketSearch()}
-  ${v22EmployerDirectory()}
-  ${pro ? "" : v22PartTimeBlock()}
-  ${!pro && gen ? renderJpKeywordBar(gen.pairs || gen.keywordsWithLoc, gen.primary) : ""}
-  ${!pro && tierBoards.length ? `<div class="card" style="margin-top:10px;padding:12px">
+  ${v22PartTimeBlock()}
+  ${gen ? renderJpKeywordBar(gen.pairs || gen.keywordsWithLoc, gen.primary) : ""}
+  ${tierBoards.length ? `<div class="card" style="margin-top:10px;padding:12px">
     <div style="font-size:13px;font-weight:800">② ${tx("Search Japanese boards (second option)", "日本語求人サイトで検索（2番目の方法）")}</div>
     <p class="sub" style="margin:4px 0 8px;font-size:11px">${tx("Open a board with your Japanese keywords pre-filled when feeds have few matches.", "フィードが少ないときは、日本語キーワード入りで求人サイトを開いてください。")}</p>
     <div class="chip-row" style="flex-wrap:wrap;gap:6px">${tierBoards.map(b =>
@@ -4220,17 +3931,6 @@ function wireJobs() {
   };
   $("btnSearchJobs")?.addEventListener("click", doRefresh);
   $("btnSearchJobsEmpty")?.addEventListener("click", doRefresh);
-  // V22.4.0 professional profile controls
-  $$("[data-ind-toggle]").forEach(b => b.addEventListener("click", () => {
-    STATE._indSel = v22Industries().filter(x => x !== b.dataset.indToggle);
-    STATE._lastLiveOpeningsAt = 0; persist(); render();
-  }));
-  $$("[data-ind-add]").forEach(sel => sel.addEventListener("change", () => {
-    if (!sel.value) return;
-    const cur = v22Industries(); if (!cur.includes(sel.value)) cur.push(sel.value);
-    STATE._indSel = cur; STATE._lastLiveOpeningsAt = 0; persist(); render();
-  }));
-  $$("[data-qsel]").forEach(b => b.addEventListener("click", () => { STATE._qSel = Number(b.dataset.qsel) || 0; persist(); render(); }));
   // Auto-recommend when opening Find Jobs with empty / stale list
   const stale = !STATE._lastLiveOpeningsAt || (Date.now() - STATE._lastLiveOpeningsAt > 10 * 60 * 1000);
   if (stale && !STATE._liveBusy) { // V22.3.0: stale/never-fetched only (an empty-but-fresh result must not loop)
