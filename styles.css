@@ -968,7 +968,7 @@ details > summary { list-style: revert; }
 .fp-boards { display: grid; gap: 8px; }
 .fp-board { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 10px 12px; }
 
-/* ===== V23.5.0 Incremental Upgrade ===== */
+/* ===== V24.0.0 Incremental Upgrade ===== */
 .landing-hero {
   text-align: center;
   padding: 28px 16px 12px;

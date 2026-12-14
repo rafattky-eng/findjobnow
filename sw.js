@@ -1,5 +1,5 @@
-// FindJob Now V23.5.0 PWA service worker
-const V = "fj-v23.5.0";
+// FindJob Now V24.0.0 PWA service worker
+const V = "fj-v24.0.0";
 const BASE = new URL("./", self.location).pathname;
 const SHELL = [
   BASE,
