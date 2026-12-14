@@ -2,23 +2,17 @@
   "id": "./",
   "name": "FindJob Now",
   "short_name": "FindJob",
-  "description": "Japan-focused job search and application preparation. Review public-feed results, prepare notes, and track applications.",
+  "description": "AI-powered Real Job Discovery and Application Assistant. Resume → Profile → Real Jobs → Apply → Track. Private, local-first.",
   "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "display_override": [
-    "standalone",
-    "minimal-ui"
-  ],
-  "orientation": "any",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
   "background_color": "#071B35",
   "theme_color": "#071B35",
-  "categories": [
-    "business",
-    "productivity"
-  ],
-  "version": "22.0.0",
+  "categories": ["business", "productivity"],
+  "version": "23.0.0",
   "icons": [
     {
       "src": "./icon-192.png",

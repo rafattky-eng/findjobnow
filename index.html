@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FindJob Now">
 <meta name="theme-color" content="#071B35">
-<meta name="description" content="Japan-focused job discovery and application tracking platform. Review public-feed vacancies, assess job evidence, prepare applications, and track outcomes. Private, free, no sign-up.">
+<meta name="description" content="AI-powered Real Job Discovery and Application Assistant for Japan. Upload resume, match real jobs, apply faster. Private, local-first, no signup.">
 <meta name="application-name" content="FindJob Now">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://remotive.com https://jobicy.com https://boards-api.greenhouse.io https://api.lever.co https://api.ashbyhq.com https://api.smartrecruiters.com https://api.apify.com; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; upgrade-insecure-requests">
 <link rel="manifest" href="./manifest.webmanifest">
@@ -16,7 +16,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <link rel="stylesheet" href="./styles.css">
-<title>FindJob Now — Japan Job Discovery & Application Tracker</title>
+<title>FindJob Now — Real Job Discovery & Application Assistant</title>
 </head>
 <body>
 <div class="app" id="app">
@@ -31,44 +31,47 @@
         <button type="button" id="btnEn" class="cube-btn lang active" aria-pressed="true" title="English">EN</button>
         <button type="button" id="btnJp" class="cube-btn lang" aria-pressed="false" title="日本語">JP</button>
         <button type="button" id="btnRestart" class="cube-btn" aria-label="Start over" title="Start over">🔄</button>
-        <button type="button" id="btnBackup" class="cube-btn" aria-label="Backup" title="Backup (long-press to restore)">💾</button>
+        <button type="button" id="btnBackup" class="cube-btn" aria-label="Backup" title="Export / Import package">💾</button>
       </div>
     </div>
   </header>
 
   <div class="progress-wrap hidden" id="progressWrap" aria-hidden="true">
     <div class="progress-meta">
-      <span id="stepLabel">Step 1 of 6</span>
-      <span id="stepName">Career Target</span>
+      <span id="stepLabel">Step 1</span>
+      <span id="stepName">Upload</span>
     </div>
-    <div class="progress-track"><i id="progressFill" style="width:16%"></i></div>
+    <div class="progress-track"><i id="progressFill" style="width:20%"></i></div>
   </div>
 
-  <div class="privacy-line" id="privacyLine">🔒 No account · CV stored on this device</div>
+  <div class="privacy-line" id="privacyLine">🔒 No account · Everything stays on this device</div>
 
   <main id="main" role="main"></main>
 
   <nav class="nav-bottom" id="bottomNav" aria-label="Main">
-    <button type="button" data-view="dashboard" class="active" aria-label="Home">
-      <span aria-hidden="true">🧭</span><span class="nav-label">Home</span>
+    <button type="button" data-view="home" class="active" aria-label="Home">
+      <span aria-hidden="true">🏠</span><span class="nav-label">Home</span>
+    </button>
+    <button type="button" data-view="profile" aria-label="Profile">
+      <span aria-hidden="true">👤</span><span class="nav-label">Profile</span>
     </button>
     <button type="button" data-view="jobs" aria-label="Jobs">
       <span aria-hidden="true">💼</span><span class="nav-label">Jobs</span>
     </button>
-    <button type="button" data-view="tools" aria-label="Tools">
-      <span aria-hidden="true">🧰</span><span class="nav-label">Tools</span>
+    <button type="button" data-view="apply" aria-label="Apply">
+      <span aria-hidden="true">📨</span><span class="nav-label">Apply</span>
     </button>
     <button type="button" data-view="tracker" aria-label="Tracker">
-      <span aria-hidden="true">🗂</span><span class="nav-label">Tracker</span>
+      <span aria-hidden="true">📊</span><span class="nav-label">Tracker</span>
     </button>
   </nav>
   <footer class="app-footer" id="appFooter">
     <div>© 2026 Rafat Kotaki. All rights reserved.</div>
-    <div>FindJob Now · v22.3.2</div>
+    <div>FindJob Now · v23.0.0</div>
   </footer>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=22.3.2"></script>
+<script src="./app.js?v=23.0.0"></script>
 </body>
 </html>
