@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V23.0.0 — Enterprise Regeneration
+ * FindJob Now V23.5.0 — Incremental Upgrade
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "23.0.0";
+  const APP_VERSION = "23.5.0";
   const STORAGE_KEY = "fj23_state";
   const CV_DB_NAME = "findjobnow-v23-files";
   const CV_DB_VERSION = 1;
@@ -152,20 +152,66 @@ Rafat Kotaki`;
     } catch {}
   }
 
-  // ─── Resume text extraction (TXT + basic PDF/DOCX fallback) ────────
+  // ─── Real resume text extraction (PDF.js + Mammoth, lazy-loaded) ──
+  const LIB_URLS = {
+    pdf: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
+    mammoth: "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.9.0/mammoth.browser.min.js",
+    zip: "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"
+  };
+  const LIB_PROMISES = {};
+  function loadLibrary(key, src) {
+    if (LIB_PROMISES[key]) return LIB_PROMISES[key];
+    LIB_PROMISES[key] = new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[data-fj-lib="${key}"]`);
+      if (existing) {
+        if (existing.dataset.loaded === "yes") return resolve();
+        existing.addEventListener("load", resolve, { once: true });
+        existing.addEventListener("error", reject, { once: true });
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = src;
+      script.async = true;
+      script.dataset.fjLib = key;
+      script.onload = () => { script.dataset.loaded = "yes"; resolve(); };
+      script.onerror = () => { delete LIB_PROMISES[key]; reject(new Error(key + " library failed to load")); };
+      document.head.appendChild(script);
+    });
+    return LIB_PROMISES[key];
+  }
+
+  async function extractPdfText(file) {
+    await loadLibrary("pdf", LIB_URLS.pdf);
+    if (!window.pdfjsLib) throw new Error("PDF parser unavailable");
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const pages = [];
+    for (let pageNo = 1; pageNo <= pdf.numPages; pageNo++) {
+      const page = await pdf.getPage(pageNo);
+      const content = await page.getTextContent();
+      pages.push(content.items.map(item => item.str || "").join(" "));
+    }
+    const text = pages.join("\n");
+    if (!text.trim()) throw new Error("No selectable PDF text found. This may be a scanned image PDF.");
+    return text;
+  }
+
+  async function extractDocxText(file) {
+    await loadLibrary("mammoth", LIB_URLS.mammoth);
+    if (!window.mammoth) throw new Error("DOCX parser unavailable");
+    const result = await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
+    return (result.value || "").trim();
+  }
+
   async function extractTextFromFile(file) {
     const name = (file.name || "").toLowerCase();
-    if (name.endsWith(".txt") || (file.type || "").includes("text")) {
-      return await file.text();
-    }
-    // For PDF/DOCX we do a best-effort text read; full parsing needs extra libs.
-    // Try reading as text first (some exports are plain).
-    try {
-      const t = await file.text();
-      if (t && t.length > 80 && /[a-zA-Z]{4,}/.test(t)) return t;
-    } catch {}
-    // Fallback: return filename + size note so analysis can still run lightly
-    return `Resume file: ${file.name}\nSize: ${file.size} bytes\n(Upload a TXT export for full automatic extraction, or edit the profile manually.)`;
+    if (name.endsWith(".txt") || (file.type || "").includes("text")) return await file.text();
+    if (name.endsWith(".pdf") || file.type === "application/pdf") return await extractPdfText(file);
+    if (name.endsWith(".docx") || file.type.includes("wordprocessingml")) return await extractDocxText(file);
+    if (name.endsWith(".doc") || file.type === "application/msword")
+      throw new Error("Legacy .doc files are not supported. Please save as .docx or PDF.");
+    throw new Error("Unsupported file type. Upload PDF, DOCX, or TXT.");
   }
 
   // ─── AI-style resume analysis (local heuristics) ───────────────────
@@ -258,10 +304,12 @@ Rafat Kotaki`;
       visaStatus: /permanent resident|永住|spouse visa|work visa|engineer.?humanities|specified skilled/i.test(text) ? "Work-authorized" : "",
       languages: langs,
       skills,
-      workHistory: "",
+      workHistory: text.split(/\r?\n/).map(x => x.trim()).filter(Boolean).slice(0, 18).join("\n").slice(0, 1800),
       yearsExperience: years,
       education: "",
-      preferredRoles: [],
+      preferredRoles: flags.travel || flags.tourism
+        ? ["Travel Manager", "Business Development", "Tourism Operations", "Partnerships", "Inbound Tourism"]
+        : [],
       preferredIndustries: flags.travel || flags.tourism ? ["Travel", "Tourism", "Hospitality"] : [],
       executiveLevel: /executive|director|vp|ceo|general manager/i.test(text),
       managementLevel: /manager|director|lead|head of/i.test(text) || years >= 8,
@@ -301,12 +349,21 @@ Rafat Kotaki`;
       if (blob.includes(c.toLowerCase())) score += 5;
     });
     (STATE.goals || []).forEach(g => {
-      if (g === "part-time" && /part.?time|アルバイト|パート/i.test(blob)) score += 8;
-      if (g === "full-time" && /full.?time|正社員/i.test(blob)) score += 6;
-      if (g === "remote" && /remote|remote.?work|在宅/i.test(blob)) score += 8;
-      if (g === "executive" && /executive|director|manager/i.test(title)) score += 8;
+      if (g === "part-time") {
+        if (/part.?time|アルバイト|パート|週\d日|シフト|時給|hourly|casual/i.test(blob)) score += 16;
+        else if (/full.?time|正社員|annual salary/i.test(blob)) score -= 10;
+      }
+      if (g === "hourly" && /hourly|時給|per hour|\/h/i.test(blob)) score += 14;
+      if (g === "full-time" && /full.?time|正社員|permanent/i.test(blob)) score += 8;
+      if (g === "remote" && /remote|remote.?work|在宅|リモート/i.test(blob)) score += 10;
+      if (g === "executive") {
+        if (/executive|director|general manager|head of|vice president|president/i.test(title)) score += 14;
+        else if (/assistant|staff|crew|part.?time|アルバイト/i.test(title)) score -= 12;
+      }
     });
     if (profile.currentLocation && (job.location || "").toLowerCase().includes(profile.currentLocation.toLowerCase())) score += 6;
+    if (/japan|tokyo|osaka|日本|東京|大阪/i.test(job.location || "")) score += 4;
+    if (!job.url || job.url === "#") score -= 20;
     return Math.max(0, Math.min(100, Math.round(score)));
   }
 
@@ -340,6 +397,8 @@ Rafat Kotaki`;
 
   function normalizeJob(raw, source) {
     const id = String(raw.id || raw.uuid || raw.absolute_url || raw.url || (raw.title + raw.company + Math.random())).slice(0, 120);
+    const candidateUrl = raw.url || raw.absolute_url || raw.applyUrl || raw.hostedUrl || "";
+    const safeUrl = /^https?:\/\//i.test(String(candidateUrl)) ? String(candidateUrl) : "#";
     return {
       id,
       title: raw.title || raw.jobTitle || raw.text || "Untitled",
@@ -349,8 +408,9 @@ Rafat Kotaki`;
       workType: raw.workType || raw.job_type || (Array.isArray(raw.jobType) ? raw.jobType.join(" ") : raw.jobType) || "",
       visa: raw.visa || raw.visaInfo || "",
       posted: raw.posted || raw.updated_at || raw.createdAt || raw.date || "",
-      url: raw.url || raw.absolute_url || raw.applyUrl || raw.hostedUrl || "#",
+      url: safeUrl,
       companyUrl: raw.companyUrl || raw.company_url || "",
+      applicationMethod: raw.applicationMethod || "External employer / job-board page",
       description: (raw.description || raw.jobDescription || raw.content || "").slice(0, 1200),
       source: source || raw.source || "Feed",
       matchScore: 0
@@ -366,7 +426,11 @@ Rafat Kotaki`;
     { ats: "greenhouse", slug: "airbnb" },
     { ats: "lever", slug: "line" },
     { ats: "lever", slug: "indeed" },
-    { ats: "ashby", slug: "notion" }
+    { ats: "ashby", slug: "notion" },
+    { ats: "greenhouse", slug: "paypay" },
+    { ats: "greenhouse", slug: "wise" },
+    { ats: "greenhouse", slug: "duolingo" },
+    { ats: "lever", slug: "gogoro" }
   ];
 
   async function fetchAtsFeeds() {
@@ -376,19 +440,19 @@ Rafat Kotaki`;
         if (ats === "greenhouse") {
           const d = await jget(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`, 8000);
           ((d && d.jobs) || []).forEach(j => out.push(normalizeJob({
-            id: j.id, title: j.title, company: slug, location: (j.location && j.location.name) || "Japan",
+            id: j.id, title: j.title, company: slug, location: (j.location && j.location.name) || "Location not specified",
             url: j.absolute_url, description: "", posted: j.updated_at
           }, "Greenhouse")));
         } else if (ats === "lever") {
           const d = await jget(`https://api.lever.co/v0/postings/${slug}?mode=json`, 8000);
           (Array.isArray(d) ? d : []).forEach(j => out.push(normalizeJob({
-            id: j.id, title: j.text, company: slug, location: (j.categories && j.categories.location) || "Japan",
+            id: j.id, title: j.text, company: slug, location: (j.categories && j.categories.location) || "Location not specified",
             url: j.hostedUrl || j.applyUrl, description: (j.descriptionPlain || "").slice(0, 800), posted: j.createdAt
           }, "Lever")));
         } else if (ats === "ashby") {
           const d = await jget(`https://api.ashbyhq.com/posting-api/job-board/${slug}`, 8000);
           ((d && d.jobs) || []).forEach(j => out.push(normalizeJob({
-            id: j.id, title: j.title, company: slug, location: j.location || "Japan",
+            id: j.id, title: j.title, company: slug, location: j.location || "Location not specified",
             url: j.jobUrl || j.applyUrl, description: (j.descriptionPlain || "").slice(0, 800)
           }, "Ashby")));
         }
@@ -400,7 +464,7 @@ Rafat Kotaki`;
 
   async function fetchRemoteFeeds(keywords) {
     const out = [];
-    const terms = (keywords && keywords.length) ? keywords.slice(0, 4) : ["japan", "hospitality", "travel"];
+    const terms = (keywords && keywords.length) ? keywords.slice(0, 6) : ["japan", "hospitality", "travel"];
     const tasks = [];
     terms.forEach(t => {
       tasks.push(jget("https://remotive.com/api/remote-jobs?search=" + encodeURIComponent(t), 8000).then(rem => {
@@ -422,19 +486,24 @@ Rafat Kotaki`;
 
   function buildSearchKeywords() {
     const kws = [];
-    (STATE.categories || []).forEach(c => kws.push(c));
+    // Search intent first: preserve part-time/hourly terms even with many selected categories.
     (STATE.goals || []).forEach(g => {
-      if (g === "part-time") kws.push("part time", "アルバイト");
-      if (g === "hourly") kws.push("hourly", "時給");
-      if (g === "executive") kws.push("manager", "director");
+      if (g === "part-time") kws.push("part time", "アルバイト", "パート", "時給");
+      if (g === "hourly") kws.push("hourly", "時給", "per hour");
+      if (g === "executive") kws.push("business development", "general manager", "director");
+      if (g === "full-time") kws.push("full time", "正社員");
+      if (g === "remote") kws.push("remote Japan", "在宅");
     });
+    (STATE.categories || []).forEach(c => kws.push(c));
     if (STATE.profile) {
       (STATE.profile.preferredRoles || []).forEach(r => kws.push(r));
-      if (STATE.profile.travelIndustryExperience) kws.push("travel", "tourism", "tour");
+      if (STATE.profile.travelIndustryExperience) kws.push("travel", "tourism", "inbound");
       if (STATE.profile.hospitalityExperience) kws.push("hotel", "hospitality");
+      if (STATE.profile.technologyExperience) kws.push("technology", "software", "IT");
+      if (STATE.profile.managementLevel) kws.push("management", "operations manager");
     }
-    if (!kws.length) kws.push("japan", "hotel", "travel");
-    return [...new Set(kws.map(k => String(k).toLowerCase()))].slice(0, 8);
+    if (!kws.length) kws.push("Japan jobs", "hotel", "travel");
+    return [...new Set(kws.map(k => String(k).toLowerCase()))].slice(0, 12);
   }
 
   function dedupeJobs(list) {
@@ -490,7 +559,13 @@ Rafat Kotaki`;
       } catch {}
     }
 
-    let all = [...ats, ...apifyJobs, ...remote];
+    // Keep the Japan-first promise: retain Japan-based roles and remote roles
+    // explicitly open to Japan / worldwide. Do not label unknown global roles as Japan jobs.
+    const japanRelevant = remote.filter(j => {
+      const place = String(j.location || "").toLowerCase();
+      return /japan|日本|tokyo|osaka|worldwide|anywhere|global/i.test(place);
+    });
+    let all = [...ats, ...apifyJobs, ...japanRelevant];
     all = dedupeJobs(all);
 
     // Score against profile
@@ -504,56 +579,82 @@ Rafat Kotaki`;
     return STATE.jobs;
   }
 
-  // ─── Profile package export / import ───────────────────────────────
+  // ─── Full ZIP profile package export / import ──────────────────────
   async function exportPackage() {
+    const stored = await readStoredResume();
     const pkg = {
-      version: APP_VERSION,
-      exportedAt: new Date().toISOString(),
-      profile: STATE.profile,
-      applicationNote: STATE.applicationNote,
-      settings: STATE.settings,
-      tracker: STATE.tracker,
-      history: STATE.history,
-      bookmarks: STATE.bookmarks,
-      goals: STATE.goals,
-      categories: STATE.categories,
-      resumeHash: STATE.resumeHash,
-      resumeName: STATE.resumeName
+      version: APP_VERSION, exportedAt: new Date().toISOString(),
+      profile: STATE.profile, applicationNote: STATE.applicationNote,
+      settings: STATE.settings, tracker: STATE.tracker, history: STATE.history,
+      bookmarks: STATE.bookmarks, goals: STATE.goals, categories: STATE.categories,
+      resumeHash: STATE.resumeHash, resumeName: STATE.resumeName,
+      jobs: STATE.jobs, lastFetch: STATE.lastFetch
     };
-    const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "FindJobNow-package.json";
-    a.click();
-    URL.revokeObjectURL(a.href);
-    say(tx("Package exported", "パッケージを書き出しました"));
+    try {
+      await loadLibrary("zip", LIB_URLS.zip);
+      const zip = new window.JSZip();
+      zip.file("profile.json", JSON.stringify(pkg, null, 2));
+      zip.file("apply-note.txt", STATE.applicationNote || DEFAULT_NOTE);
+      zip.file("settings.json", JSON.stringify(STATE.settings || {}, null, 2));
+      zip.file("tracker.json", JSON.stringify(STATE.tracker || {}, null, 2));
+      zip.file("history.json", JSON.stringify(STATE.history || [], null, 2));
+      if (stored?.blob) zip.file("resume/" + (stored.name || "resume.pdf"), stored.blob);
+      const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 5 } });
+      downloadBlob(blob, "FindJobNow-Profile-Package-V" + APP_VERSION + ".zip");
+      say(tx("ZIP profile package exported", "ZIPプロフィールパッケージを出力しました"));
+    } catch (err) {
+      console.warn("ZIP export unavailable; JSON fallback", err);
+      downloadBlob(new Blob([JSON.stringify(pkg, null, 2)], { type: "application/json" }), "FindJobNow-package.json");
+      say(tx("ZIP library unavailable — JSON backup exported", "ZIP未使用のためJSONバックアップを出力しました"));
+    }
   }
 
-  function importPackage(file) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const pkg = JSON.parse(reader.result);
-        if (pkg.profile) STATE.profile = pkg.profile;
-        if (pkg.applicationNote) STATE.applicationNote = pkg.applicationNote;
-        if (pkg.settings) STATE.settings = { ...STATE.settings, ...pkg.settings };
-        if (pkg.tracker) STATE.tracker = { ...STATE.tracker, ...pkg.tracker };
-        if (pkg.history) STATE.history = pkg.history;
-        if (pkg.bookmarks) STATE.bookmarks = pkg.bookmarks;
-        if (pkg.goals) STATE.goals = pkg.goals;
-        if (pkg.categories) STATE.categories = pkg.categories;
-        if (pkg.resumeHash) STATE.resumeHash = pkg.resumeHash;
-        if (pkg.resumeName) STATE.resumeName = pkg.resumeName;
-        STATE.packageReady = !!STATE.profile;
-        STATE.view = "home";
-        persist();
-        say(tx("Package restored", "パッケージを復元しました"));
-        render();
-      } catch {
-        say(tx("Invalid package file", "無効なパッケージファイルです"));
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  async function importPackage(file) {
+    try {
+      let pkg;
+      if ((file.name || "").toLowerCase().endsWith(".zip")) {
+        await loadLibrary("zip", LIB_URLS.zip);
+        const zip = await window.JSZip.loadAsync(file);
+        const profileFile = zip.file("profile.json");
+        if (!profileFile) throw new Error("profile.json missing from ZIP");
+        pkg = JSON.parse(await profileFile.async("string"));
+        const resumeEntry = Object.values(zip.files).find(x => !x.dir && x.name.startsWith("resume/"));
+        if (resumeEntry) {
+          const blob = await resumeEntry.async("blob");
+          const resumeFile = new File([blob], resumeEntry.name.split("/").pop(), { type: blob.type || "application/pdf" });
+          const hash = pkg.resumeHash || await sha256(await resumeFile.arrayBuffer());
+          await storeResumeFile(resumeFile, hash);
+        }
+      } else {
+        pkg = JSON.parse(await file.text());
       }
-    };
-    reader.readAsText(file);
+      if (pkg.profile) STATE.profile = pkg.profile;
+      if (pkg.applicationNote) STATE.applicationNote = pkg.applicationNote;
+      if (pkg.settings) STATE.settings = { ...STATE.settings, ...pkg.settings };
+      if (pkg.tracker) STATE.tracker = { ...STATE.tracker, ...pkg.tracker };
+      if (pkg.history) STATE.history = pkg.history;
+      if (pkg.bookmarks) STATE.bookmarks = pkg.bookmarks;
+      if (pkg.goals) STATE.goals = pkg.goals;
+      if (pkg.categories) STATE.categories = pkg.categories;
+      if (pkg.jobs) STATE.jobs = pkg.jobs;
+      if (pkg.resumeHash) STATE.resumeHash = pkg.resumeHash;
+      if (pkg.resumeName) STATE.resumeName = pkg.resumeName;
+      STATE.packageReady = !!STATE.profile;
+      STATE.view = "home";
+      persist();
+      say(tx("Profile package restored", "プロフィールパッケージを復元しました"));
+      render();
+    } catch (err) {
+      console.error(err);
+      say(tx("Import failed. Check the JSON or ZIP package.", "インポート失敗。JSONまたはZIPを確認してください。"));
+    }
   }
 
   // ─── Tracker helpers ───────────────────────────────────────────────
@@ -631,7 +732,7 @@ Rafat Kotaki`;
       <div class="job-actions">
         <button type="button" class="btn primary sm" data-open-apply="${job.id}">${tx("Apply Assist", "応募アシスト")}</button>
         <button type="button" class="btn secondary sm" data-save-job="${job.id}">${tx("Save", "保存")}</button>
-        <a class="btn secondary sm" href="${esc(job.url)}" target="_blank" rel="noopener">${tx("Open", "開く")}</a>
+        ${/^https?:\/\//i.test(job.url || "") ? `<a class="btn secondary sm" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer">${tx("Open", "開く")}</a>` : `<span class="chip">${tx("Apply link unavailable", "応募リンクなし")}</span>`}
       </div>
     </article>`;
   }
@@ -655,7 +756,7 @@ Rafat Kotaki`;
       </div>
       <p style="margin-top:28px;font-size:12px;color:var(--mu)">${tx("Free · Private · No signup · PWA", "無料 · プライベート · 登録不要 · PWA")}</p>
       <input type="file" id="resumeInput" accept=".pdf,.docx,.doc,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="hidden">
-      <input type="file" id="packageInput" accept=".json,application/json" class="hidden">
+      <input type="file" id="packageInput" accept=".json,.zip,application/json,application/zip" class="hidden">
     </div>`;
   }
 
@@ -818,18 +919,30 @@ Rafat Kotaki`;
 
   function renderJobs() {
     const jobs = STATE.jobs || [];
+    const recommended = jobs.filter(j => (j.matchScore || 0) >= 65).slice(0, 6);
+    const partTime = (STATE.goals || []).includes("part-time");
     return `<div class="screen-enter" style="padding:12px 16px 24px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-        <h2 style="margin:0">${tx("Jobs", "求人")} <span style="font-size:13px;color:var(--mu);font-weight:600">${jobs.length}</span></h2>
+        <div><h2 style="margin:0">${tx("Jobs", "求人")} <span style="font-size:13px;color:var(--mu);font-weight:600">${jobs.length}</span></h2>
+        <div style="font-size:12px;color:var(--mu)">${STATE.lastFetch ? tx("Updated", "更新") + ": " + new Date(STATE.lastFetch).toLocaleString() : tx("Not searched yet", "未検索")}</div></div>
         <button type="button" class="btn secondary sm" id="btnRefreshJobs">🔄</button>
       </div>
-      ${jobs.length === 0 ? `
+      ${jobs.length ? `
+        <section class="profile-section" style="margin-bottom:14px">
+          <h3>⭐ ${tx("Recommended Jobs", "おすすめ求人")} (${recommended.length})</h3>
+          <p style="font-size:12px;color:var(--mu);margin:0 0 10px">${tx("Best available matches based on your profile and selected goals. Scores are relevance estimates, not employer ratings.", "プロフィールと希望条件に基づく関連度の目安です。")}</p>
+          ${recommended.length ? recommended.map(jobCard).join("") : `<p style="font-size:13px">${tx("No strong matches yet. Review all results below or broaden your goals.", "高い一致度の求人はまだありません。以下の全結果をご確認ください。")}</p>`}
+        </section>
+        <h3 style="font-size:15px">${tx("All discovered jobs", "見つかったすべての求人")}</h3>
+        ${jobs.map(jobCard).join("")}
+        ${partTime ? `<p style="font-size:12px;color:var(--mu)">${tx("Part-time filter is prioritized when listings include clear part-time / hourly signals. Some feeds do not provide employment type, so check each employer listing.", "パート・時給条件を優先しています。雇用形態がデータにない場合があるため、応募先で確認してください。")}</p>` : ""}
+      ` : `
         <div class="empty-state">
           <div class="ico">💼</div>
           <p>${tx("No jobs yet. Tap Find Real Opportunities.", "まだ求人がありません。「実際の求人を探す」をタップ。")}</p>
           <button type="button" class="btn primary" id="btnFindJobsEmpty" style="margin-top:12px">🔍 ${tx("Find Real Opportunities", "実際の求人を探す")}</button>
         </div>
-      ` : jobs.map(jobCard).join("")}
+      `}
     </div>`;
   }
 
@@ -854,6 +967,10 @@ Rafat Kotaki`;
           <span class="ready-chip ${STATE.resumeHash || STATE.profile ? "" : "off"}">${STATE.resumeHash || STATE.profile ? "✅" : "⬜"} ${tx("Resume Ready", "履歴書準備OK")}</span>
           <span class="ready-chip ${STATE.profile ? "" : "off"}">${STATE.profile ? "✅" : "⬜"} ${tx("Profile Ready", "プロフィールOK")}</span>
           <span class="ready-chip">${tx("Note Ready", "応募文OK")}</span>
+        </div>
+        <div class="profile-section" style="margin-top:12px">
+          <h3>${tx("Profile Summary", "プロフィール概要")}</h3>
+          <p style="font-size:13px;margin:0">${esc([STATE.profile?.fullName, STATE.profile?.seniority, STATE.profile?.yearsExperience ? STATE.profile.yearsExperience + " years" : "", STATE.profile?.currentLocation, (STATE.profile?.languages || []).join(", ")].filter(Boolean).join(" · ") || tx("Add a profile to personalize applications.", "応募を個別化するにはプロフィールを追加してください。"))}</p>
         </div>
         <div style="margin:12px 0 6px;font-size:12px;color:var(--mu);font-weight:700">${tx("Application Note", "応募文")}</div>
         <textarea id="applyNoteBox" style="width:100%;min-height:140px;border-radius:12px;padding:12px;background:var(--input);border:1px solid var(--bd);color:var(--tx)">${esc(note)}</textarea>
@@ -1259,7 +1376,7 @@ Rafat Kotaki`;
       }, 600);
     } catch (err) {
       console.error(err);
-      say(tx("Upload failed. Try a TXT file.", "アップロード失敗。TXTファイルをお試しください。"));
+      say(tx("Resume parsing failed: " + (err?.message || "Unknown error"), "履歴書の解析に失敗しました: " + (err?.message || "不明なエラー")), 6);
     }
   }
 
@@ -1284,7 +1401,7 @@ Rafat Kotaki`;
       else {
         const inp = document.createElement("input");
         inp.type = "file";
-        inp.accept = ".json,application/json";
+        inp.accept = ".json,.zip,application/json,application/zip";
         inp.onchange = () => { if (inp.files?.[0]) importPackage(inp.files[0]); };
         inp.click();
       }
