@@ -1,3 +1,15 @@
+# V22.4.0 — Professional mode & Apply screen redesign
+
+Found from the user's backup: a senior travel executive (Country Manager / Director / Operations Director, OTA + Tourism + Travel Agency experience) was shown "Partner Sales Director" at a software company because the old filter matched only the word "Director" and treated generic titles as having no industry. The Apply screen also offered Japanese part-time boards as the "second option".
+
+1. **Industry detection** from resume text, skills, archetype and preferred roles (12 industries). Editable chips (tap to remove / add).
+2. **Role + industry matching** for professional profiles. Tier 3 = role and industry match, tier 2 = industry match at manager level or with the right function (e.g. operations, business development), tier 1 = leadership role in another industry (Japan only, shown collapsed as "transferable").
+3. **Professional queries**: role × industry in English and Japanese (e.g. "Country Manager travel", "カントリーマネージャー 旅行"). Only Indeed Japan is queried via Apify (Baitoru, a part-time board, is skipped). Remotive / Jobicy are searched with industry terms.
+4. **Redesigned Apply screen** for professionals: search profile card → live matches (★ badges) → transferable roles → one-tap market search → employer directory. Part-time boards and the part-time keyword bar are hidden.
+5. **One-tap market search**: Google Jobs (`ibp=htl;jobs`), LinkedIn, Indeed JP, GaijinPot, CareerCross, Daijob, Jobs in Japan, plus executive recruiters via site search.
+6. Role-fit fix: "Country Manager" no longer matches every "manager" title.
+7. Saved results from earlier versions are cleared once on update.
+
 # V22.3.2
 
 1. **Root-cause fix for unrelated jobs**: the no-resume results screen listed saved jobs with no role check, and older versions had saved unrelated jobs (e.g. Notion “Enablement” roles). A display-time relevance guard now runs on **every** screen (Apply now, no-resume results, part-time block).
