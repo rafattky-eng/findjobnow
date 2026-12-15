@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V24.1.0 — Incremental Upgrade
+ * FindJob Now V24.2.0 — Incremental Upgrade
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "24.1.0";
+  const APP_VERSION = "24.2.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -306,35 +306,55 @@ Rafat Kotaki`;
     return Array.from(skills).slice(0, 18);
   }
   function estimateYears(text) {
-    const m = text.match(/(\d{1,2})\+?\s*(?:years?|yrs?)\s*(?:of\s*)?(?:experience|exp)/i);
+    // V24.2: robust years detection including "30+ Years Experience", "over 30 years"
+    let m = text.match(/(\d{1,2})\+\s*(?:years?|yrs?)/i);
+    if (m) return parseInt(m[1], 10);
+    m = text.match(/(?:over|more than|above)\s+(\d{1,2})\s*(?:years?|yrs?)/i);
+    if (m) return parseInt(m[1], 10);
+    m = text.match(/(\d{1,2})\s*\+?\s*(?:years?|yrs?)\s*(?:of\s*)?(?:experience|exp|professional)/i);
+    if (m) return parseInt(m[1], 10);
+    m = text.match(/(\d{1,2})\s*(?:years?|yrs?)\s*(?:experience|exp)/i);
     if (m) return parseInt(m[1], 10);
     const years = (text.match(/20\d{2}/g) || []).map(Number);
     if (years.length >= 2) {
       const min = Math.min(...years);
       const max = Math.max(...years);
-      return Math.min(40, Math.max(1, max - min));
+      return Math.min(45, Math.max(1, max - min));
     }
     return 0;
   }
+  function isExecutiveTitle(text) {
+    return /managing director|general manager|\bgm\b|founder|owner|president|\bceo\b|\bcoo\b|\bcfo\b|\bcto\b|\bvp\b|vice president|executive director|chief executive|board member/i.test(text);
+  }
   function detectSeniority(text, yrs) {
-    if (/ceo|cfo|coo|cto|president|managing director|general manager|executive|vp\b|vice president/i.test(text) || yrs >= 15)
+    // V24.2: Founder / MD / Director always Executive
+    if (isExecutiveTitle(text) || /executive/i.test(text) || yrs >= 15)
       return "Executive";
     if (/manager|director|head of|lead |senior /i.test(text) || yrs >= 8) return "Management";
     if (yrs >= 3) return "Mid-level";
     return "Entry / Junior";
   }
   function detectIndustryFlags(text) {
-    return {
-      travel: /travel|tourism|tour|airline|hotel|hospitality|resort|cruise|inbound|outbound/i.test(text),
-      tourism: /tourism|tour guide|inbound|sightseeing/i.test(text),
-      hospitality: /hospitality|hotel|restaurant|fnb|f&b|front desk|concierge/i.test(text),
-      technology: /software|developer|engineer|it\b|saas|cloud|data|ai\b|tech /i.test(text)
-    };
+    // V24.2: broader travel / OTA / agency / inbound signals
+    const travel = /travel|tourism|tour|airline|hotel|hospitality|resort|cruise|inbound|outbound|ota\b|online travel|travel agency|airnet|tour operator|destination management|dmc\b/i.test(text);
+    const tourism = /tourism|tour guide|inbound|sightseeing|inbound tourism|tourist|visitor industry/i.test(text);
+    // Hospitality includes hotels AND travel-agency / guest operations contexts
+    const hospitality = /hospitality|hotel|restaurant|fnb|f&b|front desk|concierge|resort|guest services|travel agency|tour operations/i.test(text) || travel;
+    const technology = /software engineer|developer|full.?stack|devops|\bsaas\b|cloud engineer|machine learning|data scientist|\bai\b engineer/i.test(text);
+    return { travel, tourism, hospitality, technology };
   }
 
   function generateRecommendedJobTitles(text, flags, years, seniority) {
     const titles = new Set();
-    const isExec = /managing director|general manager|director|executive|founder|owner|president|vp\b|vice president|ceo|coo|cfo/i.test(text) || years >= 12 || seniority === "Executive";
+    // V24.2 required targets
+    [
+      "Travel Operations Director", "Travel General Manager", "Country Manager",
+      "Business Development Director", "OTA Partnerships Manager", "Hospitality Operations Director",
+      "Inbound Tourism Manager", "Regional Director", "Executive Advisor", "Senior Consultant",
+      "Director of Partnerships", "Director of Business Development",
+      "Tourism Operations Manager", "Strategic Partnerships Director", "Airline Commercial Manager"
+    ].forEach(t => titles.add(t));
+    const isExec = isExecutiveTitle(text) || years >= 12 || seniority === "Executive";
     const isTravel = flags.travel || flags.tourism || flags.hospitality ||
       /ota|airline|hotel|hospitality|tourism|travel|inbound|outbound|destination management|tour operator/i.test(text);
     const isBD = /business development|partnership|sales|commercial|strategy/i.test(text);
@@ -390,8 +410,8 @@ Rafat Kotaki`;
     const skills = extractSkills(text);
     const langs = detectLanguages(text);
     const seniority = detectSeniority(text, years);
-    const executiveLevel = /managing director|general manager|director|executive|founder|owner|president|vp\b|vice president|ceo|coo|cfo/i.test(text) || years >= 12 || seniority === "Executive";
-    const managementLevel = /manager|director|lead|head of/i.test(text) || years >= 8 || executiveLevel;
+    const executiveLevel = isExecutiveTitle(text) || /executive|director/i.test(text) || years >= 12 || seniority === "Executive";
+    const managementLevel = /manager|director|lead|head of|founder|owner/i.test(text) || years >= 8 || executiveLevel;
     const preferredRoles = generateRecommendedJobTitles(text, flags, years, seniority);
     const preferredIndustries = [];
     if (flags.travel || flags.tourism) preferredIndustries.push("Travel", "Tourism");
@@ -949,23 +969,31 @@ Rafat Kotaki`;
       { name: "HelloWorld Japan Jobs", url: "https://helloworldjapan.com/en/job" },
       { name: "UN Careers", url: "https://careers.un.org/" }
     ].forEach(x => links.push(x));
-    return links;
+    // V24.2: one company / source once
+    const seen = new Set();
+    return links.filter(l => {
+      const k = String(l.name || "").toLowerCase().replace(/\s+careers?$/i, "").trim();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   }
 
   function dedupeJobs(list) {
-    const seen = new Set();
-    const companyCount = {};
-    const out = [];
+    // V24.2: one company once — keep highest matchScore only
+    const byCompany = new Map();
+    const seenTitle = new Set();
     for (const j of list) {
-      const key = (j.company + "|" + j.title + "|" + j.location).toLowerCase();
-      if (seen.has(key)) continue;
-      const co = (j.company || "").toLowerCase();
-      companyCount[co] = (companyCount[co] || 0) + 1;
-      if (companyCount[co] > 5) continue;
-      seen.add(key);
-      out.push(j);
+      const co = String(j.company || "unknown").toLowerCase().trim();
+      const titleKey = (co + "|" + String(j.title || "").toLowerCase()).slice(0, 160);
+      if (seenTitle.has(titleKey)) continue;
+      seenTitle.add(titleKey);
+      const prev = byCompany.get(co);
+      if (!prev || (j.matchScore || 0) > (prev.matchScore || 0)) {
+        byCompany.set(co, j);
+      }
     }
-    return out;
+    return Array.from(byCompany.values());
   }
 
   async function fetchRealOpportunities() {
@@ -1012,13 +1040,12 @@ Rafat Kotaki`;
       return /japan|日本|tokyo|osaka|worldwide|anywhere|global/i.test(place);
     });
     let all = [...ats, ...apifyJobs, ...japanRelevant];
-    all = dedupeJobs(all);
-
-    // Score against profile
+    // V24.2: score first, then one company = best score only
     all.forEach(j => { j.matchScore = scoreJobMatch(j, STATE.profile); });
+    all = dedupeJobs(all);
     all.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
 
-    STATE.jobs = all.slice(0, 120);
+    STATE.jobs = all.slice(0, 200);
     STATE.lastFetch = Date.now();
     persist();
     say(tx(`${STATE.jobs.length} opportunities found`, `${STATE.jobs.length}件の求人が見つかりました`));
@@ -1027,32 +1054,50 @@ Rafat Kotaki`;
 
   // ─── Full ZIP profile package export / import ──────────────────────
   async function exportPackage() {
-    const stored = await readStoredResume();
-    const pkg = {
-      version: APP_VERSION, exportedAt: new Date().toISOString(),
-      profile: STATE.profile, applicationNote: STATE.applicationNote,
-      settings: STATE.settings, tracker: STATE.tracker, history: STATE.history,
-      bookmarks: STATE.bookmarks, goals: STATE.goals, categories: STATE.categories,
-      resumeHash: STATE.resumeHash, resumeName: STATE.resumeName,
-      jobs: STATE.jobs, lastFetch: STATE.lastFetch
-    };
-    try {
-      await loadLibrary("zip", LIB_URLS.zip);
-      const zip = new window.JSZip();
-      zip.file("profile.json", JSON.stringify(pkg, null, 2));
-      zip.file("apply-note.txt", STATE.applicationNote || DEFAULT_NOTE);
-      zip.file("settings.json", JSON.stringify(STATE.settings || {}, null, 2));
-      zip.file("tracker.json", JSON.stringify(STATE.tracker || {}, null, 2));
-      zip.file("history.json", JSON.stringify(STATE.history || [], null, 2));
-      if (stored?.blob) zip.file("resume/" + (stored.name || "resume.pdf"), stored.blob);
-      const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 5 } });
-      downloadBlob(blob, "FindJobNow-Profile-Package-V" + APP_VERSION + ".zip");
-      say(tx("ZIP profile package exported", "ZIPプロフィールパッケージを出力しました"));
-    } catch (err) {
-      console.warn("ZIP export unavailable; JSON fallback", err);
-      downloadBlob(new Blob([JSON.stringify(pkg, null, 2)], { type: "application/json" }), "FindJobNow-package.json");
-      say(tx("ZIP library unavailable — JSON backup exported", "ZIP未使用のためJSONバックアップを出力しました"));
+    // V24.2: single FindJobNow.fjn JSON (iPhone-friendly) — replaces multi-file ZIP as primary
+    const resume = await readStoredResume();
+    let resumeB64 = null;
+    if (resume && resume.blob) {
+      try {
+        const buf = await resume.blob.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        resumeB64 = {
+          name: resume.name || "resume.pdf",
+          mime: resume.mime || "application/pdf",
+          hash: resume.hash || STATE.resumeHash,
+          data: btoa(binary)
+        };
+      } catch (e) { console.warn("resume encode", e); }
     }
+    const pkg = {
+      format: "FindJobNow.fjn",
+      version: APP_VERSION,
+      exportedAt: new Date().toISOString(),
+      profile: STATE.profile,
+      applicationNote: STATE.applicationNote,
+      goals: STATE.goals,
+      preferences: STATE.preferences,
+      categories: STATE.categories,
+      locationFilters: STATE.locationFilters,
+      executiveMode: STATE.executiveMode,
+      discoveryMode: STATE.discoveryMode,
+      jobs: STATE.jobs,
+      bookmarks: STATE.bookmarks,
+      tracker: STATE.tracker,
+      history: STATE.history,
+      settings: STATE.settings,
+      resumeHash: STATE.resumeHash,
+      resumeName: STATE.resumeName,
+      resumeMime: STATE.resumeMime,
+      resume: resumeB64
+    };
+    downloadBlob(
+      new Blob([JSON.stringify(pkg, null, 2)], { type: "application/json" }),
+      "FindJobNow.fjn"
+    );
+    say(tx("FindJobNow.fjn exported", "FindJobNow.fjn を出力しました"));
   }
 
   function downloadBlob(blob, filename) {
@@ -1064,42 +1109,66 @@ Rafat Kotaki`;
 
   async function importPackage(file) {
     try {
-      let pkg;
-      if ((file.name || "").toLowerCase().endsWith(".zip")) {
+      let pkg = null;
+      const name = (file.name || "").toLowerCase();
+      if (name.endsWith(".zip")) {
         await loadLibrary("zip", LIB_URLS.zip);
-        const zip = await window.JSZip.loadAsync(file);
-        const profileFile = zip.file("profile.json");
+        const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
+        const profileFile = zip.file("profile.json") || zip.file(/profile\.json$/i)[0];
         if (!profileFile) throw new Error("profile.json missing from ZIP");
         pkg = JSON.parse(await profileFile.async("string"));
         const resumeEntry = Object.values(zip.files).find(x => !x.dir && x.name.startsWith("resume/"));
         if (resumeEntry) {
           const blob = await resumeEntry.async("blob");
           const resumeFile = new File([blob], resumeEntry.name.split("/").pop(), { type: blob.type || "application/pdf" });
-          const hash = pkg.resumeHash || await sha256(await resumeFile.arrayBuffer());
+          const hash = await sha256(await resumeFile.arrayBuffer());
           await storeResumeFile(resumeFile, hash);
+          STATE.resumeHash = hash;
+          STATE.resumeName = resumeFile.name;
         }
       } else {
+        // .fjn or .json
         pkg = JSON.parse(await file.text());
       }
+      if (!pkg || typeof pkg !== "object") throw new Error("Invalid package");
       if (pkg.profile) STATE.profile = pkg.profile;
-      if (pkg.applicationNote) STATE.applicationNote = pkg.applicationNote;
-      if (pkg.settings) STATE.settings = { ...STATE.settings, ...pkg.settings };
-      if (pkg.tracker) STATE.tracker = { ...STATE.tracker, ...pkg.tracker };
-      if (pkg.history) STATE.history = pkg.history;
-      if (pkg.bookmarks) STATE.bookmarks = pkg.bookmarks;
+      if (pkg.applicationNote || pkg.masterNote) STATE.applicationNote = pkg.applicationNote || pkg.masterNote;
       if (pkg.goals) STATE.goals = pkg.goals;
+      if (pkg.preferences) STATE.preferences = { ...STATE.preferences, ...pkg.preferences };
       if (pkg.categories) STATE.categories = pkg.categories;
-      if (pkg.jobs) STATE.jobs = pkg.jobs;
+      if (pkg.locationFilters) STATE.locationFilters = pkg.locationFilters;
+      if (pkg.executiveMode != null) STATE.executiveMode = !!pkg.executiveMode;
+      if (pkg.discoveryMode) STATE.discoveryMode = pkg.discoveryMode;
+      if (Array.isArray(pkg.jobs)) STATE.jobs = pkg.jobs;
+      if (pkg.tracker) STATE.tracker = { ...STATE.tracker, ...pkg.tracker };
+      if (Array.isArray(pkg.bookmarks)) STATE.bookmarks = pkg.bookmarks;
+      if (Array.isArray(pkg.history)) STATE.history = pkg.history;
+      if (pkg.settings) STATE.settings = { ...STATE.settings, ...pkg.settings };
       if (pkg.resumeHash) STATE.resumeHash = pkg.resumeHash;
       if (pkg.resumeName) STATE.resumeName = pkg.resumeName;
+      if (pkg.resume && pkg.resume.data) {
+        try {
+          const bin = atob(pkg.resume.data);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const blob = new Blob([bytes], { type: pkg.resume.mime || "application/pdf" });
+          const resumeFile = new File([blob], pkg.resume.name || "resume.pdf", { type: pkg.resume.mime || "application/pdf" });
+          const hash = pkg.resume.hash || await sha256(await resumeFile.arrayBuffer());
+          await storeResumeFile(resumeFile, hash);
+          STATE.resumeHash = hash;
+          STATE.resumeName = resumeFile.name;
+          STATE.resumeMime = resumeFile.type;
+        } catch (e) { console.warn("resume restore", e); }
+      }
       STATE.packageReady = !!STATE.profile;
+      STATE.analysisDone = !!STATE.profile;
       STATE.view = "home";
       persist();
-      say(tx("Profile package restored", "プロフィールパッケージを復元しました"));
+      say(tx("Package imported", "パッケージを読み込みました"));
       render();
     } catch (err) {
       console.error(err);
-      say(tx("Import failed. Check the JSON or ZIP package.", "インポート失敗。JSONまたはZIPを確認してください。"));
+      say(tx("Import failed. Use FindJobNow.fjn or JSON/ZIP package.", "インポート失敗。.fjn / JSON / ZIP を確認してください。"));
     }
   }
 
@@ -1297,6 +1366,38 @@ Rafat Kotaki`;
     </div>`;
   }
 
+
+  function workflowSteps() {
+    // V24.2 visible step system
+    const steps = [
+      { id: "upload", n: 1, en: "Upload Resume", jp: "履歴書" },
+      { id: "profile", n: 2, en: "Review Profile", jp: "プロフィール" },
+      { id: "preferences", n: 3, en: "Job Preferences", jp: "希望条件" },
+      { id: "jobs", n: 4, en: "Find Opportunities", jp: "求人検索" },
+      { id: "apply", n: 5, en: "Apply", jp: "応募" },
+      { id: "tracker", n: 6, en: "Tracker", jp: "追跡" }
+    ];
+    const map = {
+      landing: 1, upload: 1,
+      profile: 2,
+      preferences: 3, goals: 3, categories: 3,
+      jobs: 4, websites: 4, portals: 4, home: 4,
+      apply: 5,
+      tracker: 6
+    };
+    const cur = map[STATE.view] || 1;
+    return `<div class="workflow-steps" style="display:flex;gap:4px;overflow-x:auto;padding:8px 0 12px;font-size:11px">
+      ${steps.map(s => {
+        const active = s.n === cur;
+        const done = s.n < cur;
+        const mark = done ? "✅" : (active ? "▶" : "⬜");
+        return `<button type="button" data-step-go="${s.id}" style="flex:0 0 auto;padding:6px 8px;border-radius:8px;border:1px solid ${active?"var(--gold,#D4B36A)":"var(--bd,#1a2a40)"};background:${active?"rgba(212,179,106,0.15)":"transparent"};color:inherit;font-size:11px">
+          ${mark} ${s.n}. ${tx(s.en, s.jp)}
+        </button>`;
+      }).join("")}
+    </div>`;
+  }
+
   function renderLanding() {
     return `<div class="screen-enter landing-hero">
       <h1>FindJob <span style="color:var(--ac)">Now</span></h1>
@@ -1311,7 +1412,7 @@ Rafat Kotaki`;
       </div>
       <p style="margin-top:28px;font-size:12px;color:var(--mu)">${tx("Free · Private · No signup · PWA", "無料 · プライベート · 登録不要 · PWA")}</p>
       <input type="file" id="resumeInput" accept=".pdf,.docx,.doc,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="hidden">
-      <input type="file" id="packageInput" accept=".json,.zip,application/json,application/zip" class="hidden">
+      <input type="file" id="packageInput" accept=".fjn,.json,.zip,application/json,application/zip" class="hidden">
     </div>`;
   }
 
@@ -1434,6 +1535,10 @@ Rafat Kotaki`;
     const sortedJobs = [...(STATE.jobs || [])].sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
     const topRec = sortedJobs.filter(j => (j.matchScore || 0) >= 80).slice(0, 10);
     const topFallback = topRec.length ? topRec : sortedJobs.slice(0, 10);
+    const travelJobs = sortedJobs.filter(j => /travel|tourism|tour|ota|airline|inbound|destination/i.test((j.title||"")+" "+(j.company||"")+" "+(j.description||""))).slice(0, 10);
+    const execJobs = sortedJobs.filter(j => /director|manager|executive|head of|country manager|general manager|vp\b|president/i.test(j.title||"")).slice(0, 10);
+    const hospJobs = sortedJobs.filter(j => /hotel|hospitality|resort|guest|fnb|f&b|concierge/i.test((j.title||"")+" "+(j.company||"")+" "+(j.description||""))).slice(0, 10);
+    const firstName = (p?.fullName || "You").split(" ")[0];
     const execBadge = STATE.executiveMode ? `<span style="display:inline-block;background:var(--gold,#D4B36A);color:#0B1A2E;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px">Travel Executive</span>` : "";
     return `<div class="screen-enter" style="padding:16px">
       <h2 style="margin:0 0 4px">${tx("Home", "ホーム")}${execBadge}</h2>
@@ -1457,10 +1562,39 @@ Rafat Kotaki`;
       </div>
       ${topFallback.length ? `
       <section class="profile-section" style="margin-bottom:14px">
-        <h3 style="margin:0 0 8px">⭐ ${tx("Recommended For You", "あなたへのおすすめ")} (${topFallback.length})</h3>
-        <p style="font-size:12px;color:var(--mu);margin:0 0 10px">${topRec.length ? tx("Top matches (80%+) from your profile.", "プロフィールから生成した80%以上の一致求人です。") : tx("Best available matches sorted by score (none yet at 80%+).", "スコア順の最良マッチ（80%以上はまだありません）。")}</p>
+        <h3 style="margin:0 0 8px">⭐ ${tx("Recommended For", "おすすめ")} ${esc(firstName)} (${topFallback.length})</h3>
+        <p style="font-size:12px;color:var(--mu);margin:0 0 10px">${topRec.length ? tx("Top matches from your profile.", "プロフィールに基づくトップマッチ") : tx("Best available matches (sorted by score).", "スコア順の最良マッチ")}</p>
         ${topFallback.map(jobCard).join("")}
-      </section>` : ""}
+      </section>` : `<section class="profile-section"><p style="font-size:13px;color:var(--mu)">${tx("Tap Find Real Opportunities to load jobs matched to your profile.", "「実際の求人を探す」でプロフィールに合う求人を読み込みます。")}</p></section>`}
+      ${travelJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>🧳 ${tx("Top 10 Travel Jobs", "旅行トップ10")} (${travelJobs.length})</h3>${travelJobs.map(jobCard).join("")}</section>` : ""}
+      ${execJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>👔 ${tx("Top 10 Executive Jobs", "幹部トップ10")} (${execJobs.length})</h3>${execJobs.map(jobCard).join("")}</section>` : ""}
+      ${hospJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>🏨 ${tx("Top 10 Hospitality Jobs", "ホスピタリティトップ10")} (${hospJobs.length})</h3>${hospJobs.map(jobCard).join("")}</section>` : ""}
+      <section class="profile-section" style="margin-bottom:14px">
+        <h3>🌐 ${tx("Travel and Tourism Sources", "旅行・観光ソース")}</h3>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          ${[
+            ["MOFA", "https://www.mofa.go.jp/"],
+            ["JETRO", "https://www.jetro.go.jp/"],
+            ["JICA", "https://www.jica.go.jp/"],
+            ["Tokyo Employment Service Center for Foreigners", "https://jsite.mhlw.go.jp/tokyo-foreigner/"],
+            ["HelloWorld Japan", "https://helloworldjapan.com/en/job"],
+            ["JNTO", "https://www.japan.travel/en/"],
+            ["JTB Careers", "https://www.jtbcorp.jp/jp/recruit/"],
+            ["HIS Recruit", "https://www.his.co.jp/company/recruit/"],
+            ["Rakuten Travel / Careers", "https://corp.rakuten.co.jp/careers/"],
+            ["Booking.com", "https://careers.booking.com/"],
+            ["Expedia", "https://careers.expediagroup.com/"],
+            ["Agoda", "https://careers.agoda.com/"],
+            ["Airbnb", "https://careers.airbnb.com/"],
+            ["Klook", "https://www.klook.com/en-US/careers/"],
+            ["Hilton", "https://jobs.hilton.com/"],
+            ["Marriott", "https://careers.marriott.com/"],
+            ["Hyatt", "https://careers.hyatt.com/"],
+            ["ANA", "https://www.ana.co.jp/group/en/company/recruit/"],
+            ["JAL", "https://www.jal.com/en/employment/"]
+          ].map(([n,u]) => `<a class="btn secondary" href="${u}" target="_blank" rel="noopener" style="text-align:left">🔗 ${n}</a>`).join("")}
+        </div>
+      </section>
       <button type="button" class="btn primary pulse" id="btnFindJobsHome" style="width:100%;min-height:58px;margin-bottom:10px;font-size:16px;font-weight:700">
         🔍 ${tx("Find Real Opportunities", "実際の求人を探す")}
       </button>
@@ -1749,7 +1883,7 @@ Rafat Kotaki`;
       default:
         html = renderLanding();
     }
-    main.innerHTML = html;
+    main.innerHTML = (STATE.view !== "landing" ? workflowSteps() : "") + html;
     // Persistent back arrow (V24)
     const backEl = document.getElementById("btnBack");
     if (backEl) {
@@ -1911,6 +2045,17 @@ Rafat Kotaki`;
       });
     });
 
+    document.querySelectorAll("[data-step-go]").forEach(el => {
+      el.addEventListener("click", () => {
+        const id = el.dataset.stepGo;
+        if (id === "upload") navigate(STATE.profile ? "profile" : "landing");
+        else if (id === "profile") navigate(STATE.profile ? "profile" : "landing");
+        else if (id === "preferences") navigate("preferences");
+        else if (id === "jobs") navigate("jobs");
+        else if (id === "apply") navigate("apply");
+        else if (id === "tracker") navigate("tracker");
+      });
+    });
     document.querySelectorAll("[data-go]").forEach(el => {
       el.addEventListener("click", () => {
         STATE.view = el.dataset.go;
@@ -2084,7 +2229,7 @@ Rafat Kotaki`;
       else {
         const inp = document.createElement("input");
         inp.type = "file";
-        inp.accept = ".json,.zip,application/json,application/zip";
+        inp.accept = ".fjn,.json,.zip,application/json,application/zip";
         inp.onchange = () => { if (inp.files?.[0]) importPackage(inp.files[0]); };
         inp.click();
       }

@@ -1,15 +1,9 @@
-# FindJob Now PWA V24.1.0
+# FindJob Now PWA V24.2.0
 
-Japan-first job discovery for travel, tourism, hospitality, airline, OTA, business development, and executive roles.
+Correction release focused on accurate resume intelligence for travel executives in Japan.
 
-## Modes
-- **Find Real Opportunities** — ATS + remote feeds, travel-first ranking
-- **Open Job Websites** — LinkedIn, Indeed JP, GaijinPot, CareerCross, employer career pages
-- **Travel Industry Portal** — one-click Travel / Hospitality / Tourism / International / Government / Embassy sources
-- **Discovery modes** — Travel, Foreign Companies, Embassy & IOs, Government
+## Package format
+Export/import **FindJobNow.fjn** (single JSON: profile, resume, note, tracker, jobs, settings).
 
 ## Deploy
-Upload package root files to GitHub Pages (`rafattky-eng/findjobnow`). Hard-refresh for `fj-v24.1.0`.
-
-## Limitations
-Match scores are local relevance estimates. Live vacancies depend on public feeds. No automatic applications.
+Upload root files to GitHub Pages. Hard-refresh for `fj-v24.2.0`.
