@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V24.0.0 — Incremental Upgrade
+ * FindJob Now V24.1.0 — Incremental Upgrade
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "24.0.0";
+  const APP_VERSION = "24.1.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -51,6 +51,7 @@ Rafat Kotaki`;
       categories: [],             // tourism, hotel, ...
       locationFilters: [],        // Tokyo, Yokohama, Osaka, ...
       executiveMode: false,       // Travel Executive Mode auto-flag
+      discoveryMode: "travel",    // travel | foreign | embassy | government | all
       jobs: [],
       bookmarks: [],
       tracker: { Saved: [], Applied: [], Interview: [], Offer: [], Rejected: [], Archived: [] },
@@ -73,6 +74,7 @@ Rafat Kotaki`;
     if (raw.preferences) d.preferences = { ...d.preferences, ...raw.preferences };
     if (raw.locationFilters) d.locationFilters = raw.locationFilters;
     if (raw.executiveMode != null) d.executiveMode = !!raw.executiveMode;
+    if (raw.discoveryMode) d.discoveryMode = raw.discoveryMode;
     if (Array.isArray(raw.viewHistory)) d.viewHistory = raw.viewHistory;
     if (raw.applicationNote || raw.masterNote) d.applicationNote = raw.applicationNote || raw.masterNote;
     if (raw.resumeHash) d.resumeHash = raw.resumeHash;
@@ -444,6 +446,27 @@ Rafat Kotaki`;
     if (profile.tourismExperience && /tour|tourism|guide|inbound|destination/i.test(blob)) score += 12;
     if (profile.technologyExperience && /tech|software|digital|platform|saas/i.test(blob)) score += 6;
 
+    // V24.1 CRITICAL: travel/hospitality always outrank pure software eng when profile is travel-oriented
+    const isTravelProfile = !!(profile.travelIndustryExperience || profile.tourismExperience || profile.hospitalityExperience ||
+      STATE.executiveMode || (STATE.discoveryMode === "travel"));
+    const isPureSoftware = /software engineer|backend engineer|frontend engineer|full.?stack|devops|sre\b|machine learning engineer|data scientist|ios engineer|android engineer/i.test(title) &&
+      !/travel|tourism|hospitality|hotel|ota|airline|tour/i.test(blob);
+    if (isTravelProfile && isPureSoftware && !profile.technologyExperience) {
+      score -= 35;
+    }
+    // Boost travel/hospitality/OTA/airline/BD titles aggressively for travel profiles
+    if (isTravelProfile) {
+      if (/travel|tourism|hospitality|hotel|ota|airline|inbound|tour operator|destination|partnership|business development|country manager|general manager/i.test(title)) score += 16;
+      if (/travel|tourism|hospitality|hotel|inbound|airline|ota/i.test(blob)) score += 8;
+    }
+    // Discovery mode boosts
+    if (STATE.discoveryMode === "foreign") {
+      if (/google|microsoft|amazon|apple|meta|cisco|oracle|salesforce|accenture|deloitte|pwc|ey\b|kpmg|ibm|booking|expedia|agoda|airbnb|rakuten|mercari|line|paypay/i.test(company + " " + blob)) score += 14;
+    }
+    if (STATE.discoveryMode === "embassy" || STATE.discoveryMode === "government") {
+      if (/embassy|consulate|mofa|jetro|jica|united nations|un\b|government|public sector|ministry|foreign affairs/i.test(blob + " " + company)) score += 16;
+    }
+
     // Preferred role title match (strong)
     (profile.preferredRoles || []).forEach(r => {
       const rl = String(r).toLowerCase();
@@ -494,9 +517,12 @@ Rafat Kotaki`;
     if (profile.currentLocation && loc.includes(profile.currentLocation.toLowerCase())) score += 8;
     if (/japan|tokyo|osaka|yokohama|kyoto|nagoya|fukuoka|日本|東京|大阪|横浜|京都|名古屋|福岡/i.test(loc)) score += 5;
 
-    // Known Japan travel employers boost
+    // Known Japan travel / international employers boost
     if (JAPAN_TRAVEL_EMPLOYERS.some(e => company.includes(e.name.toLowerCase().split(" ")[0]) || company.includes((e.domain || "").split(".")[0]))) {
-      score += 8;
+      score += 10;
+    }
+    if (typeof INTERNATIONAL_EMPLOYERS !== "undefined" && INTERNATIONAL_EMPLOYERS.some(e => company.includes(e.name.toLowerCase().split(" ")[0]) || company.includes((e.domain || "").split(".")[0]))) {
+      score += 10;
     }
 
     if (!job.url || job.url === "#") score -= 18;
@@ -667,6 +693,106 @@ Rafat Kotaki`;
     { name: "Workday (generic JP searches)", career: "https://www.workday.com/en-us/company/careers.html", domain: "workday.com" }
   ];
 
+
+  // ─── V24.1 International employers operating in Japan ──────────────
+  const INTERNATIONAL_EMPLOYERS = [
+    { name: "Google Japan", career: "https://careers.google.com/locations/tokyo/", domain: "google.com", kind: "foreign" },
+    { name: "Microsoft Japan", career: "https://careers.microsoft.com/v2/global/en/home.html", domain: "microsoft.com", kind: "foreign" },
+    { name: "Amazon Japan", career: "https://www.amazon.jobs/en/locations/tokyo-japan", domain: "amazon.jobs", kind: "foreign" },
+    { name: "Apple Japan", career: "https://jobs.apple.com/en-us/search?location=tokyo-metropolitan-area-JPN", domain: "apple.com", kind: "foreign" },
+    { name: "Meta Japan", career: "https://www.metacareers.com/jobs", domain: "metacareers.com", kind: "foreign" },
+    { name: "Cisco Japan", career: "https://jobs.cisco.com/", domain: "cisco.com", kind: "foreign" },
+    { name: "Oracle Japan", career: "https://www.oracle.com/careers/", domain: "oracle.com", kind: "foreign" },
+    { name: "Salesforce Japan", career: "https://careers.salesforce.com/", domain: "salesforce.com", kind: "foreign" },
+    { name: "Booking.com Japan", career: "https://careers.booking.com/", domain: "booking.com", kind: "travel" },
+    { name: "Expedia Japan", career: "https://careers.expediagroup.com/", domain: "expediagroup.com", kind: "travel" },
+    { name: "Agoda", career: "https://careers.agoda.com/", domain: "agoda.com", kind: "travel" },
+    { name: "Trip.com", career: "https://careers.trip.com/", domain: "trip.com", kind: "travel" },
+    { name: "Airbnb Japan", career: "https://careers.airbnb.com/", domain: "airbnb.com", kind: "travel" },
+    { name: "Rakuten", career: "https://corp.rakuten.co.jp/careers/", domain: "rakuten.co.jp", kind: "foreign" },
+    { name: "Mercari", career: "https://careers.mercari.com/", domain: "mercari.com", kind: "foreign" },
+    { name: "LINE", career: "https://linecorp.com/en/career/en/", domain: "linecorp.com", kind: "foreign" },
+    { name: "PayPay", career: "https://about.paypay.ne.jp/career/", domain: "paypay.ne.jp", kind: "foreign" },
+    { name: "SmartNews", career: "https://about.smartnews.com/en/careers/", domain: "smartnews.com", kind: "foreign" },
+    { name: "Accenture Japan", career: "https://www.accenture.com/jp-ja/careers", domain: "accenture.com", kind: "foreign" },
+    { name: "Deloitte Japan", career: "https://www2.deloitte.com/jp/ja/careers.html", domain: "deloitte.com", kind: "foreign" },
+    { name: "PwC Japan", career: "https://www.pwc.com/jp/ja/careers.html", domain: "pwc.com", kind: "foreign" },
+    { name: "EY Japan", career: "https://www.ey.com/ja_jp/careers", domain: "ey.com", kind: "foreign" },
+    { name: "KPMG Japan", career: "https://home.kpmg/jp/ja/home/careers.html", domain: "kpmg.com", kind: "foreign" },
+    { name: "JTB", career: "https://www.jtbcorp.jp/jp/recruit/", domain: "jtbcorp.jp", kind: "travel" },
+    { name: "HIS", career: "https://www.his.co.jp/company/recruit/", domain: "his.co.jp", kind: "travel" },
+    { name: "JNTO", career: "https://www.jnto.go.jp/", domain: "jnto.go.jp", kind: "government" },
+    { name: "Hilton", career: "https://jobs.hilton.com/", domain: "hilton.com", kind: "travel" },
+    { name: "Marriott", career: "https://careers.marriott.com/", domain: "marriott.com", kind: "travel" },
+    { name: "Hyatt", career: "https://careers.hyatt.com/", domain: "hyatt.com", kind: "travel" },
+    { name: "Accor", career: "https://careers.accor.com/", domain: "accor.com", kind: "travel" },
+    { name: "ANA", career: "https://www.ana.co.jp/group/en/company/recruit/", domain: "ana.co.jp", kind: "travel" },
+    { name: "JAL", career: "https://www.jal.com/en/employment/", domain: "jal.com", kind: "travel" },
+    { name: "Peach Aviation", career: "https://www.flypeach.com/pc/en/recruit/", domain: "flypeach.com", kind: "travel" },
+    { name: "Jetstar Japan", career: "https://www.jetstar.com/jp/en/about-us/careers", domain: "jetstar.com", kind: "travel" }
+  ];
+
+  // ─── V24.1 Career portals (Travel / International / Government) ───
+  const CAREER_PORTALS = {
+    travel: [
+      { name: "HotelCareer", url: "https://www.hotelcareer.jp/", note: "Hospitality jobs Japan" },
+      { name: "JTB Careers", url: "https://www.jtbcorp.jp/jp/recruit/", note: "Travel group" },
+      { name: "HIS Recruit", url: "https://www.his.co.jp/company/recruit/", note: "Travel agency" },
+      { name: "ANA Recruit", url: "https://www.ana.co.jp/group/en/company/recruit/", note: "Airline" },
+      { name: "JAL Employment", url: "https://www.jal.com/en/employment/", note: "Airline" },
+      { name: "Booking.com Careers", url: "https://careers.booking.com/", note: "OTA" },
+      { name: "Expedia Careers", url: "https://careers.expediagroup.com/", note: "OTA" },
+      { name: "Agoda Careers", url: "https://careers.agoda.com/", note: "OTA" },
+      { name: "Airbnb Careers", url: "https://careers.airbnb.com/", note: "OTA" },
+      { name: "Klook Careers", url: "https://www.klook.com/en-US/careers/", note: "Experiences" }
+    ],
+    hospitality: [
+      { name: "Hilton Jobs", url: "https://jobs.hilton.com/", note: "Hotels" },
+      { name: "Marriott Careers", url: "https://careers.marriott.com/", note: "Hotels" },
+      { name: "Hyatt Careers", url: "https://careers.hyatt.com/", note: "Hotels" },
+      { name: "Accor Careers", url: "https://careers.accor.com/", note: "Hotels" },
+      { name: "IHG Careers", url: "https://careers.ihg.com/", note: "Hotels" },
+      { name: "Hoshino Resorts", url: "https://www.hoshinoresorts.com/en/recruit/", note: "Resorts Japan" },
+      { name: "HotelCareer", url: "https://www.hotelcareer.jp/", note: "Japan hospitality board" }
+    ],
+    tourism: [
+      { name: "JNTO", url: "https://www.japan.travel/en/", note: "Japan National Tourism" },
+      { name: "Tokyo Convention Bureau", url: "https://www.tcvb.or.jp/", note: "Tokyo tourism" },
+      { name: "Osaka Info", url: "https://www.osaka-info.jp/", note: "Osaka tourism" },
+      { name: "Kyoto Travel", url: "https://kyoto.travel/", note: "Kyoto tourism" },
+      { name: "Veltra", url: "https://www.veltra.com/", note: "Activities" },
+      { name: "Activity Japan", url: "https://activityjapan.com/", note: "Tours & activities" }
+    ],
+    international: [
+      { name: "HelloWorld Japan Jobs", url: "https://helloworldjapan.com/en/job", note: "International careers Japan" },
+      { name: "GaijinPot Jobs", url: "https://jobs.gaijinpot.com/", note: "Foreign professionals" },
+      { name: "CareerCross", url: "https://www.careercross.com/en/", note: "Bilingual jobs" },
+      { name: "Daijob", url: "https://www.daijob.com/en/", note: "Global talent" },
+      { name: "Jobs in Japan", url: "https://jobsinjapan.com/", note: "English-friendly" },
+      { name: "Google Japan Careers", url: "https://careers.google.com/locations/tokyo/", note: "Tech / global" },
+      { name: "Amazon Japan Jobs", url: "https://www.amazon.jobs/en/locations/tokyo-japan", note: "Tech / operations" },
+      { name: "Microsoft Japan", url: "https://careers.microsoft.com/", note: "Tech" },
+      { name: "Accenture Japan", url: "https://www.accenture.com/jp-ja/careers", note: "Consulting" },
+      { name: "Deloitte Japan", url: "https://www2.deloitte.com/jp/ja/careers.html", note: "Consulting" }
+    ],
+    government: [
+      { name: "MOFA Careers", url: "https://www.mofa.go.jp/", note: "Ministry of Foreign Affairs" },
+      { name: "JETRO Careers", url: "https://www.jetro.go.jp/", note: "Trade organization" },
+      { name: "JICA Careers", url: "https://www.jica.go.jp/", note: "International cooperation" },
+      { name: "Tokyo Employment Service Center for Foreigners", url: "https://jsite.mhlw.go.jp/tokyo-foreigner/", note: "Hello Work for foreigners" },
+      { name: "UN Jobs (Japan)", url: "https://careers.un.org/", note: "United Nations careers" },
+      { name: "JNTO", url: "https://www.jnto.go.jp/", note: "National tourism org" }
+    ],
+    embassy: [
+      { name: "MOFA — Embassies", url: "https://www.mofa.go.jp/about/emb_cons/protocol/index.html", note: "Embassy directory" },
+      { name: "US Embassy Tokyo Jobs", url: "https://jp.usembassy.gov/jobs/", note: "US Mission Japan" },
+      { name: "British Embassy Tokyo", url: "https://www.gov.uk/world/organisations/british-embassy-tokyo", note: "UK Mission" },
+      { name: "Embassy of Canada Tokyo", url: "https://www.canadainternational.gc.ca/japan-japon/", note: "Canada Mission" },
+      { name: "Australian Embassy Tokyo", url: "https://japan.embassy.gov.au/", note: "Australia Mission" },
+      { name: "HelloWorld Japan", url: "https://helloworldjapan.com/en/job", note: "International org roles" }
+    ]
+  };
+
   const ATS_SLUGS = [
     { ats: "greenhouse", slug: "rakuten" },
     { ats: "greenhouse", slug: "mercari" },
@@ -768,8 +894,12 @@ Rafat Kotaki`;
     if (pref.contract) kws.push("contract", "契約社員");
     if (pref.freelance) kws.push("freelance", "業務委託");
     (STATE.categories || []).forEach(c => kws.push(c));
-    // Always prioritize travel/tourism/hospitality for Japan focus
-    kws.push("travel", "tourism", "hospitality", "hotel", "inbound tourism", "OTA", "airline");
+    // Always prioritize travel/tourism/hospitality for Japan focus (V24.1 critical)
+    kws.push("travel", "tourism", "hospitality", "hotel", "inbound tourism", "OTA", "airline", "business development");
+    if (STATE.discoveryMode === "foreign") kws.push("Google Japan", "Amazon Japan", "Microsoft Japan", "Accenture", "foreign capital");
+    if (STATE.discoveryMode === "embassy") kws.push("embassy", "consulate", "international organization");
+    if (STATE.discoveryMode === "government") kws.push("JETRO", "JICA", "MOFA", "public sector");
+    if (STATE.discoveryMode === "travel" || !STATE.discoveryMode) kws.push("tour operator", "destination management", "partnerships");
     if (STATE.profile) {
       (STATE.profile.preferredRoles || []).slice(0, 8).forEach(r => kws.push(r));
       if (STATE.profile.travelIndustryExperience) kws.push("travel", "tourism", "inbound", "tour operator");
@@ -804,9 +934,21 @@ Rafat Kotaki`;
       { name: "Workday (search)", url: `https://www.workday.com/en-us/company/careers.html` }
     ];
     // Top priority employer career pages
-    JAPAN_TRAVEL_EMPLOYERS.slice(0, 24).forEach(e => {
+    JAPAN_TRAVEL_EMPLOYERS.slice(0, 20).forEach(e => {
       if (e.career) links.push({ name: e.name + " Careers", url: e.career });
     });
+    INTERNATIONAL_EMPLOYERS.forEach(e => {
+      if (e.career) links.push({ name: e.name + " Careers", url: e.career });
+    });
+    // International / government / embassy sources (V24.1)
+    [
+      { name: "MOFA", url: "https://www.mofa.go.jp/" },
+      { name: "JETRO", url: "https://www.jetro.go.jp/" },
+      { name: "JICA", url: "https://www.jica.go.jp/" },
+      { name: "Tokyo Employment Center for Foreigners", url: "https://jsite.mhlw.go.jp/tokyo-foreigner/" },
+      { name: "HelloWorld Japan Jobs", url: "https://helloworldjapan.com/en/job" },
+      { name: "UN Careers", url: "https://careers.un.org/" }
+    ].forEach(x => links.push(x));
     return links;
   }
 
@@ -1111,6 +1253,50 @@ Rafat Kotaki`;
     </div>`;
   }
 
+
+  function renderPortals() {
+    const mode = STATE.discoveryMode || "travel";
+    const sections = [
+      ["travel", tx("Travel Job Sources", "旅行求人ソース")],
+      ["hospitality", tx("Hospitality Job Sources", "ホスピタリティ求人")],
+      ["tourism", tx("Tourism Job Sources", "観光求人")],
+      ["international", tx("International Company Sources", "外資・国際企業")],
+      ["government", tx("Government Sources", "政府・公的機関")],
+      ["embassy", tx("Embassy Sources", "大使館・国際機関")]
+    ];
+    const modes = [
+      ["travel", tx("Travel Industry", "旅行業界")],
+      ["foreign", tx("Foreign Companies in Japan", "外資系日本")],
+      ["embassy", tx("Embassy & International Orgs", "大使館・国際機関")],
+      ["government", tx("Government & Public Sector", "政府・公共")],
+      ["all", tx("All sources", "すべて")]
+    ];
+    return `<div class="screen-enter" style="padding:12px 16px 24px">
+      <h2 style="margin:0 0 4px">${tx("Travel Industry Portal", "旅行業界ポータル")}</h2>
+      <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("One-click career sources for Japan travel, hospitality, international and government roles.", "日本の旅行・ホスピタリティ・外資・政府のキャリアソース。")}</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
+        ${modes.map(([id, label]) => `<button type="button" class="chip ${mode === id ? "active" : ""}" data-discovery="${id}">${label}</button>`).join("")}
+      </div>
+      ${sections.map(([key, title]) => {
+        const items = (CAREER_PORTALS[key] || []);
+        return `<section class="profile-section" style="margin-bottom:12px">
+          <h3 style="margin:0 0 8px">${title}</h3>
+          ${items.map(it => `<a class="btn secondary" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" style="display:block;margin-bottom:6px;text-align:left">🌐 ${esc(it.name)} <span style="font-size:11px;color:var(--mu)">${esc(it.note || "")}</span></a>`).join("")}
+        </section>`;
+      }).join("")}
+      <section class="profile-section">
+        <h3 style="margin:0 0 8px">${tx("International Opportunities", "国際キャリア")}</h3>
+        <a class="btn secondary" href="https://www.mofa.go.jp/" target="_blank" rel="noopener" style="display:block;margin-bottom:6px;text-align:left">MOFA Careers</a>
+        <a class="btn secondary" href="https://www.jetro.go.jp/" target="_blank" rel="noopener" style="display:block;margin-bottom:6px;text-align:left">JETRO Careers</a>
+        <a class="btn secondary" href="https://www.jica.go.jp/" target="_blank" rel="noopener" style="display:block;margin-bottom:6px;text-align:left">JICA Careers</a>
+        <a class="btn secondary" href="https://careers.un.org/" target="_blank" rel="noopener" style="display:block;margin-bottom:6px;text-align:left">UN Jobs</a>
+        <a class="btn secondary" href="https://helloworldjapan.com/en/job" target="_blank" rel="noopener" style="display:block;margin-bottom:6px;text-align:left">HelloWorld Japan Jobs</a>
+        <a class="btn secondary" href="https://jsite.mhlw.go.jp/tokyo-foreigner/" target="_blank" rel="noopener" style="display:block;margin-bottom:6px;text-align:left">Tokyo Employment Service Center for Foreigners</a>
+      </section>
+      <button type="button" class="btn primary" id="btnPortalToJobs" style="width:100%;margin-top:8px">${tx("Find Real Opportunities", "実際の求人を探す")}</button>
+    </div>`;
+  }
+
   function renderLanding() {
     return `<div class="screen-enter landing-hero">
       <h1>FindJob <span style="color:var(--ac)">Now</span></h1>
@@ -1245,7 +1431,9 @@ Rafat Kotaki`;
     const p = STATE.profile;
     const jobCount = STATE.jobs.length;
     const savedCount = Object.values(STATE.tracker).reduce((n, a) => n + (a?.length || 0), 0);
-    const topRec = (STATE.jobs || []).filter(j => (j.matchScore || 0) >= 80).slice(0, 10);
+    const sortedJobs = [...(STATE.jobs || [])].sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
+    const topRec = sortedJobs.filter(j => (j.matchScore || 0) >= 80).slice(0, 10);
+    const topFallback = topRec.length ? topRec : sortedJobs.slice(0, 10);
     const execBadge = STATE.executiveMode ? `<span style="display:inline-block;background:var(--gold,#D4B36A);color:#0B1A2E;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px">Travel Executive</span>` : "";
     return `<div class="screen-enter" style="padding:16px">
       <h2 style="margin:0 0 4px">${tx("Home", "ホーム")}${execBadge}</h2>
@@ -1267,21 +1455,34 @@ Rafat Kotaki`;
         </div>
         ${p && (p.preferredRoles || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--mu)"><strong>${tx("Job targets", "求人ターゲット")}:</strong> ${(p.preferredRoles || []).slice(0, 8).map(esc).join(" · ")}</div>` : ""}
       </div>
-      ${topRec.length ? `
+      ${topFallback.length ? `
       <section class="profile-section" style="margin-bottom:14px">
-        <h3 style="margin:0 0 8px">⭐ ${tx("Recommended For You", "あなたへのおすすめ")} (${topRec.length})</h3>
-        <p style="font-size:12px;color:var(--mu);margin:0 0 10px">${tx("Top matches (80%+) from your profile. No manual search required.", "プロフィールから生成した80%以上の一致求人です。")}</p>
-        ${topRec.map(jobCard).join("")}
+        <h3 style="margin:0 0 8px">⭐ ${tx("Recommended For You", "あなたへのおすすめ")} (${topFallback.length})</h3>
+        <p style="font-size:12px;color:var(--mu);margin:0 0 10px">${topRec.length ? tx("Top matches (80%+) from your profile.", "プロフィールから生成した80%以上の一致求人です。") : tx("Best available matches sorted by score (none yet at 80%+).", "スコア順の最良マッチ（80%以上はまだありません）。")}</p>
+        ${topFallback.map(jobCard).join("")}
       </section>` : ""}
-      <button type="button" class="btn primary pulse" id="btnFindJobsHome" style="width:100%;min-height:54px;margin-bottom:8px">
+      <button type="button" class="btn primary pulse" id="btnFindJobsHome" style="width:100%;min-height:58px;margin-bottom:10px;font-size:16px;font-weight:700">
         🔍 ${tx("Find Real Opportunities", "実際の求人を探す")}
       </button>
-      <button type="button" class="btn secondary" id="btnOpenWebsitesHome" style="width:100%;min-height:48px;margin-bottom:12px">
+      <button type="button" class="btn secondary" id="btnOpenWebsitesHome" style="width:100%;min-height:54px;margin-bottom:12px;font-size:15px;font-weight:600">
         🌐 ${tx("Open Job Websites", "求人サイトを開く")}
       </button>
-      <button type="button" class="btn secondary sm" id="btnPrefsHome" style="width:100%;margin-bottom:12px">
-        ⚙️ ${tx("Job Preferences", "希望条件")}
-      </button>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+        <button type="button" class="chip ${STATE.discoveryMode==="travel"?"active":""}" data-discovery="travel">${tx("Travel focus", "旅行重視")}</button>
+        <button type="button" class="chip ${STATE.discoveryMode==="foreign"?"active":""}" data-discovery="foreign">${tx("Foreign Cos", "外資系")}</button>
+        <button type="button" class="chip ${STATE.discoveryMode==="embassy"?"active":""}" data-discovery="embassy">${tx("Embassy / IO", "大使館")}</button>
+        <button type="button" class="chip ${STATE.discoveryMode==="government"?"active":""}" data-discovery="government">${tx("Government", "政府")}</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+        <button type="button" class="btn secondary sm" id="btnPortalHome" style="flex:1">🧳 ${tx("Travel Portal", "旅行ポータル")}</button>
+        <button type="button" class="btn secondary sm" id="btnPrefsHome" style="flex:1">⚙️ ${tx("Preferences", "希望条件")}</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
+        ${["Tokyo","Yokohama","Osaka","Kyoto","Nagoya","Fukuoka","Remote","Anywhere Japan"].map(l => {
+          const on = (STATE.locationFilters || []).includes(l);
+          return `<button type="button" class="chip ${on?"active":""}" data-loc="${esc(l)}">${esc(l)}</button>`;
+        }).join("")}
+      </div>
       <div class="tools-grid" style="margin-top:8px">
         <button type="button" class="tool-tile" data-go="profile"><span class="ico">👤</span>${tx("Profile", "プロフィール")}</button>
         <button type="button" class="tool-tile" data-go="jobs"><span class="ico">💼</span>${tx("Jobs", "求人")}</button>
@@ -1303,9 +1504,11 @@ Rafat Kotaki`;
 
   function renderJobs() {
     const jobs = STATE.jobs || [];
-    const recommended = jobs.filter(j => (j.matchScore || 0) >= 80).slice(0, 12);
-    const strong = jobs.filter(j => (j.matchScore || 0) >= 70 && (j.matchScore || 0) < 80).slice(0, 8);
-    const possible = jobs.filter(j => (j.matchScore || 0) >= 60 && (j.matchScore || 0) < 70).slice(0, 8);
+    const sortedAll = [...jobs].sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
+    let recommended = sortedAll.filter(j => (j.matchScore || 0) >= 80).slice(0, 12);
+    if (!recommended.length) recommended = sortedAll.slice(0, 10); // V24.1 never empty top-10
+    const strong = sortedAll.filter(j => (j.matchScore || 0) >= 70 && (j.matchScore || 0) < 80).slice(0, 8);
+    const possible = sortedAll.filter(j => (j.matchScore || 0) >= 60 && (j.matchScore || 0) < 70).slice(0, 8);
     const partTime = (STATE.goals || []).includes("part-time");
     return `<div class="screen-enter" style="padding:12px 16px 24px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
@@ -1475,7 +1678,7 @@ Rafat Kotaki`;
   function updateNav() {
     const nav = document.getElementById("bottomNav");
     if (!nav) return;
-    const map = { landing: "home", home: "home", profile: "profile", jobs: "jobs", apply: "apply", tracker: "tracker", goals: "home", categories: "home", upload: "home", tools: "home", preferences: "home", websites: "jobs" };
+    const map = { landing: "home", home: "home", profile: "profile", jobs: "jobs", apply: "apply", tracker: "tracker", goals: "home", categories: "home", upload: "home", tools: "home", preferences: "home", websites: "jobs", portals: "jobs" };
     const active = map[STATE.view] || "home";
     nav.querySelectorAll("button").forEach(b => {
       b.classList.toggle("active", b.dataset.view === active);
@@ -1514,6 +1717,10 @@ Rafat Kotaki`;
       case "preferences":
         setProgress(false);
         html = renderPreferences();
+        break;
+      case "portals":
+        setProgress(false);
+        html = renderPortals();
         break;
       case "websites":
         setProgress(false);
@@ -1679,6 +1886,19 @@ Rafat Kotaki`;
       navigate("home");
     });
     document.getElementById("btnPrefsToJobs")?.addEventListener("click", () => navigate("jobs"));
+    document.getElementById("btnPortalHome")?.addEventListener("click", () => navigate("portals"));
+    document.getElementById("btnPortalToJobs")?.addEventListener("click", async () => {
+      navigate("jobs");
+      await fetchRealOpportunities();
+      render();
+    });
+    document.querySelectorAll("[data-discovery]").forEach(el => {
+      el.addEventListener("click", () => {
+        STATE.discoveryMode = el.dataset.discovery || "travel";
+        persist();
+        render();
+      });
+    });
     document.querySelectorAll("[data-loc]").forEach(el => {
       el.addEventListener("click", () => {
         const loc = el.dataset.loc;

@@ -1,20 +1,19 @@
-# FindJob Now V24.0.0
+# FindJob Now V24.1.0
 
 ## Focus
-Real job discovery for Japan — travel, tourism, hospitality, and executive roles.
+Japan travel / tourism / hospitality / airline / OTA / BD / executive job discovery for real employment.
 
-## Added / improved
-- Resume analysis generates **20+ Recommended Job Titles** for travel/tourism/hospitality executive profiles (Country Manager, Travel Operations Director, OTA Partnerships Manager, etc.) and stores them on the profile.
-- **Job Preferences** screen after analysis: Full Time, Part Time, Contract, Temporary, Freelance, Remote, Hybrid, Onsite, Executive, Management, Entry Level, Any. Selections drive search keywords and ranking.
-- **Japan employer database** (100+ travel/hospitality employers) used for ranking boosts and “Open Job Websites” career links.
-- **Dual search modes**: “Find Real Opportunities” (ATS + remote feeds) and “Open Job Websites” (LinkedIn, Indeed JP, GaijinPot, CareerCross, Daijob, HotelCareer, Workday, priority employer career pages).
-- **Travel Executive Mode** auto-enables from Managing Director / GM / Director / Executive signals; prioritizes senior titles and de-ranks junior service roles.
-- **Recommended thresholds**: Recommended 80%+, Strong 70–79%, Possible 60–69%; Home shows top 10 Recommended For You without a manual search.
-- **Japan location filters**: Tokyo, Yokohama, Osaka, Kyoto, Nagoya, Fukuoka, Remote, Anywhere Japan.
-- Expanded ATS board list (travel OTAs, hotel groups, tech).
-- Persistent **Back** arrow with view history stack.
-- Match scoring tuned for travel executive profiles and preferences.
-- Target higher result volume via broader feeds and softer company-level dedupe.
+## Critical upgrades (JF555)
+1. Travel, hospitality, tourism always highest priority; pure software-engineering roles de-ranked unless the profile is technology-focused.
+2. Japan international career sources: MOFA, JETRO, JICA, Tokyo Employment Service Center for Foreigners, HelloWorld Japan, UN Careers, embassies.
+3. International employer database: Google, Microsoft, Amazon, Apple, Meta, Cisco, Oracle, Salesforce, Booking, Expedia, Agoda, Trip.com, Airbnb, Rakuten, Mercari, LINE, PayPay, SmartNews, Accenture, Deloitte, PwC, EY, KPMG, plus travel majors.
+4. Travel Industry Portal with one-click cards: Travel, Hospitality, Tourism, International, Government, Embassy sources.
+5. Large dual actions: Find Real Opportunities (ATS) and Open Job Websites (direct searches).
+6. Recommended never empty — always top 10 best matches sorted by score.
+7. Discovery modes: Travel Industry, Foreign Companies in Japan, Embassy & International Orgs, Government & Public Sector.
+8. Location chips: Tokyo, Yokohama, Osaka, Kyoto, Nagoya, Fukuoka, Remote, Anywhere Japan.
+9. International Opportunities section with MOFA / JETRO / JICA / UN / HelloWorld / Tokyo Foreigners Center.
+10. All V24 features retained (resume analysis, executive mode, tracker, ZIP package, apply assistant, back nav, languages).
 
 ## Preserved
-Resume memory, ZIP package export/import, tracker, PWA, local storage, apply assistant, bilingual UI, no auto-submit.
+Local-first PWA, no auto-submit, bilingual UI.
