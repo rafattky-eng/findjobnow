@@ -1,19 +1,11 @@
-# FindJob Now V24.2.0 — Correction Patch
+# FindJob Now V24.3.0 — UX Correction
 
-## Critical bug fix
-Resume analysis now correctly detects:
-- Executive / Management from Founder, Managing Director, GM, President, VP, Owner
-- Travel / Tourism / Hospitality from travel agency, OTA, inbound tourism, AirNet-style terms
-- Years from patterns like `30+ Years Experience`
-- Seniority = Executive for MD/Founder profiles
-- TravelExecutiveMode auto-enable
-
-## Other corrections
-- Job targets always include Travel Operations Director, Country Manager, BD Director, OTA Partnerships Manager, etc.
-- Visible 6-step workflow (Upload → Profile → Preferences → Opportunities → Apply → Tracker)
-- Multi-select chips with selected/not selected clarity
-- Multi location filters simultaneous
-- Primary package format: **FindJobNow.fjn** (single JSON; ZIP still importable)
-- Find Real Opportunities: **one company once** (highest score only)
-- Open Job Websites: deduplicated employer list
-- Home: Recommended For {name}, Top 10 Travel / Executive / Hospitality, Travel and Tourism Sources
+- Clear Selected / Not Selected indicators for location, job type, work style, discovery mode and categories.
+- Persistent Current Locations summary in Job Preferences.
+- Profile save now opens Job Preferences before job search.
+- Current Search Settings panel appears on Home above recommendations.
+- Discovery modes now support simultaneous multi-selection.
+- Six-step workflow indicator remains visible on all views, including landing.
+- Preference, location and discovery changes auto-save and show `✅ Saved` for 2 seconds.
+- Jobs page shows FILTERS USED above results.
+- Preserved `FindJobNow.fjn` as the primary profile package format and retained existing features.

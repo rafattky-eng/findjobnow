@@ -1334,3 +1334,13 @@ details > summary { list-style: revert; }
   color: var(--mu);
 }
 .empty-state .ico { font-size: 48px; margin-bottom: 12px; opacity: 0.6; }
+
+/* V24.3.0 selection clarity — scoped UX correction, no redesign */
+.fj-settings-panel { border:1px solid rgba(74,222,128,.35); }
+.fj-settings-panel > div, .fj-filters-used { margin:7px 0; font-size:13px; line-height:1.65; }
+.fj-current-locations { display:flex; flex-wrap:wrap; gap:8px; font-size:13px; font-weight:700; }
+.fj-current-locations span { padding:5px 9px; border-radius:9px; background:rgba(74,222,128,.10); }
+.fj-select-row { flex-wrap:wrap; }
+.fj-selected-state { margin-left:auto; color:var(--ok,#4ADE80); font-size:11px; font-weight:700; white-space:nowrap; }
+.chip small { font-size:10px; opacity:.9; }
+.workflow-steps { position:sticky; top:58px; z-index:35; background:rgba(7,27,53,.96); }

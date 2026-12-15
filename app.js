@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V24.2.0 — Incremental Upgrade
+ * FindJob Now V24.3.0 — Selection Workflow Correction
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "24.2.0";
+  const APP_VERSION = "24.3.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -51,7 +51,7 @@ Rafat Kotaki`;
       categories: [],             // tourism, hotel, ...
       locationFilters: [],        // Tokyo, Yokohama, Osaka, ...
       executiveMode: false,       // Travel Executive Mode auto-flag
-      discoveryMode: "travel",    // travel | foreign | embassy | government | all
+      discoveryModes: ["travel"], // Multi-select: travel | foreign | embassy | government
       jobs: [],
       bookmarks: [],
       tracker: { Saved: [], Applied: [], Interview: [], Offer: [], Rejected: [], Archived: [] },
@@ -74,7 +74,8 @@ Rafat Kotaki`;
     if (raw.preferences) d.preferences = { ...d.preferences, ...raw.preferences };
     if (raw.locationFilters) d.locationFilters = raw.locationFilters;
     if (raw.executiveMode != null) d.executiveMode = !!raw.executiveMode;
-    if (raw.discoveryMode) d.discoveryMode = raw.discoveryMode;
+    if (Array.isArray(raw.discoveryModes)) d.discoveryModes = raw.discoveryModes;
+    else if (raw.discoveryMode) d.discoveryModes = raw.discoveryMode === "all" ? ["travel","foreign","embassy","government"] : [raw.discoveryMode];
     if (Array.isArray(raw.viewHistory)) d.viewHistory = raw.viewHistory;
     if (raw.applicationNote || raw.masterNote) d.applicationNote = raw.applicationNote || raw.masterNote;
     if (raw.resumeHash) d.resumeHash = raw.resumeHash;
@@ -93,6 +94,8 @@ Rafat Kotaki`;
   }
 
   let STATE = migrate(L(STORAGE_KEY, null));
+  STATE.discoveryModes = Array.isArray(STATE.discoveryModes) ? STATE.discoveryModes : ["travel"];
+  STATE.discoveryModes = STATE.discoveryModes.filter(x => ["travel","foreign","embassy","government"].includes(x));
   function persist() { W(STORAGE_KEY, STATE); }
   function navigate(view, opts = {}) {
     if (!opts.replace && STATE.view && STATE.view !== view) {
@@ -468,7 +471,7 @@ Rafat Kotaki`;
 
     // V24.1 CRITICAL: travel/hospitality always outrank pure software eng when profile is travel-oriented
     const isTravelProfile = !!(profile.travelIndustryExperience || profile.tourismExperience || profile.hospitalityExperience ||
-      STATE.executiveMode || (STATE.discoveryMode === "travel"));
+      STATE.executiveMode || ((STATE.discoveryModes || []).includes("travel")));
     const isPureSoftware = /software engineer|backend engineer|frontend engineer|full.?stack|devops|sre\b|machine learning engineer|data scientist|ios engineer|android engineer/i.test(title) &&
       !/travel|tourism|hospitality|hotel|ota|airline|tour/i.test(blob);
     if (isTravelProfile && isPureSoftware && !profile.technologyExperience) {
@@ -480,10 +483,10 @@ Rafat Kotaki`;
       if (/travel|tourism|hospitality|hotel|inbound|airline|ota/i.test(blob)) score += 8;
     }
     // Discovery mode boosts
-    if (STATE.discoveryMode === "foreign") {
+    if ((STATE.discoveryModes || []).includes("foreign")) {
       if (/google|microsoft|amazon|apple|meta|cisco|oracle|salesforce|accenture|deloitte|pwc|ey\b|kpmg|ibm|booking|expedia|agoda|airbnb|rakuten|mercari|line|paypay/i.test(company + " " + blob)) score += 14;
     }
-    if (STATE.discoveryMode === "embassy" || STATE.discoveryMode === "government") {
+    if ((STATE.discoveryModes || []).some(m => m === "embassy" || m === "government")) {
       if (/embassy|consulate|mofa|jetro|jica|united nations|un\b|government|public sector|ministry|foreign affairs/i.test(blob + " " + company)) score += 16;
     }
 
@@ -916,10 +919,10 @@ Rafat Kotaki`;
     (STATE.categories || []).forEach(c => kws.push(c));
     // Always prioritize travel/tourism/hospitality for Japan focus (V24.1 critical)
     kws.push("travel", "tourism", "hospitality", "hotel", "inbound tourism", "OTA", "airline", "business development");
-    if (STATE.discoveryMode === "foreign") kws.push("Google Japan", "Amazon Japan", "Microsoft Japan", "Accenture", "foreign capital");
-    if (STATE.discoveryMode === "embassy") kws.push("embassy", "consulate", "international organization");
-    if (STATE.discoveryMode === "government") kws.push("JETRO", "JICA", "MOFA", "public sector");
-    if (STATE.discoveryMode === "travel" || !STATE.discoveryMode) kws.push("tour operator", "destination management", "partnerships");
+    if ((STATE.discoveryModes || []).includes("foreign")) kws.push("Google Japan", "Amazon Japan", "Microsoft Japan", "Accenture", "foreign capital");
+    if ((STATE.discoveryModes || []).includes("embassy")) kws.push("embassy", "consulate", "international organization");
+    if ((STATE.discoveryModes || []).includes("government")) kws.push("JETRO", "JICA", "MOFA", "public sector");
+    if ((STATE.discoveryModes || []).includes("travel") || !(STATE.discoveryModes || []).length) kws.push("tour operator", "destination management", "partnerships");
     if (STATE.profile) {
       (STATE.profile.preferredRoles || []).slice(0, 8).forEach(r => kws.push(r));
       if (STATE.profile.travelIndustryExperience) kws.push("travel", "tourism", "inbound", "tour operator");
@@ -1082,7 +1085,8 @@ Rafat Kotaki`;
       categories: STATE.categories,
       locationFilters: STATE.locationFilters,
       executiveMode: STATE.executiveMode,
-      discoveryMode: STATE.discoveryMode,
+      discoveryModes: STATE.discoveryModes || [],
+      discoveryMode: (STATE.discoveryModes || [])[0] || "travel", // legacy compatibility
       jobs: STATE.jobs,
       bookmarks: STATE.bookmarks,
       tracker: STATE.tracker,
@@ -1138,12 +1142,14 @@ Rafat Kotaki`;
       if (pkg.categories) STATE.categories = pkg.categories;
       if (pkg.locationFilters) STATE.locationFilters = pkg.locationFilters;
       if (pkg.executiveMode != null) STATE.executiveMode = !!pkg.executiveMode;
-      if (pkg.discoveryMode) STATE.discoveryMode = pkg.discoveryMode;
+      if (Array.isArray(pkg.discoveryModes)) STATE.discoveryModes = pkg.discoveryModes;
+      else if (pkg.discoveryMode) STATE.discoveryModes = pkg.discoveryMode === "all" ? ["travel","foreign","embassy","government"] : [pkg.discoveryMode];
       if (Array.isArray(pkg.jobs)) STATE.jobs = pkg.jobs;
       if (pkg.tracker) STATE.tracker = { ...STATE.tracker, ...pkg.tracker };
       if (Array.isArray(pkg.bookmarks)) STATE.bookmarks = pkg.bookmarks;
       if (Array.isArray(pkg.history)) STATE.history = pkg.history;
       if (pkg.settings) STATE.settings = { ...STATE.settings, ...pkg.settings };
+      STATE.discoveryModes = Array.isArray(STATE.discoveryModes) ? STATE.discoveryModes : ["travel"];
       if (pkg.resumeHash) STATE.resumeHash = pkg.resumeHash;
       if (pkg.resumeName) STATE.resumeName = pkg.resumeName;
       if (pkg.resume && pkg.resume.data) {
@@ -1260,6 +1266,29 @@ Rafat Kotaki`;
 
   // ─── Screens ───────────────────────────────────────────────────────
 
+  function selectedMark(on) { return on ? "✅ Selected" : "⬜ Not Selected"; }
+  function selectedValues(values) {
+    return (values || []).map(v => `✅ ${esc(v)}`).join(" · ") || tx("None selected", "未選択");
+  }
+  function currentSearchSettings() {
+    const pref = STATE.preferences || {};
+    const locs = STATE.locationFilters || [];
+    const jobTypes = [["fullTime","Full Time"],["partTime","Part Time"],["contract","Contract"],["temporary","Temporary"],["freelance","Freelance"]];
+    const workStyles = [["remote","Remote"],["hybrid","Hybrid"],["onsite","Onsite"]];
+    const levels = [["executive","Executive"],["management","Management"],["entryLevel","Entry Level"]];
+    const chosen = arr => arr.filter(([k]) => !!pref[k]).map(([,label]) => label);
+    const modes = (STATE.discoveryModes || []).map(k => ({travel:"Travel Focus",foreign:"Foreign Companies",embassy:"Embassy / IO",government:"Government"}[k]));
+    return `<section class="profile-section fj-settings-panel" aria-label="Current search settings">
+      <h3>⚙️ ${tx("CURRENT SEARCH SETTINGS", "現在の検索設定")}</h3>
+      <div><strong>${tx("Location", "勤務地")}:</strong> ${selectedValues(locs)}</div>
+      <div><strong>${tx("Job Type", "雇用形態")}:</strong> ${selectedValues(chosen(jobTypes))}</div>
+      <div><strong>${tx("Work Style", "勤務形態")}:</strong> ${selectedValues(chosen(workStyles))}</div>
+      <div><strong>${tx("Level", "職位")}:</strong> ${selectedValues(chosen(levels))}</div>
+      <div><strong>${tx("Discovery", "検索対象")}:</strong> ${selectedValues(modes)}</div>
+      <button type="button" class="btn secondary sm" id="btnPrefsHome">${tx("Review / Edit Preferences", "希望条件を確認・編集")}</button>
+    </section>`;
+  }
+
   function renderPreferences() {
     const pref = STATE.preferences || {};
     const locs = STATE.locationFilters || [];
@@ -1280,7 +1309,7 @@ Rafat Kotaki`;
     ];
     const chk = (key, en, jp) => {
       const on = !!pref[key];
-      return `<label class="chk-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd,#1a2a40)"><input type="checkbox" data-pref="${key}" ${on ? "checked" : ""}><span>${tx(en, jp)}</span></label>`;
+      return `<label class="chk-row fj-select-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd,#1a2a40)"><input type="checkbox" data-pref="${key}" ${on ? "checked" : ""}><span class="fj-option-label">${tx(en, jp)}</span><small class="fj-selected-state">${selectedMark(on)}</small></label>`;
     };
     return `<div class="screen-enter" style="padding:12px 16px 24px">
       <h2 style="margin:0 0 4px">${tx("Job Preferences", "希望条件")}</h2>
@@ -1290,11 +1319,15 @@ Rafat Kotaki`;
         ${items.map(([k,e,j]) => chk(k,e,j)).join("")}
       </div>
       <div class="profile-section">
+        <h3>${tx("CURRENT LOCATIONS", "現在の勤務地")}</h3>
+        <div class="fj-current-locations">${locs.length ? locs.map(l => `<span>✅ ${esc(l)}</span>`).join("") : `<span>${tx("⬜ No locations selected", "⬜ 勤務地未選択")}</span>`}</div>
+      </div>
+      <div class="profile-section">
         <h3>${tx("Japan location focus", "勤務地")}</h3>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           ${locOpts.map(l => {
             const on = locs.includes(l);
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-loc="${esc(l)}">${esc(l)}</button>`;
+            return `<button type="button" class="chip ${on ? "active" : ""}" data-loc="${esc(l)}">${on ? "✅" : "⬜"} ${esc(l)} <small>${selectedMark(on)}</small></button>`;
           }).join("")}
         </div>
       </div>
@@ -1324,7 +1357,7 @@ Rafat Kotaki`;
 
 
   function renderPortals() {
-    const mode = STATE.discoveryMode || "travel";
+    const selectedModes = STATE.discoveryModes || [];
     const sections = [
       ["travel", tx("Travel Job Sources", "旅行求人ソース")],
       ["hospitality", tx("Hospitality Job Sources", "ホスピタリティ求人")],
@@ -1344,7 +1377,7 @@ Rafat Kotaki`;
       <h2 style="margin:0 0 4px">${tx("Travel Industry Portal", "旅行業界ポータル")}</h2>
       <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("One-click career sources for Japan travel, hospitality, international and government roles.", "日本の旅行・ホスピタリティ・外資・政府のキャリアソース。")}</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
-        ${modes.map(([id, label]) => `<button type="button" class="chip ${mode === id ? "active" : ""}" data-discovery="${id}">${label}</button>`).join("")}
+        ${modes.filter(([id]) => id !== "all").map(([id, label]) => { const on = selectedModes.includes(id); return `<button type="button" class="chip ${on ? "active" : ""}" data-discovery="${id}">${on ? "✅" : "⬜"} ${label} <small>${selectedMark(on)}</small></button>`; }).join("")}
       </div>
       ${sections.map(([key, title]) => {
         const items = (CAREER_PORTALS[key] || []);
@@ -1483,7 +1516,7 @@ Rafat Kotaki`;
         ${tx("Save Profile & Package", "プロフィールとパッケージを保存")}
       </button>
       <button type="button" class="btn secondary" id="btnFindJobsFromProfile" style="width:100%;min-height:48px;margin-top:10px">
-        🔍 ${tx("Find Real Opportunities", "実際の求人を探す")}
+        ⚙️ ${tx("Review Job Preferences", "希望条件を確認")}
       </button>
     </div>`;
   }
@@ -1560,6 +1593,7 @@ Rafat Kotaki`;
         </div>
         ${p && (p.preferredRoles || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--mu)"><strong>${tx("Job targets", "求人ターゲット")}:</strong> ${(p.preferredRoles || []).slice(0, 8).map(esc).join(" · ")}</div>` : ""}
       </div>
+      ${currentSearchSettings()}
       ${topFallback.length ? `
       <section class="profile-section" style="margin-bottom:14px">
         <h3 style="margin:0 0 8px">⭐ ${tx("Recommended For", "おすすめ")} ${esc(firstName)} (${topFallback.length})</h3>
@@ -1602,19 +1636,16 @@ Rafat Kotaki`;
         🌐 ${tx("Open Job Websites", "求人サイトを開く")}
       </button>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
-        <button type="button" class="chip ${STATE.discoveryMode==="travel"?"active":""}" data-discovery="travel">${tx("Travel focus", "旅行重視")}</button>
-        <button type="button" class="chip ${STATE.discoveryMode==="foreign"?"active":""}" data-discovery="foreign">${tx("Foreign Cos", "外資系")}</button>
-        <button type="button" class="chip ${STATE.discoveryMode==="embassy"?"active":""}" data-discovery="embassy">${tx("Embassy / IO", "大使館")}</button>
-        <button type="button" class="chip ${STATE.discoveryMode==="government"?"active":""}" data-discovery="government">${tx("Government", "政府")}</button>
+        ${[["travel",tx("Travel Focus","旅行重視")],["foreign",tx("Foreign Companies","外資系")],["embassy",tx("Embassy / IO","大使館")],["government",tx("Government","政府")]].map(([id,label]) => { const on=(STATE.discoveryModes||[]).includes(id); return `<button type="button" class="chip ${on?"active":""}" data-discovery="${id}">${on?"✅":"⬜"} ${label} <small>${selectedMark(on)}</small></button>`; }).join("")}
       </div>
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
         <button type="button" class="btn secondary sm" id="btnPortalHome" style="flex:1">🧳 ${tx("Travel Portal", "旅行ポータル")}</button>
-        <button type="button" class="btn secondary sm" id="btnPrefsHome" style="flex:1">⚙️ ${tx("Preferences", "希望条件")}</button>
+        <button type="button" class="btn secondary sm" id="btnPrefsHomeQuick" style="flex:1">⚙️ ${tx("Preferences", "希望条件")}</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
         ${["Tokyo","Yokohama","Osaka","Kyoto","Nagoya","Fukuoka","Remote","Anywhere Japan"].map(l => {
           const on = (STATE.locationFilters || []).includes(l);
-          return `<button type="button" class="chip ${on?"active":""}" data-loc="${esc(l)}">${esc(l)}</button>`;
+          return `<button type="button" class="chip ${on?"active":""}" data-loc="${esc(l)}">${on?"✅":"⬜"} ${esc(l)} <small>${selectedMark(on)}</small></button>`;
         }).join("")}
       </div>
       <div class="tools-grid" style="margin-top:8px">
@@ -1650,6 +1681,14 @@ Rafat Kotaki`;
         <div style="font-size:12px;color:var(--mu)">${STATE.lastFetch ? tx("Updated", "更新") + ": " + new Date(STATE.lastFetch).toLocaleString() : tx("Not searched yet", "未検索")}</div></div>
         <button type="button" class="btn secondary sm" id="btnRefreshJobs">🔄</button>
       </div>
+      <section class="profile-section fj-filters-used">
+        <h3>🔎 ${tx("FILTERS USED", "使用した検索条件")}</h3>
+        ${selectedValues((STATE.discoveryModes||[]).map(k => ({travel:"Travel Focus",foreign:"Foreign Companies",embassy:"Embassy / IO",government:"Government"}[k])).concat(STATE.locationFilters||[]).concat(
+          (STATE.preferences?.remote?["Remote"]:[]),(STATE.preferences?.hybrid?["Hybrid"]:[]),(STATE.preferences?.onsite?["Onsite"]:[]),
+          (STATE.preferences?.executive?["Executive"]:[]),(STATE.preferences?.management?["Management"]:[]),(STATE.preferences?.entryLevel?["Entry Level"]:[]),
+          (STATE.preferences?.fullTime?["Full Time"]:[]),(STATE.preferences?.partTime?["Part Time"]:[]),(STATE.preferences?.contract?["Contract"]:[]),(STATE.preferences?.temporary?["Temporary"]:[]),(STATE.preferences?.freelance?["Freelance"]:[])
+        ))}
+      </section>
       ${jobs.length ? `
         <section class="profile-section" style="margin-bottom:14px">
           <h3>⭐ ${tx("Recommended (80%+)", "おすすめ (80%+)")} (${recommended.length})</h3>
@@ -1883,7 +1922,7 @@ Rafat Kotaki`;
       default:
         html = renderLanding();
     }
-    main.innerHTML = (STATE.view !== "landing" ? workflowSteps() : "") + html;
+    main.innerHTML = workflowSteps() + html;
     // Persistent back arrow (V24)
     const backEl = document.getElementById("btnBack");
     if (backEl) {
@@ -1932,6 +1971,7 @@ Rafat Kotaki`;
         if (idx >= 0) arr.splice(idx, 1);
         else arr.push(value);
         persist();
+        say("✅ Saved", 2);
         render();
       });
     });
@@ -1957,19 +1997,18 @@ Rafat Kotaki`;
     document.getElementById("btnSaveProfile")?.addEventListener("click", () => {
       saveProfileFromForm();
       STATE.packageReady = true;
-      STATE.view = "home";
+      STATE.view = "preferences";
       persist();
-      say(tx("Profile & package saved", "プロフィールとパッケージを保存しました"));
+      say(tx("Profile saved — review Job Preferences", "プロフィール保存完了 — 希望条件を確認してください"));
       render();
     });
 
     document.getElementById("btnFindJobsFromProfile")?.addEventListener("click", async () => {
       saveProfileFromForm();
       STATE.packageReady = true;
-      STATE.view = "jobs";
+      STATE.view = "preferences";
       persist();
-      render();
-      await fetchRealOpportunities();
+      say(tx("Profile saved — review Job Preferences before searching", "検索前に希望条件を確認してください"));
       render();
     });
 
@@ -2001,6 +2040,17 @@ Rafat Kotaki`;
     document.getElementById("btnPrefsHome")?.addEventListener("click", () => navigate("preferences"));
     document.getElementById("btnPrefsJobs")?.addEventListener("click", () => navigate("preferences"));
     document.getElementById("btnBackFromWebsites")?.addEventListener("click", () => goBack());
+    document.querySelectorAll("[data-pref]").forEach(el => {
+      el.addEventListener("change", () => {
+        STATE.preferences = STATE.preferences || {};
+        STATE.preferences[el.dataset.pref] = !!el.checked;
+        if (el.dataset.pref === "executive" || el.dataset.pref === "management") STATE.executiveMode = !!(STATE.preferences.executive || STATE.preferences.management);
+        persist();
+        const status = el.closest(".fj-select-row")?.querySelector(".fj-selected-state");
+        if (status) status.textContent = selectedMark(!!el.checked);
+        say("✅ Saved", 2);
+      });
+    });
     document.getElementById("btnSavePrefs")?.addEventListener("click", () => {
       const pref = STATE.preferences || {};
       document.querySelectorAll("[data-pref]").forEach(el => {
@@ -2016,10 +2066,11 @@ Rafat Kotaki`;
       STATE.goals = Array.from(g);
       STATE.executiveMode = !!document.getElementById("chkExecMode")?.checked || !!pref.executive;
       persist();
-      say(tx("Preferences saved", "希望条件を保存しました"));
+      say("✅ Saved", 2);
       navigate("home");
     });
     document.getElementById("btnPrefsToJobs")?.addEventListener("click", () => navigate("jobs"));
+    document.getElementById("btnPrefsHomeQuick")?.addEventListener("click", () => navigate("preferences"));
     document.getElementById("btnPortalHome")?.addEventListener("click", () => navigate("portals"));
     document.getElementById("btnPortalToJobs")?.addEventListener("click", async () => {
       navigate("jobs");
@@ -2028,8 +2079,13 @@ Rafat Kotaki`;
     });
     document.querySelectorAll("[data-discovery]").forEach(el => {
       el.addEventListener("click", () => {
-        STATE.discoveryMode = el.dataset.discovery || "travel";
+        STATE.discoveryModes = STATE.discoveryModes || [];
+        const mode = el.dataset.discovery;
+        const idx = STATE.discoveryModes.indexOf(mode);
+        if (idx >= 0) STATE.discoveryModes.splice(idx, 1);
+        else STATE.discoveryModes.push(mode);
         persist();
+        say("✅ Saved", 2);
         render();
       });
     });
@@ -2041,6 +2097,7 @@ Rafat Kotaki`;
         if (i >= 0) STATE.locationFilters.splice(i, 1);
         else STATE.locationFilters.push(loc);
         persist();
+        say("✅ Saved", 2);
         render();
       });
     });

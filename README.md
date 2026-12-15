@@ -1,9 +1,9 @@
-# FindJob Now PWA V24.2.0
+# FindJob Now PWA V24.3.0
 
-Correction release focused on accurate resume intelligence for travel executives in Japan.
+UX correction release focused on clear multi-selection, visible saved state, and search-filter transparency. Existing job discovery, resume analysis, application tracking, and profile package flows are retained.
 
-## Package format
-Export/import **FindJobNow.fjn** (single JSON: profile, resume, note, tracker, jobs, settings).
+## Main profile package
+Export/import **FindJobNow.fjn** remains the primary single-file profile package format.
 
 ## Deploy
-Upload root files to GitHub Pages. Hard-refresh for `fj-v24.2.0`.
+Upload all root files to GitHub Pages. The service worker cache is `fj-v24.3.0`.
