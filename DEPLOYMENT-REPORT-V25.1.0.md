@@ -1,28 +1,29 @@
-# FindJob Now V25.1.0 — Deployment Report
+# Deployment Report — FindJob Now V25.1.0
 
-## Scope
-iPhone UX, mobile layout, job result clarity only. No search-engine changes. No redesign of core flows.
+**Date:** 2026-12-17  
+**Version:** 25.1.0  
+**Scope:** JF251 iPhone UX optimization (no search-engine redesign)
 
-## Files Modified
-- `app.js` — job card grid, Home simplification, compact Sources page, Apply Quick Apply box, version 25.1.0
-- `styles.css` — job-actions-grid, source-list, home-actions, overflow guards
-- `index.html` / `sw.js` — v25.1.0 / fj-v25.1.0
-- `CHANGELOG.md`, `README.md`, `DEPLOYMENT-REPORT-V25.1.0.md`
+## Changes applied
+1. Job card actions: 2-column grid; Quick Apply removed from cards.
+2. Home: Recommended / Tokyo / Travel / Executive only + 4 primary buttons (Find, Websites, Preferences, Sources).
+3. New Sources page with REAL / INFORMATION / INTERNATIONAL / GOVERNMENT categories and compact 🔗 list rows.
+4. Information sources (MOFA, JETRO, JICA, JNTO, Tokyo Convention Bureau) moved off Home into Sources.
+5. Apply page holds readiness checklist (Resume / Profile / Application Note).
+6. Job numbering and company grouping retained/enhanced.
+7. CSS: `job-actions` grid, `source-list` / `source-link`, card overflow guards for iPhone width.
 
-## Features Added
-1. Dedicated compact **Job Sources** page
-2. Apply-page **Quick Apply Ready** checklist (Resume / Profile / Note / Link)
+## Files updated
+- `app.js`, `styles.css`, `index.html`, `sw.js`, `CHANGELOG.md`, `README.md`, this report
 
-## Features Improved
-1. Job card buttons never overflow (2-column grid, max-width 100%)
-2. Home free of source clutter
-3. Compact source links
-4. REAL JOB vs information source separation retained and tightened
-5. Job numbering and company grouping retained
-
-## Known Limitations
-- Full live `app.js` deploy may require manual ZIP upload if automated push size limits apply
-- Ranking/search behavior intentionally unchanged from V25.0
-
-## GitHub Pages URL
+## Live URL
 https://rafattky-eng.github.io/findjobnow/
+
+## Verification checklist
+- [ ] Home has no Travel and Tourism Sources block
+- [ ] Sources button opens categorized compact lists
+- [ ] Job cards fit iPhone width; buttons do not overflow
+- [ ] No “Quick Apply Ready” on job cards
+- [ ] Apply page shows Resume / Profile / Note Ready
+- [ ] Cards show #1, #2, …
+- [ ] Footer shows v25.1.0
