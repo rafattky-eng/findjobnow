@@ -14,7 +14,16 @@
 7. CSS: `job-actions` grid, `source-list` / `source-link`, card overflow guards for iPhone width.
 
 ## Files updated
-- `app.js`, `styles.css`, `index.html`, `sw.js`, `CHANGELOG.md`, `README.md`, this report
+- `app.js` (version, jobCard, renderHome, renderSources, render switch, events, Apply readiness)
+- `styles.css` (job-actions grid, source compact list, overflow)
+- `index.html` (footer + script cache bust `?v=25.1.0`)
+- `sw.js` (`fj-v25.1.0`)
+- `CHANGELOG.md`, `README.md`, this report
+
+## Deploy steps
+1. Commit all root files to `rafattky-eng/findjobnow` (main / gh-pages as configured).
+2. GitHub Pages serves from repo root or `/docs` per settings.
+3. Hard-refresh or clear SW so clients pick up `fj-v25.1.0`.
 
 ## Live URL
 https://rafattky-eng.github.io/findjobnow/

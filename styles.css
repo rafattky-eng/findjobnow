@@ -1143,11 +1143,58 @@ details > summary { list-style: revert; }
   gap: 4px;
 }
 .job-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
   margin-top: 12px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
-.job-actions .btn { flex: 1; min-height: 44px; font-size: 13px; }
+.job-actions .btn,
+.job-actions a.btn {
+  flex: none;
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  font-size: 12px;
+  padding: 8px 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+  text-align: center;
+  justify-content: center;
+}
+.job-card {
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.source-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  min-height: 44px;
+  background: var(--card2, rgba(255,255,255,0.04));
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  color: var(--tx);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 600;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+.source-link:active { opacity: 0.85; }
+.source-link .src-icon { flex-shrink: 0; }
 
 /* Profile form */
 .profile-section {
@@ -1358,116 +1405,4 @@ details > summary { list-style: revert; }
   font-size: 12px;
   color: var(--mu, #94a3b8);
   margin: 2px 0 6px;
-}
-
-
-/* V25.1 iPhone UX — job card grid & compact sources */
-.job-card {
-  max-width: 100%;
-  overflow: hidden;
-  box-sizing: border-box;
-}
-.job-card h3.job-title-line,
-.job-card .job-title-text {
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-.job-actions-grid {
-  display: grid !important;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  width: 100%;
-  max-width: 100%;
-  margin-top: 10px;
-}
-.job-actions-grid .job-act,
-.job-actions-grid .btn,
-.job-actions-grid a.btn {
-  width: 100% !important;
-  max-width: 100%;
-  min-height: 44px;
-  box-sizing: border-box;
-  text-align: center;
-  justify-content: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin: 0;
-}
-.job-actions-grid .chip.job-act {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.home-simple .home-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.home-actions-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 6px;
-}
-.home-actions-row .btn {
-  width: 100%;
-  min-height: 44px;
-  font-size: 12px;
-  padding: 8px 6px;
-}
-.home-jobs-sec h3 {
-  font-size: 14px;
-  margin: 0 0 8px;
-}
-.exec-badge {
-  display: inline-block;
-  background: var(--gold, #D4B36A);
-  color: #0B1A2E;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 999px;
-  margin-left: 6px;
-}
-.source-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.source-link {
-  display: block;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--bd, rgba(255,255,255,0.1));
-  background: rgba(255,255,255,0.03);
-  color: var(--tx, #fff);
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-  min-height: 40px;
-  line-height: 1.3;
-  box-sizing: border-box;
-}
-.source-link:active {
-  opacity: 0.85;
-}
-.quick-apply-box {
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid rgba(244,180,0,0.35);
-  border-radius: 14px;
-  background: rgba(244,180,0,0.08);
-}
-.muted-sm {
-  font-size: 13px;
-  color: var(--mu, #94a3b8);
-}
-@media (max-width: 360px) {
-  .home-actions-row {
-    grid-template-columns: 1fr;
-  }
-  .job-actions-grid {
-    grid-template-columns: 1fr;
-  }
 }
