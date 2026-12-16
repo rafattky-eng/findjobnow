@@ -1,20 +1,26 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0B1A2E">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>FindJob Now</title>
-  <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=24.4.0">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="FindJob Now">
+<meta name="theme-color" content="#071B35">
+<meta name="description" content="AI-powered Real Job Discovery and Application Assistant for Japan. Upload resume, match real jobs, apply faster. Private, local-first, no signup.">
+<meta name="application-name" content="FindJob Now">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://remotive.com https://jobicy.com https://boards-api.greenhouse.io https://api.lever.co https://api.ashbyhq.com https://api.smartrecruiters.com https://api.apify.com; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; upgrade-insecure-requests">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+<link rel="stylesheet" href="./styles.css">
+<title>FindJob Now — Real Job Discovery & Application Assistant</title>
 </head>
 <body>
-<div id="app">
-  <header class="app-header" id="appHeader">
+<div class="app" id="app">
+  <header>
     <button class="icon-btn hidden" id="btnBack" type="button" aria-label="Back" title="Back">←</button>
     <div class="logo" id="logoHome" role="button" tabindex="0" title="Home">
       <img src="./icon-192.png" alt="FindJob Now" class="logo-img" width="36" height="36">
@@ -61,11 +67,11 @@
   </nav>
   <footer class="app-footer" id="appFooter">
     <div>© 2026 Rafat Kotaki. All rights reserved.</div>
-    <div>FindJob Now · v24.4.0</div>
+    <div>FindJob Now · v25.0.0</div>
   </footer>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=24.4.0"></script>
+<script src="./app.js?v=25.0.0"></script>
 </body>
 </html>
