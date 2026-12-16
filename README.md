@@ -1,9 +1,9 @@
-# FindJob Now PWA V24.4.0
+# FindJob Now PWA V25.0.0
 
-Tokyo jobs optimization release. Focus: real job discovery, Tokyo prioritization, result quality, and application workflow. Existing resume analysis, preferences, discovery modes, application tracker, and profile package flows are retained.
+Final production upgrade focused on Japan Deep Search, Tokyo prioritization, Travel Executive ranking, and real job discovery for travel / hospitality / OTA / executive roles in Japan.
 
-## Main profile package
-Export/import **FindJobNow.fjn** remains the primary single-file profile package format.
+## Profile package
+**FindJobNow.fjn** remains the primary single-file export/import format.
 
 ## Deploy
-Upload all root files to GitHub Pages. The service worker cache is `fj-v24.4.0`.
+Upload all root files to GitHub Pages. Service worker cache: `fj-v25.0.0`.

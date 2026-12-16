@@ -1,13 +1,17 @@
-# FindJob Now V24.4.0 — Tokyo Jobs Optimization
+# FindJob Now V25.0.0 — Final Production Upgrade
 
-- Split Travel/Tourism sources into **REAL JOB SOURCES** (actual career pages) and **INFORMATION SOURCES** (MOFA, JETRO, JNTO, tourism bureaus).
-- **Tokyo Priority Jobs** section appears before Recommended Jobs; prioritizes Tokyo, Yokohama, Remote, Anywhere Japan.
-- Stronger ranking for Tokyo/Yokohama locations and listed Tokyo-priority employers (Booking, Expedia, Agoda, Airbnb, Klook, JTB, HIS, ANA, JAL, Hilton, Marriott, Hyatt, Accor, Google, Microsoft, Amazon, Accenture, Deloitte, PwC, EY, KPMG, Rakuten).
-- Travel-priority ranking retained and reinforced for Travel / Tourism / Hospitality / Airline / Hotel / OTA / BD / MD / GM profiles.
-- Every job card shows **#1, #2, #3…** numbering in Recommended and All Discovered lists (and Home top lists).
-- Duplicate-company view: one card per company with **Top Match** title and **+N More Positions**.
-- **QUICK APPLY READY** button opens the employer application page only (no auto-submit); readiness line shows Resume / Note / Profile / Job Link.
-- Current Search Settings panel remains at the top of Home (and filters used on Jobs).
-- Home adds **Top 10 Tokyo Jobs** and **Top 10 Foreign Companies Jobs** alongside Travel, Hospitality, and Executive.
-- Version, service-worker cache (`fj-v24.4.0`), and cache-bust query updated.
-- Existing features preserved (resume analysis, preferences, discovery modes, tracker, `.fjn` package, PWA).
+- **Japan Deep Search Mode**: opens direct search URLs on LinkedIn, Indeed Japan, Jobs in Japan, GaijinPot, CareerCross, Daijob, HelloWorld, Google Jobs, HotelCareer, Mynavi, KyujinBox, Townwork, Baitoru (profile/role/location aware).
+- **Tokyo Priority Engine**: Tokyo +25, Yokohama +20, Remote/Anywhere Japan +15.
+- **Travel Executive Engine**: auto-enables for MD/Founder/Director/GM/VP/Country Manager/BD; prioritizes exec titles; de-ranks front desk / junior / part-time service.
+- **Travel job intelligence**: travel/tourism/hospitality/OTA/airlines/inbound/DMC/partnerships ranked above generic industries.
+- **Sources cleanup**: REAL JOB SOURCES vs INFORMATION SOURCES (MOFA/JETRO/JNTO/tourism bureaus).
+- **Duplicate company management**: one card per company with Top Position + +N More Positions.
+- **Job numbering** on Recommended, Tokyo, Travel, Executive, All Jobs, Home top lists.
+- **Tokyo Dashboard**: Top 10 Tokyo / Travel / Hospitality / Executive / Foreign / Government & International.
+- **Employer priority database**: travel OTAs/hotels/airlines, foreign tech/consulting, government/IO.
+- **Quick Apply Ready**: readiness checklist; opens employer page only (no auto-submit).
+- **Profile flags**: Travel / Tourism / Hospitality / Executive / Management auto-detected from resume.
+- **Recommended For [Name]** personalization for 30+ years / travel / MD / BD profiles.
+- Match bands: Recommended 80%+, Strong 70%+, Possible 60%+; never empty recommended fallback.
+- Optional Apify retained; fallback prompt to Japan Deep Search when feeds are thin.
+- PWA, resume analysis, `.fjn` package, tracker, apply assistant, multi-select, back nav preserved.

@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V24.4.0 — Tokyo Jobs Optimization
+ * FindJob Now V25.0.0 — Final Production Upgrade
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "24.4.0";
+  const APP_VERSION = "25.0.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -499,10 +499,13 @@ Rafat Kotaki`;
     // Executive / management prioritization
     const isExecTitle = /director|general manager|country manager|head of|vice president|president|executive|vp\b|regional manager|chief /i.test(title);
     const isJunior = /assistant|staff|crew|intern|アルバイト|パート|junior|entry|front.?desk agent|receptionist|bell|housekeep/i.test(title);
+    // V25.0 Travel Executive Engine
     if (STATE.executiveMode || profile.executiveLevel || (STATE.preferences && STATE.preferences.executive)) {
-      if (isExecTitle) score += 18;
-      if (isJunior) score -= 25;
-      if (/business development|partnerships|strategy|commercial|alliance/i.test(title)) score += 12;
+      if (isExecTitle) score += 22;
+      if (/country manager|general manager|managing director|business development|partnerships|regional manager|executive consultant|senior advisor/i.test(title)) score += 16;
+      if (isJunior) score -= 35;
+      if (/front.?desk|receptionist|part.?time|アルバイト|junior|entry.?level/i.test(title)) score -= 20;
+      if (/business development|partnerships|strategy|commercial|alliance/i.test(title)) score += 14;
     } else if (profile.managementLevel || (STATE.preferences && STATE.preferences.management)) {
       if (/manager|director|lead|supervisor|head/i.test(title)) score += 10;
       if (isJunior) score -= 8;
@@ -539,11 +542,11 @@ Rafat Kotaki`;
     }
     if (profile.currentLocation && loc.includes(profile.currentLocation.toLowerCase())) score += 8;
     if (/japan|tokyo|osaka|yokohama|kyoto|nagoya|fukuoka|日本|東京|大阪|横浜|京都|名古屋|福岡/i.test(loc)) score += 5;
-    // V24.4: Tokyo / Yokohama / Remote / Anywhere Japan priority ranking
-    if (/tokyo|東京/i.test(loc)) score += 18;
-    else if (/yokohama|横浜/i.test(loc)) score += 14;
-    else if (/remote|anywhere japan|worldwide|anywhere/i.test(loc)) score += 12;
-    else if (/japan|日本/i.test(loc) && !/osaka|kyoto|nagoya|fukuoka|osaka|大阪|京都|名古屋|福岡/i.test(loc)) score += 8;
+    // V25.0 Tokyo Priority Engine
+    if (/tokyo|東京/i.test(loc)) score += 25;
+    else if (/yokohama|横浜/i.test(loc)) score += 20;
+    else if (/remote|anywhere japan|worldwide|anywhere/i.test(loc)) score += 15;
+    else if (/japan|日本/i.test(loc) && !/osaka|kyoto|nagoya|fukuoka|大阪|京都|名古屋|福岡/i.test(loc)) score += 12;
 
     // Known Japan travel / international employers boost
     if (JAPAN_TRAVEL_EMPLOYERS.some(e => company.includes(e.name.toLowerCase().split(" ")[0]) || company.includes((e.domain || "").split(".")[0]))) {
@@ -555,7 +558,7 @@ Rafat Kotaki`;
     // V24.4 Tokyo employer priority boost
     if (typeof TOKYO_PRIORITY_EMPLOYERS !== "undefined") {
       const co = company + " " + blob;
-      if (TOKYO_PRIORITY_EMPLOYERS.some(e => co.includes(e))) score += 16;
+      if (TOKYO_PRIORITY_EMPLOYERS.some(e => co.includes(e))) score += 22;
     }
 
     if (!job.url || job.url === "#") score -= 18;
@@ -767,16 +770,29 @@ Rafat Kotaki`;
 
 
   // ─── V24.4 Tokyo / priority employers (ranking boost) ──────────────
+  // V25.0 Employer priority database
   const TOKYO_PRIORITY_EMPLOYERS = [
+    // Travel / OTA / Hotels / Airlines
     "booking.com", "expedia", "agoda", "airbnb", "klook", "jtb", "his",
     "rakuten", "ana", "jal", "hilton", "marriott", "hyatt", "accor",
-    "google", "microsoft", "amazon", "accenture", "deloitte", "pwc", "ey", "kpmg"
+    // Foreign
+    "google", "microsoft", "amazon", "apple", "meta", "cisco", "oracle", "salesforce",
+    "accenture", "deloitte", "pwc", "ey", "kpmg",
+    // Government / IO signals in company text
+    "mofa", "jetro", "jica", "jnto", "united nations", "un jobs"
   ];
+  const PRIORITY_EMPLOYER_DB = {
+    travel: ["Booking.com", "Expedia", "Agoda", "Airbnb", "Klook", "JTB", "HIS", "Rakuten Travel", "ANA", "JAL", "Hilton", "Marriott", "Hyatt", "Accor"],
+    foreign: ["Google Japan", "Microsoft Japan", "Amazon Japan", "Apple Japan", "Meta Japan", "Cisco Japan", "Oracle Japan", "Salesforce Japan", "Accenture Japan", "Deloitte Japan", "PwC Japan", "EY Japan", "KPMG Japan"],
+    government: ["MOFA", "JETRO", "JICA", "JNTO", "UN", "Tokyo Employment Service Center for Foreigners"]
+  };
 
   // ─── V24.1 Career portals (Travel / International / Government) ───
   const CAREER_PORTALS = {
     // V24.4: REAL JOB SOURCES only (actual job opportunities)
     realJobs: [
+      { name: "LinkedIn Jobs Japan", url: "https://www.linkedin.com/jobs/search/?location=Japan", note: "Professional network" },
+      { name: "Indeed Japan", url: "https://jp.indeed.com/", note: "Japan job board" },
       { name: "HelloWorld Japan Jobs", url: "https://helloworldjapan.com/en/job", note: "International careers Japan" },
       { name: "GaijinPot Jobs", url: "https://jobs.gaijinpot.com/", note: "Foreign professionals" },
       { name: "CareerCross", url: "https://www.careercross.com/en/", note: "Bilingual jobs" },
@@ -981,6 +997,55 @@ Rafat Kotaki`;
     return [...new Set(kws.map(k => String(k).toLowerCase()))].slice(0, 16);
   }
 
+
+  // ─── V25.0 Japan Deep Search Mode ──────────────────────────────────
+  function buildJapanDeepSearchLinks() {
+    const profile = STATE.profile || {};
+    const roles = (profile.preferredRoles || []).slice(0, 4);
+    const skills = (profile.skills || []).slice(0, 5);
+    const locs = STATE.locationFilters || [];
+    const locStr = locs.length ? locs.join(" OR ") : "Tokyo";
+    const roleStr = roles.length ? roles.join(" OR ") : "Business Development OR General Manager OR Director";
+    const kwBase = [roleStr, "Japan", locStr].filter(Boolean).join(" ");
+    const q = encodeURIComponent(kwBase);
+    const qRole = encodeURIComponent(roles[0] || "Director");
+    const qLoc = encodeURIComponent(locs[0] || "Tokyo");
+    const links = [
+      { name: "LinkedIn", url: `https://www.linkedin.com/jobs/search/?keywords=${q}&location=Japan` },
+      { name: "Indeed Japan", url: `https://jp.indeed.com/jobs?q=${q}&l=${encodeURIComponent(locStr)}` },
+      { name: "Jobs in Japan", url: `https://jobsinjapan.com/job-search/?keyword=${qRole}` },
+      { name: "GaijinPot", url: `https://jobs.gaijinpot.com/job/index/page/1/lang/en?keyword=${qRole}` },
+      { name: "CareerCross", url: `https://www.careercross.com/en/job-search?keyword=${qRole}` },
+      { name: "Daijob", url: `https://www.daijob.com/en/jobs?keyword=${qRole}` },
+      { name: "HelloWorld Japan", url: `https://helloworldjapan.com/en/job` },
+      { name: "Google Jobs", url: `https://www.google.com/search?q=${q}+jobs&ibp=htl;jobs` },
+      { name: "HotelCareer", url: `https://www.hotelcareer.jp/` },
+      { name: "Mynavi", url: `https://tenshoku.mynavi.jp/` },
+      { name: "KyujinBox", url: `https://xn--pckua2a7gp15o89zb.com/` },
+      { name: "Townwork", url: `https://townwork.net/` },
+      { name: "Baitoru", url: `https://www.baitoru.com/` }
+    ];
+    // Employer career deep links for priority companies
+    (PRIORITY_EMPLOYER_DB.travel || []).slice(0, 8).forEach(name => {
+      const e = (typeof JAPAN_TRAVEL_EMPLOYERS !== "undefined" ? JAPAN_TRAVEL_EMPLOYERS : []).find(x => (x.name || "").toLowerCase().includes(name.toLowerCase().split(" ")[0]));
+      if (e && e.career) links.push({ name: name + " Careers", url: e.career });
+    });
+    return links;
+  }
+
+  function openJapanDeepSearch() {
+    const links = buildJapanDeepSearchLinks();
+    let opened = 0;
+    links.slice(0, 8).forEach((l, i) => {
+      setTimeout(() => {
+        try { window.open(l.url, "_blank", "noopener,noreferrer"); } catch (_) {}
+      }, i * 250);
+      opened++;
+    });
+    say(tx(`Opened ${opened} Japan Deep Search tabs`, `Japan Deep Search を${opened}タブ開きました`), 3);
+  }
+
+
   function buildOpenJobWebsiteLinks() {
     const roles = (STATE.profile && STATE.profile.preferredRoles) || ["Travel Manager", "Hospitality Manager", "Business Development"];
     const roleQ = encodeURIComponent(roles.slice(0, 3).join(" OR "));
@@ -1103,7 +1168,11 @@ Rafat Kotaki`;
     STATE.jobs = all.slice(0, 200);
     STATE.lastFetch = Date.now();
     persist();
-    say(tx(`${STATE.jobs.length} opportunities found`, `${STATE.jobs.length}件の求人が見つかりました`));
+    if (!(STATE.settings?.apifyToken || L("fj_apify_token", "")) && STATE.jobs.length < 5) {
+      say(tx("Few live feeds — try Japan Deep Search for LinkedIn/Indeed/GaijinPot", "ライブ求人が少ない場合は Japan Deep Search を試してください"), 3.5);
+    } else {
+      say(tx(`${STATE.jobs.length} opportunities found`, `${STATE.jobs.length}件の求人が見つかりました`));
+    }
     return STATE.jobs;
   }
 
@@ -1289,7 +1358,7 @@ Rafat Kotaki`;
     };
     const num = (typeof index === "number" && index >= 0) ? `<span class="job-num">#${index + 1}</span> ` : "";
     const more = (job.morePositions && job.morePositions > 0)
-      ? `<div class="more-positions" style="font-size:12px;color:var(--mu);margin:4px 0 2px">${tx("Top Match", "トップマッチ")}: ${esc(job.title)} · +${job.morePositions} ${tx("More Positions", "件の追加ポジション")}</div>`
+      ? `<div class="more-positions" style="font-size:12px;color:var(--mu);margin:4px 0 2px">${tx("Top Position", "トップポジション")}: ${esc(job.title)} · +${job.morePositions} ${tx("More Positions", "件の追加ポジション")}</div>`
       : "";
     const allReady = ready.resume && ready.profile && ready.note && ready.link;
     return `<article class="job-card" data-job-id="${job.id}">
@@ -1635,7 +1704,8 @@ Rafat Kotaki`;
     const travelJobs = sortedJobs.filter(j => /travel|tourism|tour|ota|airline|inbound|destination/i.test((j.title||"")+" "+(j.company||"")+" "+(j.description||""))).slice(0, 10);
     const execJobs = sortedJobs.filter(j => /director|manager|executive|head of|country manager|general manager|vp\b|president|managing director/i.test(j.title||"")).slice(0, 10);
     const hospJobs = sortedJobs.filter(j => /hotel|hospitality|resort|guest|fnb|f&b|concierge/i.test((j.title||"")+" "+(j.company||"")+" "+(j.description||""))).slice(0, 10);
-    const foreignJobs = sortedJobs.filter(j => /google|microsoft|amazon|booking|expedia|agoda|airbnb|klook|accenture|deloitte|pwc|ey\b|kpmg|hilton|marriott|hyatt|rakuten/i.test((j.company||"")+" "+(j.title||""))).slice(0, 10);
+    const foreignJobs = sortedJobs.filter(j => /google|microsoft|amazon|apple|meta|cisco|oracle|salesforce|booking|expedia|agoda|airbnb|klook|accenture|deloitte|pwc|ey\b|kpmg|hilton|marriott|hyatt|rakuten/i.test((j.company||"")+" "+(j.title||""))).slice(0, 10);
+    const govJobs = sortedJobs.filter(j => /mofa|jetro|jica|jnto|united nations|\bun\b|embassy|government|public sector|国際協力|外務省/i.test((j.company||"")+" "+(j.title||"")+" "+(j.description||""))).slice(0, 10);
     const firstName = (p?.fullName || "You").split(" ")[0];
     const execBadge = STATE.executiveMode ? `<span style="display:inline-block;background:var(--gold,#D4B36A);color:#0B1A2E;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px">Travel Executive</span>` : "";
     return `<div class="screen-enter" style="padding:16px">
@@ -1670,6 +1740,7 @@ Rafat Kotaki`;
       ${hospJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>🏨 ${tx("Top 10 Hospitality Jobs", "ホスピタリティトップ10")} (${hospJobs.length})</h3>${hospJobs.map((j,i)=>jobCard(j,i)).join("")}</section>` : ""}
       ${execJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>👔 ${tx("Top 10 Executive Jobs", "幹部トップ10")} (${execJobs.length})</h3>${execJobs.map((j,i)=>jobCard(j,i)).join("")}</section>` : ""}
       ${foreignJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>🌐 ${tx("Top 10 Foreign Companies Jobs", "外資系トップ10")} (${foreignJobs.length})</h3>${foreignJobs.map((j,i)=>jobCard(j,i)).join("")}</section>` : ""}
+      ${govJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>🏛️ ${tx("Top 10 Government & International Jobs", "政府・国際機関トップ10")} (${govJobs.length})</h3>${govJobs.map((j,i)=>jobCard(j,i)).join("")}</section>` : ""}
       <section class="profile-section" style="margin-bottom:14px">
         <h3>🌐 ${tx("Travel and Tourism Sources", "旅行・観光ソース")}</h3>
         <div style="display:flex;flex-direction:column;gap:6px">
@@ -1706,6 +1777,7 @@ Rafat Kotaki`;
         ${[["travel",tx("Travel Focus","旅行重視")],["foreign",tx("Foreign Companies","外資系")],["embassy",tx("Embassy / IO","大使館")],["government",tx("Government","政府")]].map(([id,label]) => { const on=(STATE.discoveryModes||[]).includes(id); return `<button type="button" class="chip ${on?"active":""}" data-discovery="${id}">${on?"✅":"⬜"} ${label} <small>${selectedMark(on)}</small></button>`; }).join("")}
       </div>
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+        <button type="button" class="btn primary sm" id="btnJapanDeepSearch" style="flex:1">🇯🇵 ${tx("Japan Deep Search", "Japan Deep Search")}</button>
         <button type="button" class="btn secondary sm" id="btnPortalHome" style="flex:1">🧳 ${tx("Travel Portal", "旅行ポータル")}</button>
         <button type="button" class="btn secondary sm" id="btnPrefsHomeQuick" style="flex:1">⚙️ ${tx("Preferences", "希望条件")}</button>
       </div>
@@ -1751,6 +1823,7 @@ Rafat Kotaki`;
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <div><h2 style="margin:0">${tx("Jobs", "求人")} <span style="font-size:13px;color:var(--mu);font-weight:600">${jobs.length}</span></h2>
         <div style="font-size:12px;color:var(--mu)">${STATE.lastFetch ? tx("Updated", "更新") + ": " + new Date(STATE.lastFetch).toLocaleString() : tx("Not searched yet", "未検索")}</div></div>
+        <button type="button" class="btn secondary sm" id="btnJapanDeepSearchJobs" title="Japan Deep Search">🇯🇵</button>
         <button type="button" class="btn secondary sm" id="btnRefreshJobs">🔄</button>
       </div>
       <section class="profile-section fj-filters-used">
@@ -2149,6 +2222,8 @@ Rafat Kotaki`;
     document.getElementById("btnPrefsToJobs")?.addEventListener("click", () => navigate("jobs"));
     document.getElementById("btnPrefsHomeQuick")?.addEventListener("click", () => navigate("preferences"));
     document.getElementById("btnPortalHome")?.addEventListener("click", () => navigate("portals"));
+    document.getElementById("btnJapanDeepSearch")?.addEventListener("click", () => openJapanDeepSearch());
+    document.getElementById("btnJapanDeepSearchJobs")?.addEventListener("click", () => openJapanDeepSearch());
     document.getElementById("btnPortalToJobs")?.addEventListener("click", async () => {
       navigate("jobs");
       await fetchRealOpportunities();
@@ -2313,9 +2388,9 @@ Rafat Kotaki`;
       const profile = analyseResume(text);
       if (!profile.fullName && /rafat|kotaki/i.test(text)) profile.fullName = "Rafat Kotaki";
       STATE.profile = profile;
-      // Travel Executive Mode auto-enable (V24)
+      // V25.0 Travel Executive Mode auto-enable
       STATE.executiveMode = !!(profile.executiveLevel || profile.seniority === "Executive" ||
-        /managing director|general manager|director|executive|founder|owner|president|vp\b/i.test(text));
+        /managing director|general manager|director|executive|founder|owner|president|vp\b|country manager|business development/i.test(text));
       if (STATE.executiveMode) {
         STATE.preferences = STATE.preferences || {};
         STATE.preferences.executive = true;

@@ -27,7 +27,7 @@
 - Live scrapes still depend on public ATS/remote feeds and optional Apify; Deep Search URLs are the reliable fallback.
 - Multi-position counts are local to the current result set.
 - Quick Apply does not auto-submit employer forms.
-- Some Japanese boards open search hubs when public keyword deep-links are limited.
+- Some Japanese boards (Mynavi, Townwork, Baitoru) open home/search hubs rather than pre-filled keyword deep links when public APIs are limited.
 - Ranking scores are local estimates.
 
 ## Deployment Status
