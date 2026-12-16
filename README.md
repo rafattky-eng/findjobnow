@@ -1,9 +1,5 @@
-# FindJob Now PWA V25.0.0
+# FindJob Now PWA V25.1.0
 
-Final production upgrade focused on Japan Deep Search, Tokyo prioritization, Travel Executive ranking, and real job discovery for travel / hospitality / OTA / executive roles in Japan.
+iPhone UX optimization: job card layout, compact Sources page, simplified Home. Search engine and ranking unchanged from V25.0.
 
-## Profile package
-**FindJobNow.fjn** remains the primary single-file export/import format.
-
-## Deploy
-Upload all root files to GitHub Pages. Service worker cache: `fj-v25.0.0`.
+Service worker cache: `fj-v25.1.0`.
