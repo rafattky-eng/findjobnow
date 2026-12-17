@@ -1342,10 +1342,12 @@ Rafat Kotaki`;
     const line = keys.map(k => {
       const s = h[k] || {};
       const icon = s.status === "ok" ? "✅" : (s.status === "cors_or_network" ? "🚫" : (String(s.status || "").startsWith("skipped") ? "⏭️" : "⚠️"));
-      return `${icon} ${esc(k)} (${s.count || 0})`;
+      const nm = ({RemotiveJobicy:"Remotive + Jobicy", GreenhouseLeverAshby:"Greenhouse / Lever / Ashby", ExternalBoards:"Japan boards (external links only)", Apify:"Apify (optional)"})[k] || k;
+      return `${icon} ${esc(nm)} (${tx("fetched ", "取得 ")}${s.count || 0})`;
     }).join(" · ");
     return `<div class="source-health"><strong>${tx("Sources", "ソース")}:</strong> ${line}
-      <div class="muted" style="font-size:11px;margin-top:4px">${tx("🚫 often means browser CORS blocked HTML boards — use Japan Deep Search links.", "🚫 はブラウザCORSでHTML取得不可のことが多く、Japan Deep Searchを使ってください。")}</div>
+      <div class="muted" style="font-size:11px;margin-top:4px">${tx("Counts are raw feed items before your filters. Japan job boards are not fetched in-app; use the External Search links.", "件数はフィルタ前の取得数です。日本の求人サイトはアプリ内取得せず、外部検索リンクを使います。")}
+    </div>
     </div>`;
   }
 
@@ -1362,7 +1364,7 @@ Rafat Kotaki`;
     const pref = STATE.preferences || {};
     if (pref.partTime) bits.push("Part-time");
     if (pref.fullTime) bits.push("Full-time");
-    if (pref.remote) bits.push("Remote");
+    if (pref.remote) bits.push(tx("Work: Remote", "勤務: リモート"));
     return bits.length ? bits.join(" · ") : tx("No strict filters", "厳しい条件なし");
   }
 

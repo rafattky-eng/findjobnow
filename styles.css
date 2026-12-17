@@ -1491,3 +1491,6 @@ details > summary { list-style: revert; }
   top: 72px;
   z-index: 15;
 }
+
+/* v28: stop button labels clipping on narrow phones */
+.job-actions .btn,.job-actions a.btn{white-space:normal;line-height:1.2;min-width:0}
