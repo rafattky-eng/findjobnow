@@ -1,20 +1,9 @@
-# FindJob Now V26.0.0 — Job Matching Repair + Smart Easy Apply
+# FindJob Now V26.0.0
+- Removed unconditional executive-target title injection; resume seniority no longer determines recommended job titles.
+- Changed keyword generation to avoid unconditional travel/tourism/OTA keyword additions and executive keywords unless executive preference is explicitly selected.
+- Corrected deduplication to preserve distinct vacancies per employer, deduplicating by stable job identifier/URL or company-title-location composite.
+- Versioned app shell and service-worker cache to V26.0.0.
+- JavaScript syntax check passed (Node.js --check).
 
-Targeted upgrade from V25.1.0. Design, navigation, PWA, EN/JP, tracker shell, and local-first storage preserved.
-
-## Matching engine
-- Two-stage pipeline: strict eligibility filter then relevance ranking.
-- Job levels (multi-select): Low / Medium / High. User level overrides resume seniority.
-- Executive Mode only when High is selected.
-- Recommended titles no longer inject director/GM lists for every profile.
-- Search keywords from selected levels, categories, employment, locations only.
-- Multiple distinct roles per company preserved.
-- Stale results cleared when preferences change.
-
-## Smart Easy Apply
-- Package: Resume file, Profile (name+email), Application note.
-- Assisted workflow only in public build (no false one-click submit).
-- Recruiter links separated from applications.
-
-## Version
-App 26.0.0 · SW cache fj-v26.0.0
+## Important limitations
+This is a targeted code-level repair, not full acceptance testing. The V26 brief requests a multi-select job-level UI, strict mandatory filters, Smart Easy Apply/direct authorized submission, recruiter recommendations, comprehensive source validation and iPhone QA. These were not fully implemented or end-to-end tested in this package. No provider integration is claimed as authorized or live; frontend GitHub Pages cannot safely hold submission credentials.

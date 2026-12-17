@@ -330,10 +330,9 @@ Rafat Kotaki`;
     return /managing director|general manager|\bgm\b|founder|owner|president|\bceo\b|\bcoo\b|\bcfo\b|\bcto\b|\bvp\b|vice president|executive director|chief executive|board member/i.test(text);
   }
   function detectSeniority(text, yrs) {
-    // V24.2: Founder / MD / Director always Executive
-    if (isExecutiveTitle(text) || /executive/i.test(text) || yrs >= 15)
-      return "Executive";
-    if (/manager|director|head of|lead |senior /i.test(text) || yrs >= 8) return "Management";
+    // Resume seniority is descriptive only; it must not dictate target job level.
+    if (isExecutiveTitle(text) || /executive|director|chief|president|founder|managing director/i.test(text)) return "Executive";
+    if (/manager|head of|team lead|supervisor/i.test(text)) return "Management";
     if (yrs >= 3) return "Mid-level";
     return "Entry / Junior";
   }
@@ -349,62 +348,18 @@ Rafat Kotaki`;
 
   function generateRecommendedJobTitles(text, flags, years, seniority) {
     const titles = new Set();
-    // V24.2 required targets
-    [
-      "Travel Operations Director", "Travel General Manager", "Country Manager",
-      "Business Development Director", "OTA Partnerships Manager", "Hospitality Operations Director",
-      "Inbound Tourism Manager", "Regional Director", "Executive Advisor", "Senior Consultant",
-      "Director of Partnerships", "Director of Business Development",
-      "Tourism Operations Manager", "Strategic Partnerships Director", "Airline Commercial Manager"
-    ].forEach(t => titles.add(t));
-    const isExec = isExecutiveTitle(text) || years >= 12 || seniority === "Executive";
-    const isTravel = flags.travel || flags.tourism || flags.hospitality ||
-      /ota|airline|hotel|hospitality|tourism|travel|inbound|outbound|destination management|tour operator/i.test(text);
-    const isBD = /business development|partnership|sales|commercial|strategy/i.test(text);
-    const isOps = /operations|ops|general manager|gm\b/i.test(text);
-
-    if (isTravel || isExec) {
-      [
-        "Travel Operations Director", "Travel General Manager", "Country Manager",
-        "Business Development Director", "OTA Partnerships Manager", "Tourism Operations Manager",
-        "Hospitality Operations Director", "Inbound Tourism Manager", "Strategic Partnerships Director",
-        "Regional Director", "Executive Advisor", "Senior Consultant",
-        "Director of Business Development", "Head of Partnerships", "Director of Tourism",
-        "Hotel General Manager", "Airline Commercial Manager", "Destination Management Director",
-        "Travel Technology Director", "International Sales Director", "Regional Manager — Japan",
-        "Country Manager Japan", "VP Business Development", "Head of Inbound Tourism",
-        "Partnerships & Alliances Manager", "Operations Director — Travel",
-        "General Manager — Hospitality", "Senior Business Development Manager",
-        "Tourism Strategy Director", "Customer Relations Director"
-      ].forEach(t => titles.add(t));
-    }
-    if (isBD) {
-      ["Business Development Manager", "Partnerships Manager", "Strategic Alliances Manager",
-       "Commercial Director", "Key Account Director"].forEach(t => titles.add(t));
-    }
-    if (isOps) {
-      ["Operations Manager", "Operations Director", "General Manager", "Regional Operations Manager"].forEach(t => titles.add(t));
-    }
-    if (flags.hospitality) {
-      ["Hotel Operations Manager", "Resort General Manager", "Hospitality Director", "F&B Director"].forEach(t => titles.add(t));
-    }
-    if (flags.technology) {
-      ["Travel Technology Manager", "Product Manager — Travel", "Digital Travel Director"].forEach(t => titles.add(t));
-    }
-    // Always ensure minimum 20 for travel-leaning profiles
-    const fallback = [
-      "Travel Manager", "Tourism Manager", "Hospitality Manager", "Business Development Executive",
-      "Partnerships Executive", "Inbound Sales Manager", "Tour Operations Manager",
-      "Customer Success Manager — Travel", "Account Director", "Market Development Manager",
-      "Japan Market Manager", "Regional Sales Manager", "Alliance Manager", "Channel Manager",
-      "Revenue Manager", "Yield Manager", "Brand Manager — Travel", "Marketing Director — Tourism",
-      "Corporate Travel Manager", "MICE Manager"
-    ];
-    for (const t of fallback) {
-      if (titles.size >= 24) break;
-      titles.add(t);
-    }
-    return Array.from(titles).slice(0, 28);
+    const isTravel = !!(flags.travel || flags.tourism || flags.hospitality);
+    const isBD = /business development|partnership|sales|commercial/i.test(text);
+    const isOps = /operations|ops/i.test(text);
+    // Balanced role suggestions. Resume seniority does not force executive targets.
+    const low = ["General Assistant","Office Assistant","Customer Service Representative","Hotel Staff","Receptionist","Travel Assistant","Tourism Assistant","Sales Assistant","Reservation Agent","Retail Assistant","Restaurant Staff","Warehouse Staff","Delivery Support","Data Entry","Administrative Assistant","Part-time Staff","ホテルスタッフ","受付","事務補助","旅行アシスタント","予約担当","販売スタッフ"];
+    const medium = ["Supervisor","Team Leader","Operations Coordinator","Travel Consultant","Senior Travel Consultant","Business Development Executive","Account Executive","Reservation Supervisor","Sales Coordinator","Customer Success Specialist","Hotel Supervisor","Assistant Manager","Office Manager","Operations Specialist"];
+    const high = ["General Manager","Operations Director","Regional Manager","Country Manager","Business Development Director","Managing Director","Senior Executive","Head of Department","Strategic Partnerships Director","Executive Advisor","Senior Consultant"];
+    (isTravel ? [...low.filter(t=>/Hotel|Travel|Tourism|Reservation|ホテル|旅行|予約/.test(t)), ...medium.filter(t=>/Travel|Reservation|Hotel|Operations|Business|Customer/.test(t)), ...high.filter(t=>/Travel|Operations|Business|Partnership|General|Country/.test(t))] : low.slice(0,8)).forEach(t=>titles.add(t));
+    if (isBD) ["Business Development Executive","Account Executive","Sales Coordinator","Business Development Director"].forEach(t=>titles.add(t));
+    if (isOps) ["Operations Coordinator","Operations Specialist","Operations Director"].forEach(t=>titles.add(t));
+    if (flags.hospitality) ["Hotel Staff","Receptionist","Hotel Supervisor","General Manager"].forEach(t=>titles.add(t));
+    return Array.from(titles).slice(0,28);
   }
 
   function analyseResume(text) {
@@ -972,7 +927,7 @@ Rafat Kotaki`;
     if (pref.partTime || (STATE.goals || []).includes("part-time")) kws.push("part time", "アルバイト", "パート", "時給");
     if (pref.fullTime || (STATE.goals || []).includes("full-time")) kws.push("full time", "正社員");
     if (pref.remote || (STATE.goals || []).includes("remote")) kws.push("remote Japan", "在宅", "リモート");
-    if (pref.executive || STATE.executiveMode || (STATE.goals || []).includes("executive")) {
+    if (pref.executive || (STATE.goals || []).includes("executive")) {
       kws.push("director", "general manager", "business development", "country manager", "partnerships");
     }
     if (pref.management) kws.push("manager", "operations manager");
@@ -984,7 +939,7 @@ Rafat Kotaki`;
     if ((STATE.discoveryModes || []).includes("foreign")) kws.push("Google Japan", "Amazon Japan", "Microsoft Japan", "Accenture", "foreign capital");
     if ((STATE.discoveryModes || []).includes("embassy")) kws.push("embassy", "consulate", "international organization");
     if ((STATE.discoveryModes || []).includes("government")) kws.push("JETRO", "JICA", "MOFA", "public sector");
-    if ((STATE.discoveryModes || []).includes("travel") || !(STATE.discoveryModes || []).length) kws.push("tour operator", "destination management", "partnerships");
+    if ((STATE.discoveryModes || []).includes("travel")) kws.push("tour operator", "destination management", "partnerships");
     if (STATE.profile) {
       (STATE.profile.preferredRoles || []).slice(0, 8).forEach(r => kws.push(r));
       if (STATE.profile.travelIndustryExperience) kws.push("travel", "tourism", "inbound", "tour operator");
@@ -1094,25 +1049,12 @@ Rafat Kotaki`;
   }
 
   function dedupeJobs(list) {
-    // V24.4: one company once — keep highest matchScore + count other positions
-    const byCompany = new Map();
-    const counts = new Map();
-    const seenTitle = new Set();
-    for (const j of list) {
-      const co = String(j.company || "unknown").toLowerCase().trim();
-      const titleKey = (co + "|" + String(j.title || "").toLowerCase()).slice(0, 160);
-      if (seenTitle.has(titleKey)) continue;
-      seenTitle.add(titleKey);
-      counts.set(co, (counts.get(co) || 0) + 1);
-      const prev = byCompany.get(co);
-      if (!prev || (j.matchScore || 0) > (prev.matchScore || 0)) {
-        byCompany.set(co, j);
-      }
-    }
-    return Array.from(byCompany.values()).map(j => {
-      const co = String(j.company || "unknown").toLowerCase().trim();
-      const total = counts.get(co) || 1;
-      return Object.assign({}, j, { morePositions: Math.max(0, total - 1) });
+    const seen = new Set();
+    return (list || []).filter(j => {
+      const id = String(j.id || j.jobId || j.job_id || j.url || j.applyUrl || "").trim().toLowerCase();
+      const key = id || [j.company,j.title,j.location].map(v=>String(v||"").toLowerCase().replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g," ").trim()).join("|");
+      if (seen.has(key)) return false;
+      seen.add(key); return true;
     });
   }
 
