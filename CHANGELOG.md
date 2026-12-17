@@ -1,35 +1,20 @@
-# FindJob Now V26.0.0 — Job Matching Repair + Smart Easy Apply
+# FindJob Now V26.1.0 — Practical guidance on top of V26 matching
 
-Targeted upgrade from V25.1.0. Design, navigation, PWA, EN/JP, tracker shell, and local-first storage preserved.
+Builds on V26.0.0 matching repair. Turns known limitations into in-app guidance.
 
-## Matching engine
-- **Two-stage pipeline**: strict eligibility filter → relevance ranking.
-- **Job levels** (multi-select): Low / Medium / High. User level overrides resume seniority.
-- Executive Mode only when **High** is selected — never forced by 30+ years experience alone.
-- `generateRecommendedJobTitles` no longer injects director/GM lists for every profile.
-- `buildSearchKeywords` uses selected levels, categories, employment, locations only.
-- `scoreJobMatch` uses title relevance, level alignment, location, employment; explains matches.
-- `dedupeJobs` keeps multiple distinct roles per company (id or company+title+location).
-- Stale results cleared when preferences / levels change.
+## Recommendations implemented
+1. **Assisted Easy Apply first** — UI states clearly that public GitHub Pages cannot do authorized one-click API submit; Mode B (prepare package → open employer site) is the supported path.
+2. **Empty / few results are success** — No filler jobs. Guidance panel explains filters are working and offers:
+   - Widen to Low+Medium
+   - Japan Deep Search
+   - Open Job Websites
+   - Edit Preferences
+   - Search again
+3. **Apify token safety** — Optional token field on Preferences; stored only in localStorage on this device; warning never to put production secrets in GitHub.
+4. **Privacy honesty** — Apply screen notes that data stays on device until the user opens an external site or copies fields.
 
-## Smart Easy Apply
-- Package: Resume (file hash) · Profile (name + email) · Application note.
-- Readiness chips are honest (resume ≠ profile).
-- Assisted workflow: copy note, copy profile, download resume, open employer page.
-- No false “submitted” claims; opening a URL is not Submitted.
-- Recruiter registration links clearly separated from applications.
-
-## UI
-- Level chips on Preferences; level badges + match reasons on job cards.
-- Active filters bar + Clear Filters on Jobs.
-- Tracker statuses expanded (Ready to Apply, Started, Submitted, …).
-
-## Sources (honest)
-- Greenhouse / Lever / Ashby public board feeds (where configured).
-- Remotive / Jobicy (Japan-relevant remote).
-- Optional Apify (user token) for Indeed JP / Baitoru.
-- Japan Deep Search external links for LinkedIn, Indeed JP, GaijinPot, etc.
-- **No** unauthorized scraping or claimed one-click API submit without backend credentials.
+## Matching (unchanged from 26.0 intent)
+- Two-stage filter + rank, job levels Low/Medium/High, no executive force from resume alone, multi-role per company.
 
 ## Version
-- App **26.0.0** · SW cache `fj-v26.0.0`
+- App **26.1.0** · SW `fj-v26.1.0`

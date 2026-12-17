@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V26.0.0 — Job Matching Repair + Smart Easy Apply
+ * FindJob Now V26.1.0 — Matching + Practical Guidance (Assisted Apply first)
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "26.0.0";
+  const APP_VERSION = "26.1.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -1253,6 +1253,62 @@ Rafat Kotaki`;
     return out;
   }
 
+
+  function activeFilterSummary() {
+    const bits = [];
+    (STATE.jobLevels || []).forEach(l => bits.push(({low:"Low",medium:"Medium",high:"High"}[l] || l)));
+    (STATE.locationFilters || []).forEach(l => bits.push(l));
+    (STATE.categories || []).forEach(c => bits.push(c));
+    const pref = STATE.preferences || {};
+    if (pref.partTime) bits.push("Part-time");
+    if (pref.fullTime) bits.push("Full-time");
+    if (pref.remote) bits.push("Remote");
+    return bits.length ? bits.join(" · ") : tx("No strict filters", "厳しい条件なし");
+  }
+
+  function noMatchGuidanceHtml(opts = {}) {
+    const few = !!opts.few;
+    const title = few
+      ? tx("Few matching jobs", "マッチが少ない")
+      : tx("No matching jobs", "条件に合う求人がありません");
+    const body = few
+      ? tx("Strict filters are working correctly. Widen level or location, or search on major Japan boards.", "条件フィルタは正常です。レベルや勤務地を広げるか、主要求人サイトで検索してください。")
+      : tx("This is not an error — no feed items passed your filters. Try the steps below.", "エラーではありません。フィードに条件を満たす求人がありません。下の手順を試してください。");
+    return `<div class="guidance-panel profile-section">
+      <h3 style="margin:0 0 8px">${few ? "💡" : "📭"} ${title}</h3>
+      <p style="font-size:13px;color:var(--mu);margin:0 0 10px">${body}</p>
+      <p style="font-size:12px;margin:0 0 10px"><strong>${tx("Active filters", "有効な条件")}:</strong> ${esc(activeFilterSummary())}</p>
+      <ol class="guidance-steps">
+        <li>${tx("Add Medium (or All levels) if only Low is selected", "Lowのみの場合は Medium も追加")}</li>
+        <li>${tx("Add Tokyo + Anywhere Japan location", "勤務地に東京と日本全国を追加")}</li>
+        <li>${tx("Clear employment type if too narrow", "雇用形態が厳しすぎる場合はクリア")}</li>
+        <li>${tx("Use Japan Deep Search / Open Job Websites for LinkedIn, Indeed JP, GaijinPot", "Japan Deep Search / 求人サイトを開く")}</li>
+      </ol>
+      <div style="display:grid;gap:8px;margin-top:12px">
+        <button type="button" class="btn primary" id="btnWidenFilters">${tx("Widen filters (Low+Medium, keep location)", "条件を広げる（Low+Medium）")}</button>
+        <button type="button" class="btn secondary" id="btnJapanDeepSearchJobs">${tx("Japan Deep Search", "Japan Deep Search")}</button>
+        <button type="button" class="btn secondary" id="btnOpenWebsites">${tx("Open Job Websites", "求人サイトを開く")}</button>
+        <button type="button" class="btn secondary" id="btnPrefsJobs">${tx("Edit Preferences", "希望条件を編集")}</button>
+        <button type="button" class="btn secondary" id="btnFindJobsEmpty">🔍 ${tx("Search again", "再検索")}</button>
+      </div>
+      <p style="font-size:11px;color:var(--mu);margin:12px 0 0">${tx("Optional Apify token stays only on this device. Prefer a backend proxy for production secrets.", "任意の Apify トークンはこの端末のみに保存されます。本番の秘密情報はバックエンド推奨。")}</p>
+    </div>`;
+  }
+
+  function widenFiltersSoft() {
+    STATE.jobLevels = ["low", "medium"];
+    STATE.executiveMode = false;
+    const pref = STATE.preferences || {};
+    // keep location; soften employment if all types locked to one rare type only
+    STATE.preferences = pref;
+    STATE.jobs = [];
+    STATE.lastSearchSignature = "";
+    persist();
+    say(tx("Filters widened to Low + Medium. Run search.", "条件を Low + Medium に広げました。検索してください。"), 3);
+    render();
+  }
+
+
   function searchSignature() {
     return JSON.stringify({
       levels: selectedJobLevels().slice().sort(),
@@ -1636,6 +1692,11 @@ Rafat Kotaki`;
           <span>${tx("Only available when High level is selected. Prioritize Director / GM / BD roles.", "上級レベル選択時のみ有効。ディレクター・GM・事業開発を優先。")}</span>
         </label>
       </div>
+      <div class="profile-section">
+        <h3>🔑 ${tx("Optional search boost (Apify)", "任意の検索強化（Apify）")}</h3>
+        <p style="font-size:12px;color:var(--mu);margin:0 0 8px">${tx("Token is stored only on this device (localStorage). Never put production secrets in GitHub. Leave empty to use free public feeds + Deep Search links.", "トークンはこの端末の localStorage のみ。本番の秘密情報を GitHub に置かないでください。空欄でも公開フィードと Deep Search は使えます。")}</p>
+        <input type="password" id="apifyTokenInput" autocomplete="off" placeholder="Apify token (optional)" value="${esc((STATE.settings && STATE.settings.apifyToken) || "")}" style="width:100%;min-height:48px;border-radius:12px;padding:12px;background:var(--input);border:1px solid var(--bd);color:var(--tx);box-sizing:border-box">
+      </div>
       <button type="button" class="btn primary" id="btnSavePrefs" style="width:100%;min-height:48px;margin-top:12px">${tx("Save preferences", "希望条件を保存")}</button>
       <button type="button" class="btn secondary" id="btnPrefsToJobs" style="width:100%;margin-top:8px">${tx("Go to Jobs", "求人へ")}</button>
     </div>`;
@@ -2010,12 +2071,12 @@ Rafat Kotaki`;
         ${sortedAll.map((j,i)=>jobCard(j,i)).join("")}
         ${partTime ? `<p style="font-size:12px;color:var(--mu)">${tx("Part-time filter is prioritized when listings include clear part-time / hourly signals. Some feeds do not provide employment type, so check each employer listing.", "パート・時給条件を優先しています。雇用形態がデータにない場合があるため、応募先で確認してください。")}</p>` : ""}
       ` : `
-        <div class="empty-state">
-          <div class="ico">💼</div>
-          <p>${tx("No jobs yet. Tap Find Real Opportunities.", "まだ求人がありません。「実際の求人を探す」をタップ。")}</p>
-          <button type="button" class="btn primary" id="btnFindJobsEmpty" style="margin-top:12px">🔍 ${tx("Find Real Opportunities", "実際の求人を探す")}</button>
+        ${noMatchGuidanceHtml({ few: false })}
+        <div style="margin-top:12px">
+          <button type="button" class="btn primary pulse" id="btnFindJobsEmpty" style="width:100%;min-height:52px">🔍 ${tx("Find Real Opportunities", "実際の求人を探す")}</button>
         </div>
       `}
+      ${jobs.length && jobs.length < 5 ? noMatchGuidanceHtml({ few: true }) : ""}
     </div>`;
   }
 
@@ -2054,9 +2115,11 @@ Rafat Kotaki`;
     const { hasResume, profileOk, noteOk, p } = applicationReadiness();
     const note = personalizedNote(job);
     const level = job.jobLevel || classifyJobLevel(job);
-    const method = job.easyApply
-      ? tx("Verified direct apply is not configured in this public build. Using Assisted Easy Apply.", "この公開版では直接送信APIは未設定です。アシスト応募を使用します。")
-      : tx("Assisted Easy Apply — we prepare your package; you submit on the employer site.", "アシスト応募 — パッケージを用意し、応募は企業サイトで行います。");
+    // Mode A (API one-click) requires a secure backend — not available on static GitHub Pages
+    const method = tx(
+      "Assisted Easy Apply (recommended): we prepare resume, profile, and note. You submit on the employer site. Opening a page is not the same as Submitted.",
+      "アシスト応募（推奨）: 履歴書・プロフィール・応募文を準備します。送信は企業サイトで行います。「開く」だけでは提出済みになりません。"
+    );
     return `<div class="screen-enter" style="padding:12px 16px 24px">
       <h2 style="margin:0 0 12px">⚡ ${tx("Smart Easy Apply", "スマート・イージー応募")}</h2>
       <div class="apply-panel">
@@ -2090,7 +2153,7 @@ Rafat Kotaki`;
           <button type="button" class="btn secondary" data-save-job="${job.id}">${tx("Save & Track", "保存して追跡")}</button>
         </div>
         ${job.url ? `<a class="btn primary" href="${esc(job.url)}" target="_blank" rel="noopener" id="btnOpenApply" style="display:block;text-align:center;margin-top:12px;min-height:52px;line-height:52px">${tx("Open Application Page", "応募ページを開く")}</a>` : ""}
-        <p style="font-size:12px;color:var(--mu);margin:12px 0 0">${tx("We never submit applications for you without an authorized provider integration. Opening a site is not the same as Submitted.", "許可された連携がない限り応募は自動送信しません。「開く」だけでは提出済みにはなりません。")}</p>
+        <p style="font-size:12px;color:var(--mu);margin:12px 0 0">${tx("Local-first: resume and profile stay on this device until you open an external site or copy data yourself. True one-click API apply needs a future secure backend — not this public static site.", "ローカル優先: 外部サイトを開くか自分でコピーするまで履歴書・プロフィールはこの端末に残ります。APIワンクリック応募は将来の安全なバックエンドが必要で、この公開サイト単体では提供しません。")}</p>
       </div>
 
       <div class="profile-section" style="margin-top:14px">
@@ -2437,6 +2500,10 @@ Rafat Kotaki`;
       STATE.executiveMode = wantExec && (STATE.jobLevels || []).includes("high");
       if (STATE.executiveMode && !pref.executive) pref.executive = true;
       STATE.preferences = pref;
+      const tok = (document.getElementById("apifyTokenInput")?.value || "").trim();
+      STATE.settings = STATE.settings || {};
+      STATE.settings.apifyToken = tok;
+      try { if (tok) localStorage.setItem("fj_apify_token", tok); else localStorage.removeItem("fj_apify_token"); } catch {}
       STATE.jobs = [];
       STATE.lastSearchSignature = "";
       persist();
