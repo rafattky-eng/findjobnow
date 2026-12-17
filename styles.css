@@ -1406,3 +1406,35 @@ details > summary { list-style: revert; }
   color: var(--mu, #94a3b8);
   margin: 2px 0 6px;
 }
+
+/* V26 job level + match reasons + easy apply */
+.chip.level-low { border-color: #4ADE80; color: #4ADE80; }
+.chip.level-medium { border-color: var(--ac); color: var(--ac); }
+.chip.level-high { border-color: #F87171; color: #F87171; }
+.chip.level-unclassified { border-color: #64748b; color: #94a3b8; }
+.chip.easy-apply { border-color: #4ADE80; color: #4ADE80; font-weight: 800; }
+.match-reasons {
+  font-size: 12px;
+  color: var(--mu);
+  margin: 6px 0 8px;
+  line-height: 1.45;
+}
+.ready-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ready-chip {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(74,222,128,0.1);
+  border: 1px solid rgba(74,222,128,0.35);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ready-chip.off {
+  background: rgba(248,113,113,0.08);
+  border-color: rgba(248,113,113,0.35);
+  color: var(--mu);
+}
