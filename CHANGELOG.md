@@ -1,16 +1,20 @@
-# FindJob Now V25.1.0 — iPhone UX Optimization
+# FindJob Now V26.0.0 — Job Matching Repair + Smart Easy Apply
 
-Focus: user experience, mobile layout, and job result clarity only. Search engine and system design unchanged.
+Targeted upgrade from V25.1.0. Design, navigation, PWA, EN/JP, tracker shell, and local-first storage preserved.
 
-## Critical fixes
-- **iPhone width overflow**: Job action buttons use a 2-column grid (`Apply Assist` | `Save`, `Open` full-width). Cards never exceed viewport.
-- **Home simplification**: Home shows only Recommended Jobs, Top Tokyo Jobs, Top Travel Jobs, Top Executive Jobs, plus Find Real Opportunities, Open Job Websites, Preferences, and Sources.
-- **Sources page**: New dedicated Job Sources view with compact list rows for REAL JOB SOURCES, INFORMATION SOURCES, INTERNATIONAL SOURCES, GOVERNMENT SOURCES.
-- **Quick Apply removed from cards**: Readiness checklist lives on the Apply page only.
-- **Job numbering**: `#1`, `#2`, … on all result cards.
-- **Company grouping**: Grouped cards show company as primary title, Top Position, and `+N More Positions`.
-- **Compact source design**: Minimal-height `🔗 Name` rows.
+## Matching engine
+- Two-stage pipeline: strict eligibility filter then relevance ranking.
+- Job levels (multi-select): Low / Medium / High. User level overrides resume seniority.
+- Executive Mode only when High is selected.
+- Recommended titles no longer inject director/GM lists for every profile.
+- Search keywords from selected levels, categories, employment, locations only.
+- Multiple distinct roles per company preserved.
+- Stale results cleared when preferences change.
+
+## Smart Easy Apply
+- Package: Resume file, Profile (name+email), Application note.
+- Assisted workflow only in public build (no false one-click submit).
+- Recruiter links separated from applications.
 
 ## Version
-- App: **25.1.0**
-- Service worker cache: `fj-v25.1.0`
+App 26.0.0 · SW cache fj-v26.0.0
