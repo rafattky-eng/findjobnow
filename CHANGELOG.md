@@ -1,31 +1,14 @@
-# FindJob Now V27.0.0 — Stronger Search + Company Dedup + Smart Apply + Filter Refresh
+# FindJob Now v28.0.0 (partial production repair of v27.0.0)
 
-## Search
-- Expanded Greenhouse / Lever / Ashby company tokens (Japan-relevant + global tech/travel).
-- HTML board fetchers for GaijinPot, CareerCross, Daijob, Jobs in Japan (try/catch; often CORS-blocked in browser — shown in source health).
-- Apify only when results &lt; 5 and token present.
-- Source health indicator on Jobs page.
+## Done
+- Job level is classified from the job TITLE only (description keywords no longer decide it). "Assistant General Manager", "Sales Executive", "Customer Support Manager" now classify as Medium. Unknown stays Unclassified.
+- Low/Medium searches exclude titles classified High (previously a regex also matched "Assistant General Manager").
+- Category filter is always enforced (v27 skipped it when the description was short, which let unrelated jobs through).
+- Location: ATS/remote jobs with no location are no longer assumed to be Japan; foreign locations are excluded; Remote kept only if the source says Japan/APAC/worldwide.
+- Removed the unsupported HTML-scraping of GaijinPot/CareerCross/Daijob/JobsInJapan (CORS-blocked); CSP hosts removed. Those sites remain available as External Search links.
+- Stale-search guard: an older, slower search can no longer overwrite newer results; filter signature is saved only when results are applied.
+- Backup/import now include jobLevels; API tokens are excluded from backups and ignored on import.
+- Tracker shows the Awaiting Confirmation column.
+- Version, footer, script cache (?v=28.0.0), SW cache (fj-v28.0.0), manifest updated.
 
-## Company dedup
-- One card per normalized company name.
-- Best-matching position + expandable “+N other positions”.
-- Tracker save labeled by company.
-
-## Matching
-- Hard-filter HIGH titles when only Low/Medium selected.
-- Unclassified score −20.
-- Simplified score: base 50, title +15/+8, level +12/−20, location +10/−15, employment ±, company priority +5, cap 95.
-- Category hard-filter when description &gt; 40 chars without category signal.
-
-## Smart Apply
-- Copy All Application Fields + per-field copy (Name, Email, Phone, Note).
-- Readiness checklist unchanged (honest).
-- Greenhouse URLs get `?embed=true` hint when possible.
-
-## Filters
-- Save & Re-search Now on Preferences.
-- Jobs sticky filter bar: Edit / Re-search / Clear.
-- Yellow “Filters changed. Tap Re-search.” when signature drifts.
-
-## Version
-App **27.0.0** · SW `fj-v27.0.0`
+## Not done in this pass (see DEPLOYMENT-REPORT-V28.0.0.md)

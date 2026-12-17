@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V27.0.0 — Stronger Search + Company Dedup + Smart Apply + Filter Refresh
+ * FindJob Now V28.0.0 — Title-aware levels, strict eligibility, stale-search guard, backup fixes
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "27.0.0";
+  const APP_VERSION = "28.0.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -371,13 +371,12 @@ Rafat Kotaki`;
   };
 
   function classifyJobLevel(job) {
+    // V28: classify from the TITLE only; description keywords never decide the level
     const title = String(job.title || "");
-    const desc = String(job.description || "").slice(0, 400);
-    const blob = title + " " + desc;
-    if (LEVEL_PATTERNS.high.test(title) || LEVEL_PATTERNS.high.test(blob)) return "high";
+    if (/assistant (general )?manager|assistant director|deputy manager|sales executive|account executive|customer (support|service|success) (manager|lead)|customer success/i.test(title)) return "medium";
+    if (/\b(managing director|general manager|country manager|regional (director|manager)|director|vice president|vp|head of|chief|ceo|coo|cfo|cto|executive advisor|president)\b/i.test(title)) return "high";
     if (LEVEL_PATTERNS.medium.test(title)) return "medium";
-    if (LEVEL_PATTERNS.low.test(title) || LEVEL_PATTERNS.low.test(blob)) return "low";
-    // Unknown seniority — do not pretend it is verified low
+    if (LEVEL_PATTERNS.low.test(title)) return "low";
     return "unclassified";
   }
 
@@ -571,7 +570,7 @@ Rafat Kotaki`;
     job.jobLevel = level;
 
     // V27 hard-filter: HIGH title when user only selected low/medium
-    if (!levels.includes("high") && levels.length && LEVEL_PATTERNS.high.test(title)) {
+    if (!levels.includes("high") && levels.length && level === "high") {
       return false;
     }
     if (levels.length && levels.length < 3) {
@@ -620,7 +619,7 @@ Rafat Kotaki`;
 
     // Category hard filter when description is substantial
     const cats = STATE.categories || [];
-    if (cats.length && desc.trim().length > 40) {
+    if (cats.length) { // V28: always enforce category (title+description)
       const catHit = cats.some(c => {
         const cl = String(c).toLowerCase();
         const first = cl.split(/\s+/)[0];
@@ -1420,14 +1419,14 @@ Rafat Kotaki`;
     });
   }
 
+  let SEARCH_SEQ = 0;
   async function fetchRealOpportunities() {
+    const mySeq = ++SEARCH_SEQ; // V28: newer searches win
     say(tx("Searching real opportunities…", "実際の求人を検索中…"), 4);
     syncExecutiveModeFromLevels();
     const keywords = buildSearchKeywords();
     const token = STATE.settings?.apifyToken || L("fj_apify_token", "") || "";
     const sig = searchSignature();
-    STATE.lastSearchSignature = sig;
-
     const health = {};
     const [ats, remote, htmlPack] = await Promise.all([
       fetchAtsFeeds().then(jobs => {
@@ -1438,7 +1437,7 @@ Rafat Kotaki`;
         health.RemotiveJobicy = { count: jobs.length, status: jobs.length ? "ok" : "empty" };
         return jobs;
       }),
-      fetchJapanHtmlBoards()
+      Promise.resolve({ jobs: [], health: { ExternalBoards: { count: 0, status: "external_search_only" } } })
     ]);
     Object.assign(health, htmlPack.health || {});
 
@@ -1479,11 +1478,14 @@ Rafat Kotaki`;
     }
     all = all.concat(apifyJobs);
 
+    const JP_PLACE = /japan|日本|tokyo|東京|osaka|大阪|yokohama|横浜|kyoto|京都|nagoya|名古屋|fukuoka|福岡|sapporo|kobe/i;
     const japanRelevant = all.filter(j => {
-      const place = String(j.location || "").toLowerCase();
-      const src = String(j.source || "");
-      if (/Greenhouse|Lever|Ashby|GaijinPot|CareerCross|Daijob|JobsInJapan|Indeed|Baitoru/i.test(src)) return true;
-      return /japan|日本|tokyo|osaka|yokohama|worldwide|anywhere|global|remote/i.test(place);
+      const place = String(j.location || "");
+      if (/^(Indeed JP|Baitoru)$/.test(String(j.source || ""))) return true;
+      if (!place.trim() || /not specified|unknown/i.test(place)) { j.locationUnknown = true; return false; }
+      if (JP_PLACE.test(place)) return true;
+      // Remote is not worldwide by default: keep only if source says Japan/APAC/worldwide
+      return /remote|anywhere|worldwide|apac|asia/i.test(place) && /japan|日本|apac|asia|worldwide|anywhere/i.test(place);
     });
 
     japanRelevant.forEach(j => {
@@ -1501,6 +1503,8 @@ Rafat Kotaki`;
     filtered = dedupeJobs(filtered);
     filtered.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
 
+    if (mySeq !== SEARCH_SEQ) return STATE.jobs; // superseded by a newer search
+    STATE.lastSearchSignature = sig;
     STATE.jobs = filtered.slice(0, 200);
     STATE.sourceHealth = health;
     STATE.lastFetch = Date.now();
@@ -1544,6 +1548,7 @@ Rafat Kotaki`;
       applicationNote: STATE.applicationNote,
       goals: STATE.goals,
       preferences: STATE.preferences,
+      jobLevels: STATE.jobLevels,
       categories: STATE.categories,
       locationFilters: STATE.locationFilters,
       executiveMode: STATE.executiveMode,
@@ -1553,7 +1558,7 @@ Rafat Kotaki`;
       bookmarks: STATE.bookmarks,
       tracker: STATE.tracker,
       history: STATE.history,
-      settings: STATE.settings,
+      settings: { ...STATE.settings, apifyToken: "" }, // V28: tokens excluded from backups
       resumeHash: STATE.resumeHash,
       resumeName: STATE.resumeName,
       resumeMime: STATE.resumeMime,
@@ -1601,6 +1606,10 @@ Rafat Kotaki`;
       if (pkg.applicationNote || pkg.masterNote) STATE.applicationNote = pkg.applicationNote || pkg.masterNote;
       if (pkg.goals) STATE.goals = pkg.goals;
       if (pkg.preferences) STATE.preferences = { ...STATE.preferences, ...pkg.preferences };
+      if (Array.isArray(pkg.jobLevels)) {
+        const lv = pkg.jobLevels.filter(x => ["low","medium","high"].includes(x));
+        if (lv.length) STATE.jobLevels = lv;
+      }
       if (pkg.categories) STATE.categories = pkg.categories;
       if (pkg.locationFilters) STATE.locationFilters = pkg.locationFilters;
       if (pkg.executiveMode != null) STATE.executiveMode = !!pkg.executiveMode;
@@ -1610,7 +1619,7 @@ Rafat Kotaki`;
       if (pkg.tracker) STATE.tracker = { ...STATE.tracker, ...pkg.tracker };
       if (Array.isArray(pkg.bookmarks)) STATE.bookmarks = pkg.bookmarks;
       if (Array.isArray(pkg.history)) STATE.history = pkg.history;
-      if (pkg.settings) STATE.settings = { ...STATE.settings, ...pkg.settings };
+      if (pkg.settings) { const ps = { ...pkg.settings }; delete ps.apifyToken; STATE.settings = { ...STATE.settings, ...ps }; }
       STATE.discoveryModes = Array.isArray(STATE.discoveryModes) ? STATE.discoveryModes : ["travel"];
       if (pkg.resumeHash) STATE.resumeHash = pkg.resumeHash;
       if (pkg.resumeName) STATE.resumeName = pkg.resumeName;
@@ -2309,12 +2318,13 @@ Rafat Kotaki`;
   }
 
   function renderTracker() {
-    const cols = ["Saved", "ReadyToApply", "ApplicationStarted", "Submitted", "Applied", "Interview", "Offer", "Rejected", "Archived"];
+    const cols = ["Saved", "ReadyToApply", "ApplicationStarted", "Submitted", "AwaitingConfirmation", "Applied", "Interview", "Offer", "Rejected", "Archived"];
     const labels = {
       Saved: tx("Saved", "保存"),
       ReadyToApply: tx("Ready to Apply", "応募準備"),
       ApplicationStarted: tx("Started", "開始"),
       Submitted: tx("Submitted", "送信済"),
+      AwaitingConfirmation: tx("Awaiting Confirmation", "確認待ち"),
       Applied: tx("Applied", "応募済"),
       Interview: tx("Interview", "面接"),
       Offer: tx("Offer", "内定"),
