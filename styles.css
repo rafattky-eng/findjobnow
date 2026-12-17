@@ -1452,3 +1452,42 @@ details > summary { list-style: revert; }
   line-height: 1.5;
 }
 .guidance-steps li { margin: 4px 0; }
+
+/* V27 company cards + filters + source health */
+.other-positions {
+  margin: 6px 0 8px;
+  font-size: 13px;
+}
+.other-positions summary {
+  cursor: pointer;
+  color: var(--ac);
+  font-weight: 700;
+  padding: 6px 0;
+}
+.other-positions ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--mu);
+}
+.other-positions a { color: var(--tx); text-decoration: underline; }
+.source-health {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--mu);
+  line-height: 1.45;
+}
+.filter-stale-hint {
+  background: rgba(250, 204, 21, 0.15);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: var(--tx);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  margin: 8px 0;
+}
+.sticky-filters {
+  position: sticky;
+  top: 72px;
+  z-index: 15;
+}
