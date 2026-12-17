@@ -1,4 +1,9 @@
-# FindJob Now v28.2.0 (partial production repair of v27.0.0)
+# FindJob Now v28.3.0
+
+## v28.3.0
+- Jobs page: compact sticky filter bar (Re-search / Edit / Clear) with solid background and correct top offset under header + workflow steps so it no longer overlaps job cards or Sources text.
+- Sources health moved below the sticky bar (scrolls with content).
+- Measured `--wf-h` (workflow steps height) so sticky positioning stays accurate on iPhone.
 
 ## v28.2.0
 - Compact one-row header; sticky bars now sit under the measured header height (fixes the bar covering Upload Resume on iPhone). Duplicated top safe-area padding removed.

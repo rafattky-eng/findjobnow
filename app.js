@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V28.2.0 — Title-aware levels, strict eligibility, stale-search guard, backup fixes
+ * FindJob Now V28.3.0 — Title-aware levels, strict eligibility, stale-search guard, backup fixes
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "28.2.0";
+  const APP_VERSION = "28.3.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -2178,19 +2178,23 @@ Rafat Kotaki`;
         <div><h2 style="margin:0">${tx("Jobs", "求人")} <span style="font-size:13px;color:var(--mu);font-weight:600">${jobs.length}</span></h2>
         <div style="font-size:12px;color:var(--mu)">${STATE.lastFetch ? tx("Updated", "更新") + ": " + new Date(STATE.lastFetch).toLocaleString() : tx("Not searched yet", "未検索")}</div></div>
         <button type="button" class="btn secondary sm" id="btnJapanDeepSearchJobs" title="Japan Deep Search">🇯🇵</button>
-        <button type="button" class="btn secondary sm" id="btnRefreshJobs">🔄</button>
+        <button type="button" class="btn secondary sm" id="btnRefreshJobsIcon" title="Re-search">🔄</button>
       </div>
-      <section class="profile-section fj-filters-used sticky-filters">
-        <h3>🔎 ${tx("Active filters", "有効な検索条件")}</h3>
-        <div style="font-size:13px;margin-bottom:8px">${esc(activeFilterSummary())}</div>
-        ${filtersStale() ? `<div class="filter-stale-hint">⚠️ ${tx("Filters changed. Tap Re-search.", "条件が変わりました。「再検索」をタップ。")}</div>` : ""}
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
-          <button type="button" class="btn primary sm" id="btnRefreshJobs">${tx("Re-search", "再検索")}</button>
-          <button type="button" class="btn secondary sm" id="btnPrefsJobs">${tx("Edit", "編集")}</button>
-          <button type="button" class="btn secondary sm" id="btnClearFilters">${tx("Clear", "クリア")}</button>
+      <section class="profile-section fj-filters-used sticky-filters" aria-label="Active filters">
+        <div class="filters-compact-head">
+          <div class="filters-summary-line">
+            <span class="filters-label">🔎 ${tx("Filters", "条件")}</span>
+            <span class="filters-chips">${esc(activeFilterSummary())}</span>
+          </div>
+          ${filtersStale() ? `<div class="filter-stale-hint">⚠️ ${tx("Filters changed. Tap Re-search.", "条件が変わりました。「再検索」をタップ。")}</div>` : ""}
+          <div class="filters-action-row">
+            <button type="button" class="btn primary sm" id="btnRefreshJobs">${tx("Re-search", "再検索")}</button>
+            <button type="button" class="btn secondary sm" id="btnPrefsJobs">${tx("Edit", "編集")}</button>
+            <button type="button" class="btn secondary sm" id="btnClearFilters">${tx("Clear", "クリア")}</button>
+          </div>
         </div>
-        ${sourceHealthHtml()}
       </section>
+      ${sourceHealthHtml() ? `<div class="source-health-block">${sourceHealthHtml()}</div>` : ""}
       ${jobs.length ? `
         <section class="profile-section" style="margin-bottom:14px">
           <h3>🗼 ${tx("Tokyo Priority Jobs", "東京優先求人")} (${tokyoPriority.length})</h3>
@@ -2591,10 +2595,9 @@ Rafat Kotaki`;
       await fetchRealOpportunities();
       render();
     });
-    document.getElementById("btnRefreshJobs")?.addEventListener("click", async () => {
-      await fetchRealOpportunities();
-      render();
-    });
+    const _doRefreshJobs = async () => { await fetchRealOpportunities(); render(); };
+    document.getElementById("btnRefreshJobs")?.addEventListener("click", _doRefreshJobs);
+    document.getElementById("btnRefreshJobsIcon")?.addEventListener("click", _doRefreshJobs);
     document.getElementById("btnFindJobsRefresh")?.addEventListener("click", async () => {
       await fetchRealOpportunities();
       render();
@@ -2941,9 +2944,16 @@ Rafat Kotaki`;
 
   // ─── Init ──────────────────────────────────────────────────────────
   function init() {
-    // v28.2: expose real header height so sticky bars never sit under/over it
-    const _hdr = () => { const h = document.querySelector("header"); if (h) document.documentElement.style.setProperty("--hdr-h", h.offsetHeight + "px"); };
-    _hdr(); setTimeout(_hdr, 300); window.addEventListener("resize", _hdr); window.addEventListener("orientationchange", _hdr);
+    // v28.3: expose real header + workflow height so sticky filter bar never overlaps content
+    const _hdr = () => {
+      const h = document.querySelector("header");
+      const w = document.querySelector(".workflow-steps");
+      if (h) document.documentElement.style.setProperty("--hdr-h", h.offsetHeight + "px");
+      const wh = w ? w.offsetHeight : 0;
+      document.documentElement.style.setProperty("--wf-h", wh + "px");
+    };
+    _hdr(); setTimeout(_hdr, 50); setTimeout(_hdr, 300);
+    window.addEventListener("resize", _hdr); window.addEventListener("orientationchange", _hdr);
     document.getElementById("btnEn")?.addEventListener("click", () => setLang("en"));
     document.getElementById("btnJp")?.addEventListener("click", () => setLang("jp"));
     document.getElementById("btnRestart")?.addEventListener("click", startOver);
