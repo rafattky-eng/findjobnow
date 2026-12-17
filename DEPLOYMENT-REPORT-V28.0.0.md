@@ -1,5 +1,5 @@
-# Deployment Report — FindJob Now v28.0.0
-Upload all root files to the GitHub Pages repo, hard-refresh, confirm footer v28.0.0 and cache `fj-v28.0.0`. Existing localStorage/IndexedDB data is untouched (same storage key, additive migration).
+# Deployment Report — FindJob Now v28.2.0
+Upload all root files to the GitHub Pages repo, hard-refresh, confirm footer v28.2.0 and cache `fj-v28.2.0`. Existing localStorage/IndexedDB data is untouched (same storage key, additive migration).
 
 ## Not implemented yet (remaining from JFV28.txt)
 - Per-query precise search generation (separate queries per term); search links still come from v27 builders.

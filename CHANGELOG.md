@@ -1,4 +1,12 @@
-# FindJob Now v28.0.0 (partial production repair of v27.0.0)
+# FindJob Now v28.2.0 (partial production repair of v27.0.0)
+
+## v28.2.0
+- Compact one-row header; sticky bars now sit under the measured header height (fixes the bar covering Upload Resume on iPhone). Duplicated top safe-area padding removed.
+
+## v28.1.0
+- Jobs page: readable source names, "Work: Remote" label (no duplicate "Remote"), raw-count note, wrapped button labels.
+
+## v28.0.0
 
 ## Done
 - Job level is classified from the job TITLE only (description keywords no longer decide it). "Assistant General Manager", "Sales Executive", "Customer Support Manager" now classify as Medium. Unknown stays Unclassified.
@@ -9,6 +17,6 @@
 - Stale-search guard: an older, slower search can no longer overwrite newer results; filter signature is saved only when results are applied.
 - Backup/import now include jobLevels; API tokens are excluded from backups and ignored on import.
 - Tracker shows the Awaiting Confirmation column.
-- Version, footer, script cache (?v=28.0.0), SW cache (fj-v28.0.0), manifest updated.
+- Version, footer, script cache (?v=28.2.0), SW cache (fj-v28.2.0), manifest updated.
 
 ## Not done in this pass (see DEPLOYMENT-REPORT-V28.0.0.md)

@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V28.0.0 — Title-aware levels, strict eligibility, stale-search guard, backup fixes
+ * FindJob Now V28.2.0 — Title-aware levels, strict eligibility, stale-search guard, backup fixes
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "28.0.0";
+  const APP_VERSION = "28.2.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -2941,6 +2941,9 @@ Rafat Kotaki`;
 
   // ─── Init ──────────────────────────────────────────────────────────
   function init() {
+    // v28.2: expose real header height so sticky bars never sit under/over it
+    const _hdr = () => { const h = document.querySelector("header"); if (h) document.documentElement.style.setProperty("--hdr-h", h.offsetHeight + "px"); };
+    _hdr(); setTimeout(_hdr, 300); window.addEventListener("resize", _hdr); window.addEventListener("orientationchange", _hdr);
     document.getElementById("btnEn")?.addEventListener("click", () => setLang("en"));
     document.getElementById("btnJp")?.addEventListener("click", () => setLang("jp"));
     document.getElementById("btnRestart")?.addEventListener("click", startOver);
