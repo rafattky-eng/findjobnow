@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V30.0.0-phase1 — V30 Phase1 guided search · easy/experience modes · expanded filters
+ * FindJob Now V30.0.0-phase2 — V30 Phase2 Japan-first data · external links · guided search
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "30.0.0-phase1";
+  const APP_VERSION = "30.0.0-phase2";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -1041,23 +1041,46 @@ Rafat Kotaki`;
     const id = String(raw.id || raw.uuid || raw.absolute_url || raw.url || (raw.title + raw.company + Math.random())).slice(0, 120);
     const candidateUrl = raw.url || raw.absolute_url || raw.applyUrl || raw.hostedUrl || "";
     const safeUrl = /^https?:\/\//i.test(String(candidateUrl)) ? String(candidateUrl) : "#";
+    const title = String(raw.title || raw.jobTitle || raw.text || "Untitled").trim();
+    const company = String(raw.company || raw.company_name || raw.companyName || raw.employer || "Company").trim();
+    const location = String(raw.location || raw.candidate_required_location || raw.jobGeo || raw.city || "").trim() || "Location not specified";
+    const src = source || raw.source || "Feed";
+    // V30 Phase 2: never treat a bare company homepage as a vacancy
+    const isHomepageOnly = safeUrl !== "#" && !/job|career|position|vacancy|posting|boards\.|lever\.|greenhouse|ashby|indeed|求人/i.test(safeUrl + " " + title)
+      && /^(https?:\/\/)?(www\.)?[^/]+\/?$/i.test(safeUrl.replace(/https?:\/\//i, ""));
+    const hasTitle = title && title !== "Untitled" && title.length > 2;
     return {
       id,
-      title: raw.title || raw.jobTitle || raw.text || "Untitled",
-      company: raw.company || raw.company_name || raw.companyName || raw.employer || "Company",
-      location: raw.location || raw.candidate_required_location || raw.jobGeo || raw.city || "Japan",
+      title: hasTitle ? title : "Untitled",
+      company,
+      location,
       salary: raw.salary || raw.compensation || raw.wage || "",
       workType: raw.workType || raw.job_type || (Array.isArray(raw.jobType) ? raw.jobType.join(" ") : raw.jobType) || "",
       visa: raw.visa || raw.visaInfo || "",
       posted: raw.posted || raw.updated_at || raw.createdAt || raw.date || "",
-      url: safeUrl,
-      companyUrl: raw.companyUrl || raw.company_url || "",
-      applicationMethod: raw.applicationMethod || "External employer / job-board page",
+      url: isHomepageOnly ? "#" : safeUrl,
+      companyUrl: raw.companyUrl || raw.company_url || (isHomepageOnly ? safeUrl : ""),
+      applicationMethod: raw.applicationMethod || "Assisted apply (external page)",
       description: (raw.description || raw.jobDescription || raw.content || "").slice(0, 1200),
-      source: source || raw.source || "Feed",
-      matchScore: 0
+      source: src,
+      matchScore: 0,
+      // V30 Phase 2 metadata
+      recordType: "vacancy_feed", // not external_search_link
+      verificationStatus: (hasTitle && safeUrl !== "#" && !isHomepageOnly) ? "feed_listing" : "unverified",
+      japanLocationScore: 0
     };
   }
+
+  function scoreJapanLocation(job) {
+    const loc = String(job.location || "");
+    if (/tokyo|東京|新宿|渋谷|池袋|練馬|中野|板橋|豊島|yokohama|横浜/i.test(loc)) return 30;
+    if (/osaka|大阪|kyoto|京都|nagoya|名古屋|fukuoka|福岡|saitama|埼玉/i.test(loc)) return 20;
+    if (/japan|日本/i.test(loc) && !/remote/i.test(loc)) return 15;
+    if (/remote/i.test(loc) && /japan|日本|apac|asia|worldwide|anywhere/i.test(loc)) return 8;
+    if (/remote|worldwide|anywhere/i.test(loc)) return 2;
+    return 0;
+  }
+
 
   // ─── Japan Travel & Hospitality Employer Database (V24) ────────────
   const JAPAN_TRAVEL_EMPLOYERS = [
@@ -1591,7 +1614,9 @@ Rafat Kotaki`;
         Tokyo: ["東京", "Tokyo"], Yokohama: ["横浜", "Yokohama"], Osaka: ["大阪", "Osaka"],
         Kyoto: ["京都", "Kyoto"], Nagoya: ["名古屋", "Nagoya"], Fukuoka: ["福岡", "Fukuoka"],
         Nerima: ["練馬", "Nerima"], Shinjuku: ["新宿", "Shinjuku"], Shibuya: ["渋谷", "Shibuya"],
-        Ikebukuro: ["池袋", "Ikebukuro"], Remote: ["リモート", "Remote"],
+        Ikebukuro: ["池袋", "Ikebukuro"], Toshima: ["豊島", "Toshima"], Nakano: ["中野", "Nakano"],
+        Itabashi: ["板橋", "Itabashi"], Saitama: ["埼玉", "Saitama"],
+        Remote: ["リモート", "Remote"],
         "Anywhere Japan": ["日本", "Japan"]
       };
       for (const [k, v] of Object.entries(map)) {
@@ -1607,44 +1632,63 @@ Rafat Kotaki`;
     let tier = "domestic"; // domestic | international | any
     const add = (jp, en) => { kwJp.push(...jp); kwEn.push(...en); };
 
-    if (cats.some(c => /restaurant|飲食/.test(c))) {
-      add(["飲食", "ホール", "キッチン", "調理補助", "レストラン"], ["restaurant", "kitchen staff", "waiter", "cafe"]);
+    // V30 Phase 2: map expanded category chips to JP/EN search keywords
+    if (cats.some(c => /restaurant|kitchen|hall-staff|dishwasher|cafe|food-prep|飲食/.test(c))) {
+      add(["飲食", "ホール", "キッチン", "調理補助", "レストラン", "カフェ", "洗い場"],
+          ["restaurant", "kitchen staff", "hall staff", "cafe", "dishwasher"]);
       tier = "domestic";
     }
-    if (cats.some(c => /hotel|宿泊/.test(c))) {
-      add(["ホテル", "フロント", "宿泊", "客室"], ["hotel", "front desk", "concierge"]);
+    if (cats.some(c => /hotel|housekeeping|room-attendant|guest-services|hotel-reception|hotel-reservations|宿泊/.test(c))) {
+      add(["ホテル", "フロント", "宿泊", "客室", "清掃", "ハウスキーピング"],
+          ["hotel", "front desk", "housekeeping", "room attendant", "concierge"]);
       tier = "domestic";
     }
-    if (cats.some(c => /tourism|観光/.test(c))) {
-      add(["観光", "ツアー", "ガイド"], ["tourism", "tour guide"]);
+    if (cats.some(c => /tourism|tour-support|tourism-ops|観光/.test(c))) {
+      add(["観光", "ツアー", "ガイド", "添乗"], ["tourism", "tour guide", "tour support"]);
+      tier = "domestic";
     }
-    if (cats.some(c => /travel|旅行/.test(c))) {
-      add(["旅行", "旅行会社", "予約"], ["travel", "travel consultant"]);
+    if (cats.some(c => /travel-assistant|travel-consultant|travel|旅行/.test(c))) {
+      add(["旅行", "旅行会社", "予約"], ["travel", "travel consultant", "travel assistant"]);
       tier = "international";
     }
-    if (cats.some(c => /retail|販売/.test(c))) {
-      add(["販売", "店舗", "レジ"], ["retail", "store staff"]);
+    if (cats.some(c => /retail|store-staff|cashier|supermarket|convenience|sales-assistant|stock|販売|コンビニ|スーパー/.test(c))) {
+      add(["販売", "店舗", "レジ", "コンビニ", "スーパー", "品出し"],
+          ["retail", "store staff", "cashier", "convenience store"]);
       tier = "domestic";
     }
-    if (cats.some(c => /warehouse|倉庫|logistics/.test(c))) {
-      add(["倉庫", "ピッキング", "仕分け"], ["warehouse", "picker"]);
+    if (cats.some(c => /warehouse|packing|sorting|picking|倉庫|ピッキング|梱包/.test(c))) {
+      add(["倉庫", "ピッキング", "仕分け", "梱包"], ["warehouse", "picker", "packer"]);
       tier = "domestic";
     }
     if (cats.some(c => /delivery|配送/.test(c))) {
       add(["配送", "配達", "ドライバー"], ["delivery", "driver"]);
+      tier = "domestic";
     }
-    if (cats.some(c => /customer/.test(c))) {
+    if (cats.some(c => /customer|call-center/.test(c))) {
       add(["カスタマーサポート", "コールセンター", "接客"], ["customer service", "call center"]);
     }
-    if (cats.some(c => /office|admin|事務/.test(c))) {
-      add(["事務", "受付", "オフィス"], ["office", "administrative assistant"]);
+    if (cats.some(c => /office|data-entry|admin|reception|事務|受付|データ入力/.test(c))) {
+      add(["事務", "受付", "データ入力", "オフィス"], ["office", "data entry", "reception"]);
+      tier = "domestic";
     }
-    if (cats.some(c => /tech|software|it\b|開発/.test(c))) {
+    if (cats.some(c => /cleaning|factory|general-support|清掃|工場/.test(c))) {
+      add(["清掃", "工場", "軽作業", "サポート"], ["cleaning", "factory", "light work"]);
+      tier = "domestic";
+    }
+    if (cats.some(c => /tech|software|technology|開発|engineer/.test(c))) {
       add(["エンジニア", "開発"], ["software engineer", "developer"]);
       tier = "international";
     }
     if (cats.some(c => /hospitality|ホスピタリティ/.test(c))) {
       add(["ホテル", "飲食", "接客", "ホスピタリティ"], ["hospitality", "hotel", "restaurant"]);
+      tier = "domestic";
+    }
+    if (cats.some(c => /remote-work|remote/.test(c))) {
+      add(["リモート", "在宅"], ["remote", "work from home"]);
+    }
+    // Easy mode: bias keywords toward 未経験 / アルバイト when difficulty is easy
+    if ((STATE.difficulty === "easy" || STATE.difficulty === "basic") && tier === "domestic") {
+      add(["未経験歓迎", "アルバイト", "パート"], ["no experience", "part-time", "entry level"]);
     }
 
     // If no category, use mild generic Japan job terms (not executive)
@@ -1945,8 +1989,23 @@ Rafat Kotaki`;
       const nm = ({RemotiveJobicy:"Remotive + Jobicy", GreenhouseLeverAshby:"Greenhouse / Lever / Ashby", ExternalBoards:"Japan boards (external links only)", Apify:"Apify (optional)"})[k] || k;
       return `${icon} ${esc(nm)} (${tx("fetched ", "取得 ")}${s.count || 0})`;
     }).join(" · ");
-    return `<div class="source-health"><strong>${tx("Sources", "ソース")}:</strong> ${line}
-      <div class="muted" style="font-size:11px;margin-top:4px">${tx("Counts are raw feed items before your filters. Japan job boards are not fetched in-app; use the External Search links.", "件数はフィルタ前の取得数です。日本の求人サイトはアプリ内取得せず、外部検索リンクを使います。")}
+    const nmMap = {
+      RemotiveJobicy: "Remotive + Jobicy",
+      GreenhouseLeverAshby: "Greenhouse / Lever / Ashby",
+      ExternalBoards: "Japan boards (external links only)",
+      JapanDomestic: "Japan domestic APIs",
+      Apify: "Apify (optional)"
+    };
+    const line2 = keys.map(k => {
+      const s = h[k] || {};
+      const icon = s.status === "ok" ? "✅" : (s.status === "cors_or_network" ? "🚫" : (String(s.status || "").startsWith("skipped") || s.status === "external_search_only" || s.status === "no_public_api" ? "⏭️" : "⚠️"));
+      return `${icon} ${nmMap[k] || k} (${tx("fetched ", "取得 ")}${s.count || 0}${s.status && s.status !== "ok" ? " · " + s.status : ""})`;
+    }).join(" · ");
+    return `<div class="source-health"><strong>${tx("Sources", "ソース")}:</strong> ${line2 || line}
+      <div class="muted" style="font-size:11px;margin-top:4px">${tx(
+        "Counts are raw feed items before filters. In-app feeds = ATS/remote boards. Japan part-time boards are External Search only (no fake vacancies). Hello Work / Indeed JP / Townwork are not scraped here.",
+        "件数はフィルタ前の生データです。アプリ内=ATS/リモート。日本のアルバイト系は外部検索のみ（架空求人なし）。ハローワーク等は取得しません。"
+      )}
     </div>
     </div>`;
   }
@@ -2219,7 +2278,10 @@ Rafat Kotaki`;
         health.RemotiveJobicy = { count: jobs.length, status: jobs.length ? "ok" : "empty" };
         return jobs;
       }),
-      Promise.resolve({ jobs: [], health: { ExternalBoards: { count: 0, status: "external_search_only" } } })
+      Promise.resolve({ jobs: [], health: {
+        ExternalBoards: { count: 0, status: "external_search_only", note: "Japan boards: use External Search links (not in-app fetch)" },
+        JapanDomestic: { count: 0, status: "no_public_api", note: "Hello Work / Indeed JP / Townwork require external browser or licensed API" }
+      } })
     ]);
     if (aborted() || mySeq !== SEARCH_SEQ) return STATE.jobs;
     Object.assign(health, htmlPack.health || {});
@@ -2261,30 +2323,52 @@ Rafat Kotaki`;
     }
     all = all.concat(apifyJobs);
 
-    const JP_PLACE = /japan|日本|tokyo|東京|osaka|大阪|yokohama|横浜|kyoto|京都|nagoya|名古屋|fukuoka|福岡|sapporo|kobe/i;
+    const JP_PLACE = /japan|日本|tokyo|東京|osaka|大阪|yokohama|横浜|kyoto|京都|nagoya|名古屋|fukuoka|福岡|sapporo|kobe|saitama|埼玉|新宿|渋谷|池袋|練馬|中野|板橋|豊島/i;
+    // V30 Phase 2: Japan-first — drop pure foreign remote when user selected domestic categories / Tokyo
+    const wantsDomestic = (STATE.categories || []).some(c =>
+      /restaurant|hotel|retail|warehouse|cafe|kitchen|hall|cleaning|コンビニ|飲食|ホテル|販売|倉庫/i.test(c)
+    ) || (STATE.searchEntryMode === "easy");
     const japanRelevant = all.filter(j => {
+      if (j.verificationStatus === "unverified" && (!j.title || j.title === "Untitled")) return false;
       const place = String(j.location || "");
       if (/^(Indeed JP|Baitoru)$/.test(String(j.source || ""))) return true;
-      if (!place.trim() || /not specified|unknown/i.test(place)) { j.locationUnknown = true; return false; }
+      if (!place.trim() || /not specified|unknown/i.test(place)) {
+        j.locationUnknown = true;
+        // Unknown location: only keep if title clearly Japan-related
+        return /japan|東京|tokyo|日本/i.test(String(j.title || "") + " " + String(j.company || ""));
+      }
       if (JP_PLACE.test(place)) return true;
-      // Remote is not worldwide by default: keep only if source says Japan/APAC/worldwide
-      return /remote|anywhere|worldwide|apac|asia/i.test(place) && /japan|日本|apac|asia|worldwide|anywhere/i.test(place);
+      const remoteOk = /remote|anywhere|worldwide|apac|asia/i.test(place) && /japan|日本|apac|asia|worldwide|anywhere/i.test(place);
+      if (wantsDomestic && /remote|worldwide/i.test(place) && !/japan|日本|tokyo|東京/i.test(place)) return false;
+      return remoteOk;
     });
 
     japanRelevant.forEach(j => {
       j.jobLevel = classifyJobLevel(j);
-      j.availability = j.url && /^https?:\/\//i.test(j.url) ? "feed_unconfirmed" : "external_link";
+      j.japanLocationScore = scoreJapanLocation(j);
+      j.availability = j.url && /^https?:\/\//i.test(j.url) ? "feed_listing" : "no_url";
+      j.recordType = "vacancy_feed";
       j.easyApply = false;
       j.applyMethod = "assisted";
       if (/greenhouse\.io/i.test(j.url || "")) j.applyMethod = "greenhouse";
       if (/lever\.co/i.test(j.url || "")) j.applyMethod = "lever";
+      if (/ashby/i.test(j.url || "")) j.applyMethod = "ashby";
     });
 
     const before = japanRelevant.length;
     let filtered = japanRelevant.filter(jobPassesFilters);
-    filtered.forEach(j => { j.matchScore = scoreJobMatch(j, STATE.profile); });
+    filtered.forEach(j => {
+      j.matchScore = scoreJobMatch(j, STATE.profile);
+      // Boost real Japan locations slightly for ranking (not eligibility)
+      j.matchScore = Math.min(95, (j.matchScore || 0) + Math.min(10, Math.floor((j.japanLocationScore || 0) / 3)));
+    });
     filtered = dedupeJobs(filtered);
-    filtered.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
+    // Japan on-site first, then score
+    filtered.sort((a, b) => {
+      const lj = (b.japanLocationScore || 0) - (a.japanLocationScore || 0);
+      if (lj !== 0) return lj;
+      return (b.matchScore || 0) - (a.matchScore || 0);
+    });
 
     if ((signal && signal.aborted) || mySeq !== SEARCH_SEQ) return STATE.jobs; // aborted or superseded
     STATE.lastSearchSignature = sig;

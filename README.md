@@ -1,10 +1,6 @@
-# FindJob Now PWA v30.0.0-phase1
+# FindJob Now PWA v30.0.0-phase2
 
-V30 Phase 1 — Search restructuring:
-- Entry modes: Find Easy Jobs / Search by My Experience
-- Guided 8-step search (difficulty → categories → location → employment → hours → language → experience/application → review)
-- Expanded practical categories (restaurant, hotel, retail, warehouse, office, tourism, other)
-- Confirm & Search preserved (no auto-fetch)
-- Resume analysis crash fix retained from v29.5
+Phase 1: guided search (easy / experience).
+Phase 2: Japan-first data pipeline — expanded JP keywords for V30 categories, Japan location ranking, honest source diagnostics, no fake Japan vacancies.
 
-SW: `fj-v30.0.0-phase1`
+SW: `fj-v30.0.0-phase2`
