@@ -1553,3 +1553,107 @@ header { padding: 6px 12px; padding-top: max(6px, var(--safe-t)); gap: 8px; }
 }
 .source-health-block .source-health { margin-top: 0; }
 .filter-stale-hint { margin: 0; }
+
+
+/* ===== V29 Phase 1: search confirmation modal ===== */
+.fj-modal-root {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+.fj-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.fj-modal-panel {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  max-height: min(88vh, 720px);
+  overflow: auto;
+  background: var(--card);
+  border: 1px solid var(--bd);
+  border-radius: 18px 18px 14px 14px;
+  padding: 18px 16px 16px;
+  box-shadow: 0 16px 48px rgba(0,0,0,0.5);
+  z-index: 1;
+}
+.fj-modal-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ac);
+}
+.fj-modal-lead {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--tx);
+  line-height: 1.45;
+}
+.fj-modal-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--mu);
+}
+.fj-modal-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--mu);
+  line-height: 1.5;
+}
+.fj-modal-list li { margin: 4px 0; }
+.fj-confirm-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+.fj-confirm-row {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+  font-size: 13px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(0,0,0,0.2);
+  border: 1px solid var(--bd);
+}
+.fj-confirm-row .k {
+  color: var(--mu);
+  font-weight: 600;
+}
+.fj-confirm-row .v {
+  color: var(--tx);
+  font-weight: 600;
+  word-break: break-word;
+}
+.fj-modal-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.fj-modal-actions .btn {
+  width: 100%;
+  min-height: 48px;
+}
+.btn.danger {
+  background: rgba(248,113,113,0.18);
+  border: 1.5px solid rgba(248,113,113,0.55);
+  color: #fecaca;
+  font-weight: 800;
+}
+.btn.danger:active { background: rgba(248,113,113,0.28); }
+
+@media (min-width: 520px) {
+  .fj-modal-root { align-items: center; }
+  .fj-modal-panel { border-radius: 18px; }
+}

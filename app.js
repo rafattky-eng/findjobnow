@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V28.3.0 — Title-aware levels, strict eligibility, stale-search guard, backup fixes
+ * FindJob Now V29.0.0-phase1 — Search confirmation workflow, safe Clear/Edit, abortable search
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "28.3.0";
+  const APP_VERSION = "29.0.0-phase1";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -1422,14 +1422,184 @@ Rafat Kotaki`;
   }
 
   let SEARCH_SEQ = 0;
-  async function fetchRealOpportunities() {
-    const mySeq = ++SEARCH_SEQ; // V28: newer searches win
+  let SEARCH_ABORT = null;
+  let SEARCH_IN_FLIGHT = false;
+
+  /** Build a readable criteria list for the confirmation panel (EN/JP). */
+  function criteriaDetailsList() {
+    const levels = selectedJobLevels().map(l => ({low:"Low",medium:"Medium",high:"High"}[l] || l));
+    const locs = (STATE.locationFilters || []).slice();
+    const cats = (STATE.categories || []).slice();
+    const pref = STATE.preferences || {};
+    const emp = [];
+    if (pref.fullTime) emp.push(tx("Full-time", "正社員"));
+    if (pref.partTime) emp.push(tx("Part-time", "パート"));
+    if (pref.contract) emp.push(tx("Contract", "契約"));
+    if (pref.temporary) emp.push(tx("Temporary", "派遣・臨時"));
+    if (pref.freelance) emp.push(tx("Freelance", "フリーランス"));
+    if (pref.any || !emp.length) emp.push(tx("Any employment type", "雇用形態: 指定なし"));
+    const work = [];
+    if (pref.remote) work.push(tx("Remote", "リモート"));
+    if (pref.hybrid) work.push(tx("Hybrid", "ハイブリッド"));
+    if (pref.onsite) work.push(tx("Onsite", "出社"));
+    if (!work.length) work.push(tx("Any work arrangement", "働き方: 指定なし"));
+    const modes = (STATE.discoveryModes || []).slice();
+    const hasResume = !!(STATE.resumeHash || (STATE.profile && (STATE.profile.fullName || STATE.profile.email)));
+    const modeLabel = hasResume
+      ? tx("Resume-based + filters", "履歴書ベース + 条件")
+      : tx("Manual / no-resume search", "手動・履歴書なし検索");
+    const sources = [
+      "Remotive + Jobicy",
+      "Greenhouse / Lever / Ashby",
+      tx("Japan boards (external links)", "日本求人サイト（外部リンク）")
+    ];
+    if (STATE.settings?.apifyToken || L("fj_apify_token", "")) sources.push("Apify (optional)");
+    return {
+      levels, locs, cats, emp, work, modes, modeLabel, sources,
+      rows: [
+        [tx("Search mode", "検索モード"), modeLabel],
+        [tx("Job levels", "求人レベル"), levels.length ? levels.join(", ") : tx("All", "すべて")],
+        [tx("Categories", "職種カテゴリ"), cats.length ? cats.join(", ") : tx("None selected", "未選択")],
+        [tx("Locations", "勤務地"), locs.length ? locs.join(", ") : tx("None selected", "未選択")],
+        [tx("Employment type", "雇用形態"), emp.join(", ")],
+        [tx("Work arrangement", "働き方"), work.join(", ")],
+        [tx("Discovery modes", "探索モード"), modes.length ? modes.join(", ") : "—"],
+        [tx("Job sources", "求人ソース"), sources.join(" · ")]
+      ]
+    };
+  }
+
+  function closeAppModal() {
+    document.getElementById("fjModalRoot")?.remove();
+  }
+
+  function openAppModal({ title, bodyHtml, primaryLabel, primaryId, secondaryLabel, secondaryId, danger }) {
+    closeAppModal();
+    const root = document.createElement("div");
+    root.id = "fjModalRoot";
+    root.className = "fj-modal-root";
+    root.innerHTML = `
+      <div class="fj-modal-backdrop" data-modal-dismiss="1"></div>
+      <div class="fj-modal-panel" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <h2 class="fj-modal-title">${esc(title)}</h2>
+        <div class="fj-modal-body">${bodyHtml}</div>
+        <div class="fj-modal-actions">
+          <button type="button" class="btn ${danger ? "danger" : "primary"}" id="${primaryId}">${primaryLabel}</button>
+          <button type="button" class="btn secondary" id="${secondaryId}">${secondaryLabel}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(root);
+    root.querySelector("[data-modal-dismiss]")?.addEventListener("click", closeAppModal);
+    return root;
+  }
+
+  /** Show search confirmation — NO network until Confirm & Search. */
+  function openSearchConfirm() {
+    const d = criteriaDetailsList();
+    const rows = d.rows.map(([k, v]) =>
+      `<div class="fj-confirm-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`
+    ).join("");
+    const body = `
+      <p class="fj-modal-lead">${tx("Review your search criteria. Searching starts only after you confirm.", "検索条件を確認してください。確定するまで検索は始まりません。")}</p>
+      <div class="fj-confirm-grid">${rows}</div>
+      <p class="fj-modal-note">${tx("Previous in-flight search (if any) will be cancelled when you confirm.", "確定すると、実行中の前回検索はキャンセルされます。")}</p>`;
+    openAppModal({
+      title: tx("Confirm search", "検索の確認"),
+      bodyHtml: body,
+      primaryLabel: "✅ " + tx("Confirm & Search", "確定して検索"),
+      primaryId: "btnConfirmSearch",
+      secondaryLabel: "❌ " + tx("Cancel", "キャンセル"),
+      secondaryId: "btnCancelSearch"
+    });
+    document.getElementById("btnCancelSearch")?.addEventListener("click", closeAppModal);
+    document.getElementById("btnConfirmSearch")?.addEventListener("click", async () => {
+      closeAppModal();
+      await runConfirmedSearch();
+    });
+  }
+
+  /** Public entry: every user-triggered search goes through confirmation first. */
+  function requestSearch() {
+    if (SEARCH_IN_FLIGHT) {
+      say(tx("A search is already running. Confirm again to cancel it and start a new one.", "検索実行中です。再度確定するとキャンセルして新規検索します。"), 3);
+    }
+    openSearchConfirm();
+  }
+
+  function openClearConfirm() {
+    const body = `
+      <p class="fj-modal-lead">${tx("Are you sure you want to clear your current search filters?", "現在の検索条件をクリアしますか？")}</p>
+      <ul class="fj-modal-list">
+        <li>${tx("Clears: job levels, locations, categories, employment preferences", "クリア対象: 求人レベル・勤務地・カテゴリ・雇用条件")}</li>
+        <li>${tx("Keeps: resume, master profile, saved jobs, tracker, application notes", "保持: 履歴書・プロフィール・保存求人・トラッカー・応募文")}</li>
+      </ul>`;
+    openAppModal({
+      title: tx("Clear filters?", "条件をクリアしますか？"),
+      bodyHtml: body,
+      primaryLabel: "🗑️ " + tx("Clear Filters", "条件をクリア"),
+      primaryId: "btnConfirmClear",
+      secondaryLabel: tx("Cancel", "キャンセル"),
+      secondaryId: "btnCancelClear",
+      danger: true
+    });
+    document.getElementById("btnCancelClear")?.addEventListener("click", closeAppModal);
+    document.getElementById("btnConfirmClear")?.addEventListener("click", () => {
+      closeAppModal();
+      applyClearFilters();
+    });
+  }
+
+  function applyClearFilters() {
+    STATE.preferences = {
+      fullTime: false, partTime: false, contract: false, temporary: false,
+      freelance: false, remote: false, hybrid: false, onsite: false,
+      executive: false, management: false, entryLevel: false, any: true
+    };
+    STATE.jobLevels = ["low", "medium"];
+    STATE.locationFilters = [];
+    STATE.categories = [];
+    STATE.executiveMode = false;
+    STATE.jobs = [];
+    STATE.lastSearchSignature = "";
+    STATE.sourceHealth = {};
+    // Do NOT touch resume, profile, bookmarks, tracker, applicationNote
+    persist();
+    say(tx("Filters cleared — personal data kept", "条件をクリアしました — 個人データは保持"));
+    STATE.view = "preferences";
+    persist();
+    render();
+  }
+
+  async function runConfirmedSearch() {
+    // Cancel any previous in-flight search
+    if (SEARCH_ABORT) {
+      try { SEARCH_ABORT.abort(); } catch (_) {}
+    }
+    SEARCH_ABORT = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    SEARCH_IN_FLIGHT = true;
+    try {
+      await fetchRealOpportunities(SEARCH_ABORT ? SEARCH_ABORT.signal : null);
+    } finally {
+      SEARCH_IN_FLIGHT = false;
+    }
+    if (STATE.view !== "jobs") {
+      STATE.view = "jobs";
+      persist();
+    }
+    render();
+  }
+
+  async function fetchRealOpportunities(signal) {
+    const mySeq = ++SEARCH_SEQ; // V28/V29: newer searches win
     say(tx("Searching real opportunities…", "実際の求人を検索中…"), 4);
     syncExecutiveModeFromLevels();
     const keywords = buildSearchKeywords();
     const token = STATE.settings?.apifyToken || L("fj_apify_token", "") || "";
     const sig = searchSignature();
     const health = {};
+    const aborted = () => signal && signal.aborted;
+    if (aborted()) return STATE.jobs;
+
     const [ats, remote, htmlPack] = await Promise.all([
       fetchAtsFeeds().then(jobs => {
         health.GreenhouseLeverAshby = { count: jobs.length, status: jobs.length ? "ok" : "empty" };
@@ -1441,6 +1611,7 @@ Rafat Kotaki`;
       }),
       Promise.resolve({ jobs: [], health: { ExternalBoards: { count: 0, status: "external_search_only" } } })
     ]);
+    if (aborted() || mySeq !== SEARCH_SEQ) return STATE.jobs;
     Object.assign(health, htmlPack.health || {});
 
     let all = [...ats, ...remote, ...(htmlPack.jobs || [])];
@@ -1505,7 +1676,7 @@ Rafat Kotaki`;
     filtered = dedupeJobs(filtered);
     filtered.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
 
-    if (mySeq !== SEARCH_SEQ) return STATE.jobs; // superseded by a newer search
+    if ((signal && signal.aborted) || mySeq !== SEARCH_SEQ) return STATE.jobs; // aborted or superseded
     STATE.lastSearchSignature = sig;
     STATE.jobs = filtered.slice(0, 200);
     STATE.sourceHealth = health;
@@ -1838,9 +2009,9 @@ Rafat Kotaki`;
         <p style="font-size:12px;color:var(--mu);margin:0 0 8px">${tx("Token is stored only on this device (localStorage). Never put production secrets in GitHub. Leave empty to use free public feeds + Deep Search links.", "トークンはこの端末の localStorage のみ。本番の秘密情報を GitHub に置かないでください。空欄でも公開フィードと Deep Search は使えます。")}</p>
         <input type="password" id="apifyTokenInput" autocomplete="off" placeholder="Apify token (optional)" value="${esc((STATE.settings && STATE.settings.apifyToken) || "")}" style="width:100%;min-height:48px;border-radius:12px;padding:12px;background:var(--input);border:1px solid var(--bd);color:var(--tx);box-sizing:border-box">
       </div>
-      <button type="button" class="btn primary" id="btnSavePrefsResearch" style="width:100%;min-height:52px;margin-top:12px">${tx("Save & Re-search Now", "保存して今すぐ再検索")}</button>
-      <button type="button" class="btn secondary" id="btnSavePrefs" style="width:100%;min-height:48px;margin-top:8px">${tx("Save preferences only", "希望条件のみ保存")}</button>
-      <button type="button" class="btn secondary" id="btnPrefsToJobs" style="width:100%;margin-top:8px">${tx("Go to Jobs", "求人へ")}</button>
+      <button type="button" class="btn primary" id="btnSavePrefs" style="width:100%;min-height:52px;margin-top:12px">${tx("Save Changes", "変更を保存")}</button>
+      <button type="button" class="btn secondary" id="btnReviewAndSearch" style="width:100%;min-height:48px;margin-top:8px">${tx("Review & Search", "確認して検索")}</button>
+      <button type="button" class="btn secondary" id="btnPrefsCancel" style="width:100%;margin-top:8px">${tx("Cancel", "キャンセル")}</button>
     </div>`;
   }
 
@@ -2558,12 +2729,11 @@ Rafat Kotaki`;
       render();
     });
 
-    document.getElementById("btnFindFromCats")?.addEventListener("click", async () => {
+    document.getElementById("btnFindFromCats")?.addEventListener("click", () => {
       STATE.view = "jobs";
       persist();
       render();
-      await fetchRealOpportunities();
-      render();
+      requestSearch();
     });
 
     document.getElementById("btnSaveProfile")?.addEventListener("click", () => {
@@ -2584,24 +2754,17 @@ Rafat Kotaki`;
       render();
     });
 
-    document.getElementById("btnFindJobsHome")?.addEventListener("click", async () => {
+    document.getElementById("btnFindJobsHome")?.addEventListener("click", () => {
       STATE.view = "jobs";
       persist();
       render();
-      await fetchRealOpportunities();
-      render();
+      requestSearch();
     });
-    document.getElementById("btnFindJobsEmpty")?.addEventListener("click", async () => {
-      await fetchRealOpportunities();
-      render();
-    });
-    const _doRefreshJobs = async () => { await fetchRealOpportunities(); render(); };
+    document.getElementById("btnFindJobsEmpty")?.addEventListener("click", () => requestSearch());
+    const _doRefreshJobs = () => requestSearch();
     document.getElementById("btnRefreshJobs")?.addEventListener("click", _doRefreshJobs);
     document.getElementById("btnRefreshJobsIcon")?.addEventListener("click", _doRefreshJobs);
-    document.getElementById("btnFindJobsRefresh")?.addEventListener("click", async () => {
-      await fetchRealOpportunities();
-      render();
-    });
+    document.getElementById("btnFindJobsRefresh")?.addEventListener("click", () => requestSearch());
     document.getElementById("btnOpenWebsitesHome")?.addEventListener("click", () => {
       navigate("websites");
     });
@@ -2662,33 +2825,23 @@ Rafat Kotaki`;
 
     document.getElementById("btnSavePrefs")?.addEventListener("click", () => {
       savePrefsFromForm();
-      say(tx("Preferences saved — tap Re-search on Jobs", "希望条件を保存 — 求人タブで再検索"), 3);
+      say(tx("Preferences saved — search not started", "希望条件を保存しました — 検索は開始していません"), 3);
       navigate("jobs");
     });
-    document.getElementById("btnSavePrefsResearch")?.addEventListener("click", async () => {
+    document.getElementById("btnReviewAndSearch")?.addEventListener("click", () => {
       savePrefsFromForm();
-      say(tx("Saved — searching…", "保存しました — 検索中…"), 2);
       navigate("jobs");
-      await fetchRealOpportunities();
-      render();
+      // Opens confirmation — does NOT fetch until user confirms
+      requestSearch();
     });
-    document.getElementById("btnPrefsToJobs")?.addEventListener("click", () => navigate("jobs"));
+    document.getElementById("btnPrefsCancel")?.addEventListener("click", () => {
+      navigate("jobs");
+    });
     document.getElementById("btnPrefsHomeQuick")?.addEventListener("click", () => navigate("preferences"));
-    document.getElementById("btnClearFilters")?.addEventListener("click", () => {
-      STATE.preferences = {
-        fullTime: false, partTime: false, contract: false, temporary: false,
-        freelance: false, remote: false, hybrid: false, onsite: false,
-        executive: false, management: false, entryLevel: false, any: true
-      };
-      STATE.jobLevels = ["low", "medium"];
-      STATE.locationFilters = [];
-      STATE.categories = [];
-      STATE.executiveMode = false;
-      STATE.jobs = [];
-      STATE.lastSearchSignature = "";
-      persist();
-      say(tx("Filters cleared", "条件をクリアしました"));
-      render();
+    document.getElementById("btnClearFilters")?.addEventListener("click", () => openClearConfirm());
+    document.getElementById("btnWidenFilters")?.addEventListener("click", () => {
+      widenFiltersSoft();
+      // Do not auto-search — user must confirm via Re-search
     });
     document.getElementById("btnCopyProfile")?.addEventListener("click", async () => {
       const p = STATE.profile || {};
@@ -2704,18 +2857,16 @@ Rafat Kotaki`;
     });
     document.getElementById("btnSourcesHome")?.addEventListener("click", () => navigate("sources"));
     document.getElementById("btnSourcesBack")?.addEventListener("click", () => goBack());
-    document.getElementById("btnSourcesToJobs")?.addEventListener("click", async () => {
+    document.getElementById("btnSourcesToJobs")?.addEventListener("click", () => {
       navigate("jobs");
-      await fetchRealOpportunities();
-      render();
+      requestSearch();
     });
     document.getElementById("btnPortalHome")?.addEventListener("click", () => navigate("portals"));
     document.getElementById("btnJapanDeepSearch")?.addEventListener("click", () => openJapanDeepSearch());
     document.getElementById("btnJapanDeepSearchJobs")?.addEventListener("click", () => openJapanDeepSearch());
-    document.getElementById("btnPortalToJobs")?.addEventListener("click", async () => {
+    document.getElementById("btnPortalToJobs")?.addEventListener("click", () => {
       navigate("jobs");
-      await fetchRealOpportunities();
-      render();
+      requestSearch();
     });
     document.querySelectorAll("[data-discovery]").forEach(el => {
       el.addEventListener("click", () => {
@@ -2944,7 +3095,7 @@ Rafat Kotaki`;
 
   // ─── Init ──────────────────────────────────────────────────────────
   function init() {
-    // v28.3: expose real header + workflow height so sticky filter bar never overlaps content
+    // v29 phase1: expose real header + workflow height so sticky filter bar never overlaps content
     const _hdr = () => {
       const h = document.querySelector("header");
       const w = document.querySelector(".workflow-steps");

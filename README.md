@@ -1,3 +1,7 @@
-# FindJob Now PWA v28.3.0
+# FindJob Now PWA v29.0.0-phase1
 
-Deploy all root files to GitHub Pages. SW cache: `fj-v28.3.0`. See CHANGELOG.md.
+Phase 1 of V29: unified search confirmation, safe Clear/Edit, abortable search.
+
+Deploy all root files to GitHub Pages. SW cache: `fj-v29.0.0-phase1`.
+
+See CHANGELOG.md and PHASE1-REPORT.md.
