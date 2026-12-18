@@ -1,22 +1,16 @@
-# FindJob Now v29.0.0-phase5
+# FindJob Now v30.0.0-phase1
 
-## v29.0.0-phase5
-- **Critical fix:** Resume analysis crashed with `Can't find variable: generateRecommendedJobTitles` — restored `LEVEL_PATTERNS`, `classifyJobLevel`, `selectedJobLevels`, `generateRecommendedJobTitles`.
-- **Phase 5 no-resume wizard (6 steps):**
-  1. Job category (mandatory, multi-select)
-  2. Location (Tokyo wards + major cities + Remote + Anywhere Japan)
-  3. Employment type
-  4. Experience level
-  5. Language requirement (no assumed Japanese level)
-  6. Confirmation → Review & Search (opens Phase 1 confirm modal; no auto-fetch)
-- User selections drive filters; no injected travel/executive keywords for restaurant searches.
-- Restaurant preferred-role titles added for low/medium levels.
+## v30.0.0-phase1 (Search restructuring)
+- Landing: **Find Easy Jobs** and **Search by My Experience** (both work with/without resume).
+- Unified guided search (8 steps): difficulty, expanded categories, location, employment, hours, language, experience & application preference, review.
+- Difficulty selection overrides resume-inferred seniority for filters.
+- Expanded occupation categories mapped to strict Phase-2 occupation classifier (software still excluded unless Technology selected).
+- Final step uses Confirm & Search → existing confirmation modal before network fetch.
+- Re-search / Edit / Clear confirmation behavior preserved.
 
-## v29.0.0-phase4
-- Structured resume analysis, field status, edit preservation.
-
-## v29.0.0-phase3
-- Japan external discovery panel.
-
-## v29.0.0-phase2 / phase1
-- Occupation matching; search confirmation.
+## Not in this phase (later V30 phases)
+- New Japan APIs / backend
+- Employer ownership / agency classification
+- Smart Apply redesign
+- Duplicate company grouping
+- New match labels / Practical Opportunities ranking

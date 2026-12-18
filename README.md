@@ -1,6 +1,10 @@
-# FindJob Now PWA v29.0.0-phase5
+# FindJob Now PWA v30.0.0-phase1
 
-Bugfix: restored generateRecommendedJobTitles / classifyJobLevel (resume upload crash).
-Phase 5: no-resume 6-step wizard (category → location → employment → level → language → confirm → search confirmation).
+V30 Phase 1 — Search restructuring:
+- Entry modes: Find Easy Jobs / Search by My Experience
+- Guided 8-step search (difficulty → categories → location → employment → hours → language → experience/application → review)
+- Expanded practical categories (restaurant, hotel, retail, warehouse, office, tourism, other)
+- Confirm & Search preserved (no auto-fetch)
+- Resume analysis crash fix retained from v29.5
 
-SW: `fj-v29.0.0-phase5`
+SW: `fj-v30.0.0-phase1`

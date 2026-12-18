@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V29.0.0-phase5 — Structured resume analysis + Japan discovery + occupation matching
+ * FindJob Now V30.0.0-phase1 — V30 Phase1 guided search · easy/experience modes · expanded filters
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "29.0.0-phase5";
+  const APP_VERSION = "30.0.0-phase1";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -49,8 +49,17 @@ Rafat Kotaki`;
         executive: false, management: false, entryLevel: false, any: true
       },
       jobLevels: ["low", "medium"], // V26: low | medium | high (multi-select)
-      languageRequirement: "", // Phase 5: no-resume language preference
+      languageRequirement: "", // language preference for search
       noResumeStep: 1,
+      searchEntryMode: null, // "easy" | "experience" — V30 guided search
+      guidedStep: 1,
+      difficulty: "any", // easy | basic | intermediate | management | executive | any
+      workingHours: [], // morning afternoon evening night flexible weekends weekdays
+      salaryMinHourly: 0,
+      salaryMinMonthly: 0,
+      experiencePreference: "any", // none | training | some | experienced | any
+      applicationPreference: "either", // direct | agency | either | simple | resume_required | no_resume
+      workAuthNote: "",
       categories: [],             // tourism, hotel, ...
       locationFilters: [],        // Tokyo, Yokohama, Osaka, ...
       executiveMode: false,       // only when High selected & user opts in
@@ -857,17 +866,19 @@ Rafat Kotaki`;
   // Map UI category values (from chips) to dict keys
   function normalizeCategoryKey(c) {
     const s = String(c || "").toLowerCase().trim();
-    if (/restaurant|飲食/.test(s)) return "restaurant";
-    if (/hotel|宿泊/.test(s)) return "hotel";
-    if (/tourism|観光/.test(s)) return "tourism";
+    if (/restaurant|kitchen|hall-staff|dishwasher|cafe|food-prep|飲食|ホール|キッチン/.test(s)) return "restaurant";
+    if (/hotel|housekeeping|room-attendant|guest-services|hotel-reception|hotel-reservations|宿泊|フロント|客室/.test(s)) return "hotel";
+    if (/tourism|tour|観光|ツアー/.test(s)) return "tourism";
     if (/travel|旅行/.test(s)) return "travel";
-    if (/retail|販売/.test(s)) return "retail";
-    if (/customer/.test(s)) return "customer service";
-    if (/warehouse|logistics|倉庫/.test(s)) return "warehouse";
+    if (/retail|store-staff|cashier|supermarket|convenience|sales-assistant|stock|販売|コンビニ|スーパー|レジ/.test(s)) return "retail";
+    if (/customer|call-center/.test(s)) return "customer service";
+    if (/warehouse|packing|sorting|picking|inventory|倉庫|ピッキング|梱包/.test(s)) return "warehouse";
     if (/delivery|配送/.test(s)) return "delivery";
-    if (/office|admin|事務/.test(s)) return "office administration";
-    if (/tech|software|it\b|開発/.test(s)) return "technology";
+    if (/office|data-entry|admin|reception|事務|受付|データ入力/.test(s)) return "office administration";
+    if (/tech|software|it\b|開発|technology/.test(s)) return "technology";
     if (/hospitality|ホスピタリティ/.test(s)) return "hospitality";
+    if (/cleaning|factory|general-support|清掃|工場/.test(s)) return "office administration";
+    if (/remote/.test(s)) return s;
     return s;
   }
 
@@ -2040,9 +2051,12 @@ Rafat Kotaki`;
     if (!work.length) work.push(tx("Any work arrangement", "働き方: 指定なし"));
     const modes = (STATE.discoveryModes || []).slice();
     const hasResume = !!(STATE.resumeHash || (STATE.profile && (STATE.profile.fullName || STATE.profile.email)));
-    const modeLabel = hasResume
-      ? tx("Resume-based + filters", "履歴書ベース + 条件")
-      : tx("Manual / no-resume search", "手動・履歴書なし検索");
+    const entry = STATE.searchEntryMode === "experience"
+      ? tx("Search by experience", "経験から検索")
+      : (STATE.searchEntryMode === "easy" ? tx("Find easy jobs", "簡単な仕事") : "");
+    const modeLabel = (entry ? entry + " · " : "") + (hasResume
+      ? tx("Resume available", "履歴書あり")
+      : tx("No resume", "履歴書なし"));
     const sources = [
       "Remotive + Jobicy",
       "Greenhouse / Lever / Ashby",
@@ -2053,6 +2067,7 @@ Rafat Kotaki`;
       levels, locs, cats, emp, work, modes, modeLabel, sources,
       rows: [
         [tx("Search mode", "検索モード"), modeLabel],
+        [tx("Difficulty", "難易度"), STATE.difficulty || "any"],
         [tx("Job levels", "求人レベル"), levels.length ? levels.join(", ") : tx("All", "すべて")],
         [tx("Categories", "職種カテゴリ"), cats.length ? cats.join(", ") : tx("None selected", "未選択")],
         [tx("Locations", "勤務地"), locs.length ? locs.join(", ") : tx("None selected", "未選択")],
@@ -2708,15 +2723,16 @@ Rafat Kotaki`;
     return `<div class="screen-enter landing-hero">
       <h1>FindJob <span style="color:var(--ac)">Now</span></h1>
       <p class="sub">${tx(
-        "Real jobs. Matched to you. Apply faster. Everything stays on this device.",
-        "実際の求人。あなたにマッチ。応募を速く。すべてこの端末に保存。"
+        "Find real jobs in Japan you can actually apply for. Private — everything stays on this device.",
+        "本当に応募できる日本の求人を。プライベート — すべてこの端末に保存。"
       )}</p>
       <div class="landing-actions">
-        <button type="button" class="btn primary pulse" id="btnUploadResume">📄 ${tx("Upload Resume", "履歴書をアップロード")}</button>
-        <button type="button" class="btn secondary" id="btnNoResume">${tx("Continue Without Resume", "履歴書なしで続ける")}</button>
+        <button type="button" class="btn primary pulse" id="btnSearchEasy">✨ ${tx("Find Easy Jobs", "簡単な仕事を探す")}</button>
+        <button type="button" class="btn secondary" id="btnSearchExperience">📋 ${tx("Search by My Experience", "経験・経歴から探す")}</button>
+        <button type="button" class="btn ghost" id="btnUploadResume">📄 ${tx("Upload Resume first", "先に履歴書をアップロード")}</button>
         <button type="button" class="btn ghost" id="btnLoadProfile">${tx("Load Saved Profile", "保存済みプロフィールを読込")}</button>
       </div>
-      <p style="margin-top:28px;font-size:12px;color:var(--mu)">${tx("Free · Private · No signup · PWA", "無料 · プライベート · 登録不要 · PWA")}</p>
+      <p style="margin-top:20px;font-size:12px;color:var(--mu)">${tx("Both search modes work with or without a resume. You always confirm before searching.", "どちらの検索も履歴書あり・なしで利用可。検索前に必ず確認します。")}</p>
       <input type="file" id="resumeInput" accept=".pdf,.docx,.doc,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="hidden">
       <input type="file" id="packageInput" accept=".fjn,.json,.zip,application/json,application/zip" class="hidden">
     </div>`;
@@ -2815,156 +2831,267 @@ Rafat Kotaki`;
   }
 
   function renderNoResumeGoals() {
-    // Phase 5: step 1 is now categories-first via unified wizard
-    return renderNoResumeWizard();
+    return renderGuidedSearch();
   }
 
   function renderNoResumeCategories() {
-    return renderNoResumeWizard();
+    return renderGuidedSearch();
   }
 
   function renderNoResumeWizard() {
-    const step = Math.min(6, Math.max(1, STATE.noResumeStep || 1));
-    const cats = [
-      ["restaurant", "Restaurant", "飲食・レストラン"],
-      ["hotel", "Hotel", "ホテル"],
-      ["tourism", "Tourism", "観光"],
-      ["travel", "Travel", "旅行"],
-      ["hospitality", "Hospitality", "ホスピタリティ"],
-      ["retail", "Retail", "販売"],
-      ["customer-service", "Customer Service", "カスタマーサービス"],
-      ["warehouse", "Warehouse", "倉庫"],
-      ["delivery", "Delivery", "配送"],
-      ["office", "Office Administration", "事務"],
-      ["technology", "Technology", "テクノロジー"]
-    ];
-    const locs = ["Tokyo", "Nerima", "Shinjuku", "Shibuya", "Ikebukuro", "Yokohama", "Osaka", "Kyoto", "Nagoya", "Fukuoka", "Anywhere Japan", "Remote"];
-    const emp = [
-      ["fullTime", "Full-time", "正社員"],
-      ["partTime", "Part-time", "パート"],
-      ["contract", "Contract", "契約"],
-      ["temporary", "Temporary", "派遣・臨時"],
-      ["freelance", "Freelance", "フリーランス"],
-      ["any", "Any", "指定なし"]
-    ];
-    const levels = [
-      ["entry", "No experience / Entry", "未経験・初級", ["low"]],
-      ["medium", "Medium", "中級", ["medium"]],
-      ["management", "Management", "管理職", ["medium", "high"]],
-      ["executive", "Executive", "幹部", ["high"]],
-      ["any", "Any level", "レベル指定なし", ["low", "medium", "high"]]
-    ];
-    const langs = [
-      ["none", "Japanese not required", "日本語不要"],
-      ["basic", "Basic Japanese", "簡単な日本語"],
-      ["N5", "JLPT N5", "JLPT N5"],
-      ["N4", "JLPT N4", "JLPT N4"],
-      ["N3", "JLPT N3", "JLPT N3"],
-      ["N2", "JLPT N2", "JLPT N2"],
-      ["N1", "JLPT N1", "JLPT N1"],
-      ["english", "English-speaking positions", "英語職"],
-      ["any", "Any language requirement", "言語指定なし"]
+    return renderGuidedSearch();
+  }
+
+  /** V30 Phase 1: unified guided search (easy + experience share the same wizard). */
+  function renderGuidedSearch() {
+    const totalSteps = 8;
+    const step = Math.min(totalSteps, Math.max(1, STATE.guidedStep || STATE.noResumeStep || 1));
+    STATE.guidedStep = step;
+    const mode = STATE.searchEntryMode || "easy";
+    const modeLabel = mode === "experience"
+      ? tx("Search by experience", "経験から検索")
+      : tx("Find easy jobs", "簡単な仕事");
+
+    // Expanded categories (V30)
+    const catGroups = [
+      { title: tx("Restaurants & Cafes", "飲食・カフェ"), items: [
+        ["restaurant-staff", "Restaurant Staff", "レストランスタッフ"],
+        ["kitchen-assistant", "Kitchen Assistant", "キッチン補助"],
+        ["hall-staff", "Hall Staff", "ホールスタッフ"],
+        ["dishwasher", "Dishwasher", "洗い場"],
+        ["cafe-staff", "Cafe Staff", "カフェスタッフ"],
+        ["food-prep", "Food Preparation", "調理補助"],
+        ["restaurant-supervisor", "Restaurant Supervisor", "店舗リーダー"]
+      ]},
+      { title: tx("Hotels & Hospitality", "ホテル・宿泊"), items: [
+        ["hotel-reception", "Hotel Reception", "フロント"],
+        ["housekeeping", "Housekeeping", "客室清掃"],
+        ["room-attendant", "Room Attendant", "ルームアテンダント"],
+        ["guest-services", "Guest Services", "ゲストサービス"],
+        ["hotel-reservations", "Reservations", "予約"],
+        ["hotel-supervisor", "Hotel Supervisor", "ホテル管理"]
+      ]},
+      { title: tx("Retail", "販売"), items: [
+        ["store-staff", "Store Staff", "店舗スタッフ"],
+        ["cashier", "Cashier", "レジ"],
+        ["supermarket", "Supermarket", "スーパー"],
+        ["convenience-store", "Convenience Store", "コンビニ"],
+        ["sales-assistant", "Sales Assistant", "販売補助"],
+        ["stock", "Stock Replenishment", "品出し"]
+      ]},
+      { title: tx("Warehouse & Logistics", "倉庫・物流"), items: [
+        ["packing", "Packing", "梱包"],
+        ["sorting", "Sorting", "仕分け"],
+        ["picking", "Picking", "ピッキング"],
+        ["warehouse-assistant", "Warehouse Assistant", "倉庫補助"],
+        ["delivery-support", "Delivery Support", "配送補助"]
+      ]},
+      { title: tx("Office", "事務"), items: [
+        ["data-entry", "Data Entry", "データ入力"],
+        ["office-assistant", "Office Assistant", "事務補助"],
+        ["reception", "Reception", "受付"],
+        ["admin-support", "Administrative Support", "総務補助"]
+      ]},
+      { title: tx("Tourism & Travel", "観光・旅行"), items: [
+        ["travel-assistant", "Travel Assistant", "旅行アシスタント"],
+        ["tour-support", "Tour Support", "ツアーサポート"],
+        ["tourism-ops", "Tourism Operations", "観光オペレーション"],
+        ["travel-consultant", "Travel Consultant", "旅行コンサルタント"]
+      ]},
+      { title: tx("Other", "その他"), items: [
+        ["cleaning", "Cleaning", "清掃"],
+        ["customer-service", "Customer Service", "カスタマーサービス"],
+        ["call-center", "Call Center", "コールセンター"],
+        ["factory-assistant", "Factory Assistant", "工場補助"],
+        ["general-support", "General Support", "一般サポート"],
+        ["remote-work", "Remote Work", "リモート"],
+        ["technology", "Technology / IT", "テクノロジー"]
+      ]}
     ];
 
+    const locs = ["Tokyo", "Nerima", "Ikebukuro", "Shinjuku", "Shibuya", "Toshima", "Nakano", "Itabashi", "Saitama", "Yokohama", "Osaka", "Anywhere Japan", "Remote"];
     const chip = (on, label) => `${on ? "✅" : "⬜"} ${label}`;
-    const stepsLabel = tx(`Step ${step} of 6`, `ステップ ${step} / 6`);
 
     let body = "";
     if (step === 1) {
+      // Difficulty
+      const diffs = [
+        ["easy", "Easy entry / No experience required", "未経験歓迎・簡単"],
+        ["basic", "Basic experience", "基礎経験"],
+        ["intermediate", "Intermediate", "中級"],
+        ["management", "Management", "管理職"],
+        ["executive", "Executive", "幹部"],
+        ["any", "Any level", "レベル指定なし"]
+      ];
+      if (mode === "easy") {
+        // Pre-select easy if not set
+        if (!STATE.difficulty || STATE.difficulty === "any") STATE.difficulty = "easy";
+      }
       body = `
-        <h2 style="margin:0 0 4px">${tx("Job category", "職種カテゴリ")}</h2>
-        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("Select at least one. This is mandatory for relevant results.", "1つ以上選択（必須）。関連する求人だけを表示します。")}</p>
+        <h2 style="margin:0 0 4px">${tx("Job difficulty", "仕事の難易度")}</h2>
+        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx(
+          "Your choice overrides any seniority inferred from a resume. We do not assume experienced people only want senior roles.",
+          "選択は履歴書から推定した職位より優先されます。経験者でも簡単な仕事を選べます。"
+        )}</p>
         <div class="chk-grid">
-          ${cats.map(([v, en, jp]) => {
-            const on = (STATE.categories || []).includes(v);
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-cat="${v}">${chip(on, tx(en, jp))}</button>`;
+          ${diffs.map(([id, en, jp]) => {
+            const on = (STATE.difficulty || "any") === id;
+            return `<button type="button" class="chip ${on ? "active" : ""}" data-gs-diff="${id}">${chip(on, tx(en, jp))}</button>`;
           }).join("")}
         </div>`;
     } else if (step === 2) {
       body = `
-        <h2 style="margin:0 0 4px">${tx("Preferred location", "希望勤務地")}</h2>
-        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("Select one or more.", "1つ以上選択")}</p>
+        <h2 style="margin:0 0 4px">${tx("Job categories", "職種カテゴリ")}</h2>
+        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("Select one or more. Software jobs only appear if Technology is selected.", "1つ以上選択。テクノロジーを選ばない限りソフト職は出ません。")}</p>
+        ${catGroups.map(g => `
+          <div style="margin-bottom:14px">
+            <div style="font-size:12px;font-weight:800;color:var(--ac);margin-bottom:6px">${g.title}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              ${g.items.map(([v, en, jp]) => {
+                const on = (STATE.categories || []).includes(v);
+                return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-cat="${v}">${chip(on, tx(en, jp))}</button>`;
+              }).join("")}
+            </div>
+          </div>`).join("")}`;
+    } else if (step === 3) {
+      body = `
+        <h2 style="margin:0 0 4px">${tx("Location", "勤務地")}</h2>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           ${locs.map(l => {
             const on = (STATE.locationFilters || []).includes(l);
             return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-loc="${esc(l)}">${chip(on, l)}</button>`;
           }).join("")}
         </div>`;
-    } else if (step === 3) {
+    } else if (step === 4) {
       const pref = STATE.preferences || {};
+      const emp = [
+        ["fullTime", "Full-time / Permanent", "正社員"],
+        ["partTime", "Part-time", "パート"],
+        ["hourly", "Hourly", "時給"],
+        ["contract", "Contract", "契約"],
+        ["temporary", "Temporary / Dispatch", "派遣・臨時"],
+        ["any", "Any", "指定なし"]
+      ];
       body = `
         <h2 style="margin:0 0 4px">${tx("Employment type", "雇用形態")}</h2>
         <div class="chk-grid">
           ${emp.map(([k, en, jp]) => {
-            const on = k === "any" ? !!pref.any : !!pref[k];
+            const on = k === "any" ? !!pref.any : !!(pref[k] || (k === "hourly" && pref.partTime));
             return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-emp="${k}">${chip(on, tx(en, jp))}</button>`;
           }).join("")}
         </div>`;
-    } else if (step === 4) {
-      const cur = STATE.jobLevels || [];
-      body = `
-        <h2 style="margin:0 0 4px">${tx("Experience level", "経験レベル")}</h2>
-        <div class="chk-grid">
-          ${levels.map(([id, en, jp, lv]) => {
-            const on = id === "any" ? (cur.includes("low") && cur.includes("medium") && cur.includes("high"))
-              : id === "entry" ? (cur.includes("low") && !cur.includes("high"))
-              : id === "medium" ? (cur.includes("medium") && !cur.includes("high") && !cur.includes("low"))
-              : id === "management" ? (cur.includes("medium") && cur.includes("high"))
-              : id === "executive" ? (cur.includes("high") && !cur.includes("low"))
-              : false;
-            // simpler: match by data
-            return `<button type="button" class="chip" data-nr-level="${id}">${tx(en, jp)}</button>`;
-          }).join("")}
-        </div>
-        <p style="font-size:12px;color:var(--mu);margin-top:10px">${tx("Current levels: ", "現在のレベル: ")}${(STATE.jobLevels || []).join(", ") || "—"}</p>`;
     } else if (step === 5) {
+      const hours = [
+        ["morning", "Morning", "朝"],
+        ["afternoon", "Afternoon", "昼"],
+        ["evening", "Evening", "夕方"],
+        ["night", "Night", "夜"],
+        ["flexible", "Flexible", "柔軟"],
+        ["weekends", "Weekends", "週末"],
+        ["weekdays", "Weekdays", "平日"]
+      ];
+      const cur = STATE.workingHours || [];
       body = `
-        <h2 style="margin:0 0 4px">${tx("Language requirements", "言語条件")}</h2>
-        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("We do not assume your Japanese level.", "日本語レベルは仮定しません。")}</p>
+        <h2 style="margin:0 0 4px">${tx("Working hours (optional)", "勤務時間（任意）")}</h2>
+        <div class="chk-grid">
+          ${hours.map(([id, en, jp]) => {
+            const on = cur.includes(id);
+            return `<button type="button" class="chip ${on ? "active" : ""}" data-gs-hours="${id}">${chip(on, tx(en, jp))}</button>`;
+          }).join("")}
+        </div>`;
+    } else if (step === 6) {
+      const langs = [
+        ["none", "Japanese not required", "日本語不要"],
+        ["basic", "Basic Japanese", "簡単な日本語"],
+        ["N5", "JLPT N5", "JLPT N5"],
+        ["N4", "JLPT N4", "JLPT N4"],
+        ["N3", "JLPT N3", "JLPT N3"],
+        ["N2", "JLPT N2", "JLPT N2"],
+        ["N1", "JLPT N1", "JLPT N1"],
+        ["english", "English-speaking workplace", "英語職場"],
+        ["any", "Any / Not specified", "指定なし"]
+      ];
+      body = `
+        <h2 style="margin:0 0 4px">${tx("Japanese language level", "日本語レベル")}</h2>
+        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("We never assume ability from nationality or resume language.", "国籍や履歴書の言語から能力を仮定しません。")}</p>
         <div class="chk-grid">
           ${langs.map(([id, en, jp]) => {
-            const on = (STATE.languageRequirement || "") === id;
+            const on = (STATE.languageRequirement || "any") === id;
             return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-lang="${id}">${chip(on, tx(en, jp))}</button>`;
           }).join("")}
         </div>`;
+    } else if (step === 7) {
+      const exps = [
+        ["none", "No experience required", "未経験可"],
+        ["training", "Training provided", "研修あり"],
+        ["some", "Some experience", "多少の経験"],
+        ["experienced", "Experienced", "経験者"],
+        ["any", "Any", "指定なし"]
+      ];
+      const apps = [
+        ["direct", "Direct employer only", "直接雇用のみ"],
+        ["agency", "Agencies accepted", "人材紹介OK"],
+        ["either", "Either", "どちらでも"],
+        ["simple", "Simple application preferred", "簡単な応募を優先"],
+        ["no_resume", "No resume required (where advertised)", "履歴書不要（掲載がある場合）"]
+      ];
+      body = `
+        <h2 style="margin:0 0 4px">${tx("Experience & application", "経験・応募方法")}</h2>
+        <p style="font-size:13px;font-weight:700;margin:8px 0 6px">${tx("Experience preference", "経験の希望")}</p>
+        <div class="chk-grid" style="margin-bottom:14px">
+          ${exps.map(([id, en, jp]) => {
+            const on = (STATE.experiencePreference || "any") === id;
+            return `<button type="button" class="chip ${on ? "active" : ""}" data-gs-exp="${id}">${chip(on, tx(en, jp))}</button>`;
+          }).join("")}
+        </div>
+        <p style="font-size:13px;font-weight:700;margin:8px 0 6px">${tx("Application preference", "応募の希望")}</p>
+        <div class="chk-grid">
+          ${apps.map(([id, en, jp]) => {
+            const on = (STATE.applicationPreference || "either") === id;
+            return `<button type="button" class="chip ${on ? "active" : ""}" data-gs-app="${id}">${chip(on, tx(en, jp))}</button>`;
+          }).join("")}
+        </div>`;
     } else {
+      // Review
       const pref = STATE.preferences || {};
       const empBits = [];
       if (pref.fullTime) empBits.push(tx("Full-time", "正社員"));
-      if (pref.partTime) empBits.push(tx("Part-time", "パート"));
+      if (pref.partTime || pref.hourly) empBits.push(tx("Part-time / Hourly", "パート・時給"));
       if (pref.contract) empBits.push(tx("Contract", "契約"));
       if (pref.temporary) empBits.push(tx("Temporary", "派遣"));
-      if (pref.freelance) empBits.push(tx("Freelance", "フリーランス"));
       if (pref.any || !empBits.length) empBits.push(tx("Any", "指定なし"));
       const rows = [
+        [tx("Mode", "モード"), modeLabel],
+        [tx("Difficulty", "難易度"), STATE.difficulty || "any"],
         [tx("Categories", "カテゴリ"), (STATE.categories || []).join(", ") || "—"],
         [tx("Locations", "勤務地"), (STATE.locationFilters || []).join(", ") || "—"],
         [tx("Employment", "雇用形態"), empBits.join(", ")],
-        [tx("Levels", "レベル"), (STATE.jobLevels || []).join(", ") || "—"],
-        [tx("Language", "言語"), STATE.languageRequirement || tx("Any", "指定なし")]
+        [tx("Hours", "時間"), (STATE.workingHours || []).join(", ") || tx("Any", "指定なし")],
+        [tx("Language", "言語"), STATE.languageRequirement || "any"],
+        [tx("Experience pref.", "経験希望"), STATE.experiencePreference || "any"],
+        [tx("Application pref.", "応募希望"), STATE.applicationPreference || "either"]
       ];
       body = `
-        <h2 style="margin:0 0 4px">${tx("Confirm your search", "検索条件の確認")}</h2>
-        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("Search starts only after you confirm on the next screen.", "次の画面で確定するまで検索は始まりません。")}</p>
+        <h2 style="margin:0 0 4px">${tx("Review search", "検索条件の確認")}</h2>
+        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("Edit below or confirm. Searching starts only after Confirm & Search on the next dialog.", "下で修正するか確定。次の確認ダイアログで「確定して検索」するまで検索は始まりません。")}</p>
         <div class="fj-confirm-grid">
           ${rows.map(([k,v]) => `<div class="fj-confirm-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")}
         </div>`;
     }
 
-    const canNext = step < 6
-      ? (step === 1 ? (STATE.categories || []).length > 0 : true)
-      : true;
+    const canNext = step === 2 ? (STATE.categories || []).length > 0 : true;
 
     return `<div class="screen-enter" style="padding:16px">
-      <div style="font-size:12px;color:var(--ac);font-weight:700;margin-bottom:8px">${stepsLabel} · ${tx("No resume", "履歴書なし")}</div>
+      <div style="font-size:12px;color:var(--ac);font-weight:700;margin-bottom:8px">${tx(`Step ${step} of ${totalSteps}`, `ステップ ${step} / ${totalSteps}`)} · ${modeLabel}</div>
       ${body}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:18px">
         <button type="button" class="btn secondary" id="btnNrBack" ${step <= 1 ? "disabled" : ""}>${tx("Back", "戻る")}</button>
-        ${step < 6
+        ${step < totalSteps
           ? `<button type="button" class="btn primary" id="btnNrNext" ${!canNext ? "disabled" : ""}>${tx("Next", "次へ")}</button>`
-          : `<button type="button" class="btn primary pulse" id="btnNrConfirmSearch">${tx("Review & Search", "確認して検索")}</button>`}
+          : `<button type="button" class="btn primary pulse" id="btnNrConfirmSearch">${tx("Confirm & Search", "確定して検索")}</button>`}
       </div>
-      ${step === 1 && !(STATE.categories || []).length ? `<p style="font-size:12px;color:var(--warn,#FACC15);margin-top:10px">${tx("Select at least one category to continue.", "続行するにはカテゴリを1つ以上選んでください。")}</p>` : ""}
+      ${step === totalSteps ? `<button type="button" class="btn secondary" id="btnGsEdit" style="width:100%;margin-top:8px">${tx("Edit categories", "カテゴリを編集")}</button>` : ""}
+      ${step === 2 && !(STATE.categories || []).length ? `<p style="font-size:12px;color:var(--warn,#FACC15);margin-top:10px">${tx("Select at least one category.", "カテゴリを1つ以上選んでください。")}</p>` : ""}
     </div>`;
   }
 
@@ -3426,14 +3553,25 @@ Rafat Kotaki`;
       if (!file) return;
       await handleResumeUpload(file);
     });
-    document.getElementById("btnNoResume")?.addEventListener("click", () => {
-      STATE.flow = "noresume";
+    function startGuidedSearch(mode) {
+      STATE.searchEntryMode = mode; // "easy" | "experience"
+      STATE.flow = mode === "experience" && (STATE.profile || STATE.resumeHash) ? "resume" : "noresume";
+      STATE.guidedStep = 1;
       STATE.noResumeStep = 1;
+      if (mode === "easy") {
+        STATE.difficulty = "easy";
+        STATE.jobLevels = ["low"];
+        STATE.experiencePreference = STATE.experiencePreference || "none";
+      }
       STATE.categories = STATE.categories || [];
       STATE.view = "goals";
       persist();
       render();
-    });
+    }
+    document.getElementById("btnSearchEasy")?.addEventListener("click", () => startGuidedSearch("easy"));
+    document.getElementById("btnSearchExperience")?.addEventListener("click", () => startGuidedSearch("experience"));
+    document.getElementById("btnNoResume")?.addEventListener("click", () => startGuidedSearch("easy"));
+    document.getElementById("btnFindJobsHome")?.addEventListener("click", () => startGuidedSearch(STATE.searchEntryMode || "easy"));
 
     // Phase 5 no-resume wizard controls
     document.querySelectorAll("[data-nr-cat]").forEach(el => {
@@ -3494,9 +3632,61 @@ Rafat Kotaki`;
         persist();
         render();
       });
+
+    document.querySelectorAll("[data-gs-diff]").forEach(el => {
+      el.addEventListener("click", () => {
+        const id = el.dataset.gsDiff;
+        STATE.difficulty = id;
+        const map = {
+          easy: ["low"],
+          basic: ["low"],
+          intermediate: ["medium"],
+          management: ["medium", "high"],
+          executive: ["high"],
+          any: ["low", "medium", "high"]
+        };
+        STATE.jobLevels = map[id] || ["low", "medium"];
+        STATE.executiveMode = id === "executive";
+        // Difficulty always overrides inferred resume seniority for search
+        persist();
+        render();
+      });
+    });
+    document.querySelectorAll("[data-gs-hours]").forEach(el => {
+      el.addEventListener("click", () => {
+        const id = el.dataset.gsHours;
+        STATE.workingHours = STATE.workingHours || [];
+        const i = STATE.workingHours.indexOf(id);
+        if (i >= 0) STATE.workingHours.splice(i, 1);
+        else STATE.workingHours.push(id);
+        persist();
+        render();
+      });
+    });
+    document.querySelectorAll("[data-gs-exp]").forEach(el => {
+      el.addEventListener("click", () => {
+        STATE.experiencePreference = el.dataset.gsExp || "any";
+        persist();
+        render();
+      });
+    });
+    document.querySelectorAll("[data-gs-app]").forEach(el => {
+      el.addEventListener("click", () => {
+        STATE.applicationPreference = el.dataset.gsApp || "either";
+        persist();
+        render();
+      });
+    });
+    document.getElementById("btnGsEdit")?.addEventListener("click", () => {
+      STATE.guidedStep = 2;
+      STATE.noResumeStep = 2;
+      persist();
+      render();
+    });
     });
     document.getElementById("btnNrBack")?.addEventListener("click", () => {
-      STATE.noResumeStep = Math.max(1, (STATE.noResumeStep || 1) - 1);
+      STATE.noResumeStep = Math.max(1, (STATE.noResumeStep || STATE.guidedStep || 1) - 1);
+      STATE.guidedStep = STATE.noResumeStep;
       persist();
       render();
     });
@@ -3506,7 +3696,8 @@ Rafat Kotaki`;
         say(tx("Select at least one category", "カテゴリを1つ以上選んでください"), 3);
         return;
       }
-      STATE.noResumeStep = Math.min(6, step + 1);
+      STATE.noResumeStep = Math.min(8, step + 1);
+      STATE.guidedStep = STATE.noResumeStep;
       persist();
       render();
     });
