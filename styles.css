@@ -1738,3 +1738,8 @@ a.jp-ext-link:active, button.jp-ext-link:active {
   color: var(--mu);
   line-height: 1.4;
 }
+
+.fld-status { font-size: 12px; margin-right: 4px; }
+.fld-status.ok { opacity: 1; }
+.fld-status.miss { opacity: 0.7; }
+.fld-status.unk { opacity: 0.9; }

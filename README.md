@@ -1,7 +1,6 @@
-# FindJob Now PWA v29.0.0-phase3
+# FindJob Now PWA v29.0.0-phase4
 
-Phase 1: search confirmation.
-Phase 2: strict occupation matching; full-page results.
-Phase 3: Japan-first external discovery (category-prefilled Indeed JP / 求人ボックス / Townwork / Baitoru / etc.). No fake jobs. No multi-tab spam.
+Phases 1–3: confirmation, occupation matching, Japan external discovery.
+Phase 4: structured resume analysis (full work history, education, certs, field status, preserve edits).
 
-SW: `fj-v29.0.0-phase3`
+SW: `fj-v29.0.0-phase4`

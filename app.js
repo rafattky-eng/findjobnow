@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V29.0.0-phase3 — Japan-first external discovery + occupation matching + confirmation
+ * FindJob Now V29.0.0-phase4 — Structured resume analysis + Japan discovery + occupation matching
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "29.0.0-phase3";
+  const APP_VERSION = "29.0.0-phase4";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -252,10 +252,36 @@ Rafat Kotaki`;
     for (let pageNo = 1; pageNo <= pdf.numPages; pageNo++) {
       const page = await pdf.getPage(pageNo);
       const content = await page.getTextContent();
-      pages.push(content.items.map(item => item.str || "").join(" "));
+      const items = (content.items || []).filter(it => (it.str || "").trim());
+      const yOf = it => (it.transform && it.transform[5]) || 0;
+      const xOf = it => (it.transform && it.transform[4]) || 0;
+      const sorted = items.slice().sort((a, b) => {
+        const dy = yOf(b) - yOf(a);
+        if (Math.abs(dy) > 2) return dy;
+        return xOf(a) - xOf(b);
+      });
+      const lines = [];
+      let curY = null, cur = [];
+      sorted.forEach(it => {
+        const y = yOf(it);
+        if (curY == null || Math.abs(y - curY) < 3.5) {
+          cur.push(it.str);
+          if (curY == null) curY = y;
+        } else {
+          if (cur.length) lines.push(cur.join(" ").replace(/\s+/g, " ").trim());
+          cur = [it.str];
+          curY = y;
+        }
+      });
+      if (cur.length) lines.push(cur.join(" ").replace(/\s+/g, " ").trim());
+      pages.push(lines.join("\n"));
     }
-    const text = pages.join("\n");
-    if (!text.trim()) throw new Error("No selectable PDF text found. This may be a scanned image PDF.");
+    const text = pages.join("\n\n");
+    if (!text.trim()) {
+      const err = new Error("No selectable PDF text found. This may be a scanned image PDF. Please upload a text PDF, DOCX, or TXT.");
+      err.code = "SCANNED_PDF";
+      throw err;
+    }
     return text;
   }
 
@@ -276,56 +302,100 @@ Rafat Kotaki`;
     throw new Error("Unsupported file type. Upload PDF, DOCX, or TXT.");
   }
 
-  // ─── AI-style resume analysis (local heuristics) ───────────────────
+  // ─── V29 Phase 4: structured resume analysis (local, no invented facts) ──
   function extractEmail(text) {
     const m = text.match(/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/);
     return m ? m[0] : "";
   }
   function extractPhone(text) {
-    const m = text.match(/(?:\+?\d{1,3}[\s\-]?)?(?:\(?\d{2,4}\)?[\s\-]?)?\d{3,4}[\s\-]?\d{3,4}/);
-    return m ? m[0].trim() : "";
+    const patterns = [
+      /(?:\+?\d{1,3}[\s\-]?)?(?:\(?\d{2,4}\)?[\s\-]?)?\d{3,4}[\s\-]?\d{3,4}[\s\-]?\d{0,4}/,
+      /0\d{1,4}[\-\s]?\d{1,4}[\-\s]?\d{3,4}/
+    ];
+    for (const re of patterns) {
+      const m = text.match(re);
+      if (m && m[0].replace(/\D/g, "").length >= 9) return m[0].trim();
+    }
+    return "";
   }
   function extractName(text) {
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    for (const l of lines.slice(0, 8)) {
-      if (l.length > 2 && l.length < 60 && !/@/.test(l) && !/\d{5,}/.test(l) && !/resume|curriculum|cv\b/i.test(l)) {
-        if (/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3}$/.test(l) || /^[A-Za-z\s\-']{3,40}$/.test(l)) return l;
-      }
+    for (const l of lines.slice(0, 12)) {
+      if (l.length < 3 || l.length > 60) continue;
+      if (/@/.test(l) || /\d{5,}/.test(l)) continue;
+      if (/resume|curriculum|cv\b|profile|objective|summary|experience|education|skills|contact/i.test(l)) continue;
+      if (/^[A-Z][a-zA-Z'\-]+(?:\s+[A-Z][a-zA-Z'\-]+){1,4}$/.test(l)) return l;
+      if (/^[A-Za-z][A-Za-z\s\-'.]{2,50}$/.test(l) && l.split(/\s+/).length <= 5) return l;
+      if (/^[\u3040-\u30ff\u4e00-\u9faf\u3400-\u4dbf\s]{2,20}$/.test(l)) return l;
     }
-    // Try "Name: xxx"
-    const m = text.match(/(?:full\s*)?name\s*[:：]\s*([A-Za-z\s\-']{3,50})/i);
+    const m = text.match(/(?:full\s*)?name\s*[:：]\s*([^\n]{3,50})/i);
     return m ? m[1].trim() : "";
   }
-  function detectLanguages(text) {
-    const langs = [];
-    const map = [
-      [/arabic|عربي|العربية/i, "Arabic"],
-      [/english/i, "English"],
-      [/japanese|日本語|nihongo/i, "Japanese"],
-      [/chinese|mandarin|中文/i, "Chinese"],
-      [/korean|한국어/i, "Korean"],
-      [/spanish|español/i, "Spanish"],
-      [/french|français/i, "French"],
-      [/german|deutsch/i, "German"]
-    ];
-    map.forEach(([re, name]) => { if (re.test(text)) langs.push(name); });
-    return langs.length ? langs : ["English"];
+  function extractAddress(text) {
+    const m = text.match(/(?:address|住所|location|所在地)\s*[:：]\s*([^\n]{5,120})/i);
+    if (m) return m[1].trim();
+    const jp = text.match(/〒?\s*\d{3}-?\d{4}[^\n]{0,80}/);
+    return jp ? jp[0].trim() : "";
   }
-  function extractSkills(text) {
+  function extractLinkedIn(text) {
+    const m = text.match(/https?:\/\/(?:www\.)?linkedin\.com\/in\/[a-zA-Z0-9\-_%]+\/?/i)
+      || text.match(/linkedin\.com\/in\/[a-zA-Z0-9\-_%]+/i);
+    return m ? (m[0].startsWith("http") ? m[0] : "https://" + m[0]) : "";
+  }
+  function extractWebsite(text) {
+    const m = text.match(/(?:website|portfolio|site)\s*[:：]\s*(https?:\/\/[^\s]+)/i);
+    if (m) return m[1].trim();
+    const urls = text.match(/https?:\/\/(?!linkedin\.com)[a-zA-Z0-9.\-]+\.[a-z]{2,}[^\s]*/gi) || [];
+    return urls[0] || "";
+  }
+
+  /** Languages only when explicitly mentioned — do NOT assume from resume language. */
+  function detectLanguagesStructured(text) {
+    const found = [];
+    const rules = [
+      { re: /arabic|عربي|العربية/i, name: "Arabic" },
+      { re: /english|英語|英文/i, name: "English" },
+      { re: /japanese|日本語|nihongo/i, name: "Japanese" },
+      { re: /chinese|mandarin|中文|中国語/i, name: "Chinese" },
+      { re: /korean|한국어|韓国語/i, name: "Korean" },
+      { re: /spanish|español|スペイン語/i, name: "Spanish" },
+      { re: /french|français|フランス語/i, name: "French" },
+      { re: /german|deutsch|ドイツ語/i, name: "German" },
+      { re: /portuguese|ポルトガル語/i, name: "Portuguese" },
+      { re: /russian|ロシア語/i, name: "Russian" }
+    ];
+    rules.forEach(({ re, name }) => { if (re.test(text)) found.push(name); });
+    const jlpt = [];
+    ["N1", "N2", "N3", "N4", "N5"].forEach(n => {
+      if (new RegExp("JLPT\\s*" + n + "|日本語能力試験\\s*" + n, "i").test(text)) jlpt.push("JLPT " + n);
+    });
+    return { languages: found, jlpt };
+  }
+
+  function extractSkillsStructured(text) {
     const skills = new Set();
     const keywords = [
       "management", "leadership", "sales", "marketing", "customer service", "hospitality",
       "tourism", "travel", "hotel", "restaurant", "retail", "logistics", "warehouse",
       "excel", "powerpoint", "word", "crm", "sap", "project management", "negotiation",
       "communication", "teamwork", "budget", "operations", "hr", "recruitment",
-      "javascript", "python", "sql", "analysis", "planning", "strategy", "training"
+      "javascript", "python", "sql", "analysis", "planning", "strategy", "training",
+      "accounting", "inventory", "pos", "kitchen", "front desk", "concierge",
+      "tour guide", "reservation", "ms office", "google workspace"
     ];
     const lower = text.toLowerCase();
-    keywords.forEach(k => { if (lower.includes(k)) skills.add(k.replace(/\b\w/g, c => c.toUpperCase())); });
-    return Array.from(skills).slice(0, 18);
+    keywords.forEach(k => {
+      if (lower.includes(k)) skills.add(k.replace(/\b\w/g, c => c.toUpperCase()));
+    });
+    const sec = text.match(/(?:skills|skill set|技術|スキル|得意分野)\s*[:：]?\s*([\s\S]{0,800}?)(?=\n\s*(?:experience|education|employment|work history|職歴|学歴|certification)|\n{2,}|$)/i);
+    if (sec) {
+      sec[1].split(/[,;|•·・\n]/).map(s => s.trim()).filter(s => s.length > 1 && s.length < 40).slice(0, 20)
+        .forEach(s => { if (!/^(and|or|the|with)$/i.test(s)) skills.add(s); });
+    }
+    return Array.from(skills).slice(0, 30);
   }
+
   function estimateYears(text) {
-    // V24.2: robust years detection including "30+ Years Experience", "over 30 years"
     let m = text.match(/(\d{1,2})\+\s*(?:years?|yrs?)/i);
     if (m) return parseInt(m[1], 10);
     m = text.match(/(?:over|more than|above)\s+(\d{1,2})\s*(?:years?|yrs?)/i);
@@ -334,153 +404,232 @@ Rafat Kotaki`;
     if (m) return parseInt(m[1], 10);
     m = text.match(/(\d{1,2})\s*(?:years?|yrs?)\s*(?:experience|exp)/i);
     if (m) return parseInt(m[1], 10);
-    const years = (text.match(/20\d{2}/g) || []).map(Number);
-    if (years.length >= 2) {
-      const min = Math.min(...years);
-      const max = Math.max(...years);
-      return Math.min(45, Math.max(1, max - min));
+    const rangeYears = [];
+    const re = /((?:19|20)\d{2})\s*[\-–—to]+\s*((?:19|20)\d{2}|present|current|now|現在)/gi;
+    let r;
+    while ((r = re.exec(text)) !== null) {
+      const a = parseInt(r[1], 10);
+      const b = /present|current|now|現在/i.test(r[2]) ? new Date().getFullYear() : parseInt(r[2], 10);
+      if (b >= a && b - a <= 40) rangeYears.push(b - a);
     }
+    if (rangeYears.length >= 2) return Math.min(45, rangeYears.reduce((s, x) => s + x, 0));
     return 0;
   }
+
   function isExecutiveTitle(text) {
     return /managing director|general manager|\bgm\b|founder|owner|president|\bceo\b|\bcoo\b|\bcfo\b|\bcto\b|\bvp\b|vice president|executive director|chief executive|board member/i.test(text);
   }
   function detectSeniority(text, yrs) {
-    // V24.2: Founder / MD / Director always Executive
-    if (isExecutiveTitle(text) || /executive/i.test(text) || yrs >= 15)
-      return "Executive";
+    if (isExecutiveTitle(text)) return "Executive";
+    if (/executive/i.test(text) && yrs >= 10) return "Executive";
     if (/manager|director|head of|lead |senior /i.test(text) || yrs >= 8) return "Management";
     if (yrs >= 3) return "Mid-level";
-    return "Entry / Junior";
+    if (yrs > 0) return "Entry / Junior";
+    return "";
   }
   function detectIndustryFlags(text) {
-    // V24.2: broader travel / OTA / agency / inbound signals
-    const travel = /travel|tourism|tour|airline|hotel|hospitality|resort|cruise|inbound|outbound|ota\b|online travel|travel agency|airnet|tour operator|destination management|dmc\b/i.test(text);
-    const tourism = /tourism|tour guide|inbound|sightseeing|inbound tourism|tourist|visitor industry/i.test(text);
-    // Hospitality includes hotels AND travel-agency / guest operations contexts
-    const hospitality = /hospitality|hotel|restaurant|fnb|f&b|front desk|concierge|resort|guest services|travel agency|tour operations/i.test(text) || travel;
-    const technology = /software engineer|developer|full.?stack|devops|\bsaas\b|cloud engineer|machine learning|data scientist|\bai\b engineer/i.test(text);
+    const travel = /travel|tourism|tour|airline|hotel|hospitality|resort|cruise|inbound|outbound|ota\b|online travel|travel agency|旅行|観光|ホテル|航空/i.test(text);
+    const tourism = /tourism|tour|inbound|outbound|観光|ツアー/i.test(text) || travel;
+    const hospitality = /hospitality|hotel|restaurant|fnb|f&b|front desk|concierge|resort|guest services|旅行会社|hotel operations|飲食|宿泊|接客/i.test(text) || travel;
+    const technology = /software|developer|engineer|python|javascript|cloud|devops|saas|api\b|エンジニア|開発/i.test(text);
     return { travel, tourism, hospitality, technology };
   }
 
-  // V26 job-level classifiers
-  const LEVEL_PATTERNS = {
-    high: /\b(director|general manager|country manager|managing director|vice president|\bvp\b|head of|chief |c-level|executive advisor|regional manager|operations director|business development director|strategic partnerships|president|ceo|coo|cfo)\b/i,
-    medium: /\b(supervisor|team leader|coordinator|consultant|account executive|business development executive|assistant manager|office manager|operations specialist|senior |lead |manager\b|customer success)\b/i,
-    low: /\b(assistant|staff|receptionist|front.?desk|customer service|hotel staff|reservation agent|retail|warehouse|delivery|data entry|administrative assistant|part.?time|アルバイト|パート|entry.?level|junior|trainee|intern|crew|support|clerk|cashier|bell|housekeep|restaurant staff|sales assistant|tourism assistant|travel assistant|general support|未経験)\b/i
-  };
-
-  function classifyJobLevel(job) {
-    // V28: classify from the TITLE only; description keywords never decide the level
-    const title = String(job.title || "");
-    if (/assistant (general )?manager|assistant director|deputy manager|sales executive|account executive|customer (support|service|success) (manager|lead)|customer success/i.test(title)) return "medium";
-    if (/\b(managing director|general manager|country manager|regional (director|manager)|director|vice president|vp|head of|chief|ceo|coo|cfo|cto|executive advisor|president)\b/i.test(title)) return "high";
-    if (LEVEL_PATTERNS.medium.test(title)) return "medium";
-    if (LEVEL_PATTERNS.low.test(title)) return "low";
-    return "unclassified";
+  function extractWorkHistoryEntries(text) {
+    const lines = text.split(/\r?\n/).map(l => l.trim());
+    const entries = [];
+    let start = -1, end = lines.length;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^(work history|employment|professional experience|experience|職歴|職務経歴|実務経験)\b/i.test(lines[i]) && lines[i].length < 60) {
+        start = i + 1; break;
+      }
+    }
+    if (start < 0) start = 0;
+    for (let i = start; i < lines.length; i++) {
+      if (/^(education|academic|qualifications|skills|certifications|languages|references|学歴|資格|スキル|語学)\b/i.test(lines[i]) && lines[i].length < 50) {
+        end = i; break;
+      }
+    }
+    const block = lines.slice(start, end).filter(Boolean);
+    const dateRe = /((?:19|20)\d{2})\s*[\-–—to]+\s*((?:19|20)\d{2}|present|current|now|現在)/i;
+    let cur = null;
+    const flush = () => { if (cur && (cur.title || cur.company || cur.bullets.length || cur.raw)) entries.push(cur); };
+    block.forEach(line => {
+      const dm = line.match(dateRe);
+      const titleAt = line.match(/^(.{3,60}?)\s+(?:at|@|–|-|—)\s+(.{3,60})$/i);
+      const companyTitle = line.match(/^([A-Z][A-Za-z0-9&.\s'\-]{2,40})\s*[|\-–—]\s*(.{3,50})$/);
+      const looksHeader = dm || titleAt || companyTitle ||
+        (/^[A-Z][\w\s&\-\/,.]{2,50}$/.test(line) && line.length < 70 && !/^[•·\-\*]/.test(line));
+      if (dm || titleAt || companyTitle || (looksHeader && line.length < 100 && !/^[•·\-\*]/.test(line) && !/responsible|managed|worked/i.test(line))) {
+        flush();
+        cur = { title: "", company: "", dates: dm ? dm[0] : "", bullets: [], raw: line };
+        if (titleAt) { cur.title = titleAt[1].trim(); cur.company = titleAt[2].trim(); }
+        else if (companyTitle) { cur.company = companyTitle[1].trim(); cur.title = companyTitle[2].trim(); }
+        else if (!dm) { cur.title = line; }
+        else {
+          const rest = line.replace(dateRe, "").replace(/[|\-–—]/g, " ").trim();
+          if (rest.length > 2) cur.title = rest;
+          cur.dates = dm[0];
+        }
+      } else if (cur) {
+        if (/^[•·\-\*]/.test(line) || line.length > 25) cur.bullets.push(line.replace(/^[•·\-\*]\s*/, ""));
+        else if (!cur.company && line.length < 60) cur.company = line;
+      }
+    });
+    flush();
+    if (!entries.length && block.length) {
+      return [{ title: "", company: "", dates: "", bullets: [], raw: block.join("\n").slice(0, 6000), fullText: block.join("\n").slice(0, 6000) }];
+    }
+    return entries.slice(0, 30);
   }
 
-  function selectedJobLevels() {
-    const levels = (STATE.jobLevels || []).filter(x => ["low","medium","high"].includes(x));
-    return levels.length ? levels : ["low", "medium", "high"];
+  function formatWorkHistory(entries) {
+    if (!entries || !entries.length) return "";
+    return entries.map(e => {
+      if (e.fullText) return e.fullText;
+      const head = [e.title, e.company, e.dates].filter(Boolean).join(" · ");
+      const bullets = (e.bullets || []).slice(0, 12).map(b => "• " + b).join("\n");
+      return [head || e.raw, bullets].filter(Boolean).join("\n");
+    }).join("\n\n");
   }
 
-  function generateRecommendedJobTitles(text, flags, years, seniority) {
-    // V26: titles follow selected job levels — never force director/GM list
-    const levels = selectedJobLevels();
-    const titles = new Set();
-    const isTravel = flags.travel || flags.tourism || flags.hospitality ||
-      /ota|airline|hotel|hospitality|tourism|travel|inbound|outbound/i.test(text || "");
-    const cats = STATE.categories || [];
-
-    const LOW = [
-      "Hotel Staff", "Front Desk Staff", "Receptionist", "Customer Service Representative",
-      "Travel Assistant", "Tourism Assistant", "Reservation Agent", "Sales Assistant",
-      "Retail Assistant", "Restaurant Staff", "Office Assistant", "Administrative Assistant",
-      "General Assistant", "Data Entry", "Warehouse Staff", "Part-time Staff",
-      "Hotel スタッフ", "フロントスタッフ", "受付", "カスタマーサポート", "旅行アシスタント",
-      "予約係", "販売スタッフ", "事務アシスタント", "アルバイト", "未経験歓迎"
-    ];
-    const MED = [
-      "Travel Consultant", "Senior Travel Consultant", "Operations Coordinator",
-      "Business Development Executive", "Account Executive", "Sales Coordinator",
-      "Reservation Supervisor", "Hotel Supervisor", "Assistant Manager", "Office Manager",
-      "Customer Success Specialist", "Team Leader", "Operations Specialist",
-      "Travel Coordinator", "Tourism Coordinator"
-    ];
-    const HIGH = [
-      "Travel Operations Director", "General Manager", "Country Manager",
-      "Business Development Director", "Operations Director", "Regional Manager",
-      "Managing Director", "Head of Partnerships", "Strategic Partnerships Director",
-      "Hotel General Manager", "Senior Consultant", "Executive Advisor"
-    ];
-
-    if (levels.includes("low")) LOW.forEach(t => titles.add(t));
-    if (levels.includes("medium")) MED.forEach(t => titles.add(t));
-    if (levels.includes("high")) HIGH.forEach(t => titles.add(t));
-
-    // Category-specific boosts (still respect level)
-    if (cats.some(c => /hotel|hospitality/i.test(c))) {
-      if (levels.includes("low")) ["Hotel Staff", "Front Desk Staff", "Housekeeping Staff"].forEach(t => titles.add(t));
-      if (levels.includes("medium")) ["Hotel Supervisor", "Assistant Hotel Manager"].forEach(t => titles.add(t));
-      if (levels.includes("high")) ["Hotel General Manager", "Hospitality Director"].forEach(t => titles.add(t));
+  function extractEducation(text) {
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    let start = -1, end = lines.length;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^(education|academic|qualifications|学歴|教育)\b/i.test(lines[i]) && lines[i].length < 40) {
+        start = i + 1; break;
+      }
     }
-    if (cats.some(c => /travel|tourism/i.test(c)) || isTravel) {
-      if (levels.includes("low")) ["Travel Assistant", "Tourism Assistant", "Reservation Agent"].forEach(t => titles.add(t));
-      if (levels.includes("medium")) ["Travel Consultant", "Tour Operations Coordinator"].forEach(t => titles.add(t));
+    if (start < 0) {
+      const deg = text.match(/(?:Bachelor|Master|MBA|PhD|B\.?Sc|M\.?Sc|B\.?A\.|M\.?A\.|Associate|Diploma|学士|修士|博士|大学)[^\n]{0,80}/gi);
+      return deg ? deg.slice(0, 8).join("\n") : "";
     }
-    if (cats.some(c => /retail|warehouse|logistics/i.test(c))) {
-      if (levels.includes("low")) ["Retail Assistant", "Warehouse Staff", "Delivery Support"].forEach(t => titles.add(t));
+    for (let i = start; i < lines.length; i++) {
+      if (/^(experience|employment|work history|skills|certifications|職歴|スキル|資格)\b/i.test(lines[i]) && lines[i].length < 40) {
+        end = i; break;
+      }
     }
+    return lines.slice(start, end).join("\n").slice(0, 2000);
+  }
 
-    // If nothing selected somehow, default to low+medium
-    if (!titles.size) LOW.concat(MED).forEach(t => titles.add(t));
-    return Array.from(titles).slice(0, 28);
+  function extractCertifications(text) {
+    const certs = [];
+    const jlpt = text.match(/JLPT\s*N[1-5]|日本語能力試験\s*N[1-5]/gi);
+    if (jlpt) jlpt.forEach(x => certs.push(x.trim()));
+    const sec = text.match(/(?:certifications?|licen[cs]es?|資格|認定)\s*[:：]?\s*([\s\S]{0,600}?)(?=\n\s*(?:experience|education|skills|languages|references|職歴|学歴|スキル)|\n{2,}|$)/i);
+    if (sec) {
+      sec[1].split(/[,;\n•·・]/).map(s => s.trim()).filter(s => s.length > 2 && s.length < 80).slice(0, 15)
+        .forEach(s => certs.push(s));
+    }
+    const known = text.match(/\b(?:PMP|CPA|AWS|Azure|TOEIC\s*\d*|TOEFL|IELTS|First Aid|ServSafe|Food Hygiene|食品衛生)\b[^\n,]{0,20}/gi);
+    if (known) known.forEach(k => certs.push(k.trim()));
+    return [...new Set(certs)].slice(0, 20);
+  }
+
+  function extractVisa(text) {
+    if (/permanent resident|永住者|永住/i.test(text)) return "Permanent resident";
+    if (/spouse visa|配偶者/i.test(text)) return "Spouse visa";
+    if (/specified skilled|特定技能/i.test(text)) return "Specified Skilled";
+    if (/engineer.?humanities|技術・人文知識/i.test(text)) return "Engineer/Humanities";
+    if (/work visa|就労ビザ|working visa/i.test(text)) return "Work visa";
+    if (/student visa|留学/i.test(text)) return "Student visa";
+    return "";
+  }
+
+  function extractLocation(text) {
+    if (/tokyo|東京/i.test(text)) return "Tokyo";
+    if (/osaka|大阪/i.test(text)) return "Osaka";
+    if (/yokohama|横浜/i.test(text)) return "Yokohama";
+    if (/kyoto|京都/i.test(text)) return "Kyoto";
+    if (/nagoya|名古屋/i.test(text)) return "Nagoya";
+    if (/fukuoka|福岡/i.test(text)) return "Fukuoka";
+    const m = text.match(/(?:based in|location|current city|居住地|現住所)[:：]?\s*([A-Za-z\u3040-\u30ff\u4e00-\u9faf\s]{2,40})/i);
+    return m ? m[1].trim() : "";
+  }
+
+  function fieldStatus(value) {
+    if (value == null || value === "" || (Array.isArray(value) && !value.length)) return "missing";
+    if (typeof value === "number" && value === 0) return "missing";
+    return "ok";
   }
 
   function analyseResume(text) {
-    const years = estimateYears(text);
-    const flags = detectIndustryFlags(text);
-    const skills = extractSkills(text);
-    const langs = detectLanguages(text);
-    const seniority = detectSeniority(text, years);
-    const executiveLevel = isExecutiveTitle(text) || /executive|director/i.test(text) || years >= 12 || seniority === "Executive";
-    const managementLevel = /manager|director|lead|head of|founder|owner/i.test(text) || years >= 8 || executiveLevel;
-    const preferredRoles = generateRecommendedJobTitles(text, flags, years, seniority);
+    const raw = String(text || "");
+    const years = estimateYears(raw);
+    const flags = detectIndustryFlags(raw);
+    const langPack = detectLanguagesStructured(raw);
+    const skills = extractSkillsStructured(raw);
+    const seniority = detectSeniority(raw, years);
+    const workEntries = extractWorkHistoryEntries(raw);
+    const workHistory = formatWorkHistory(workEntries);
+    const education = extractEducation(raw);
+    const certifications = extractCertifications(raw);
+    const executiveLevel = isExecutiveTitle(raw) || seniority === "Executive";
+    const managementLevel = /manager|director|lead|head of|founder|owner/i.test(raw) || years >= 8 || executiveLevel;
+    const preferredRoles = generateRecommendedJobTitles(raw, flags, years, seniority || "Mid-level");
     const preferredIndustries = [];
     if (flags.travel || flags.tourism) preferredIndustries.push("Travel", "Tourism");
     if (flags.hospitality) preferredIndustries.push("Hospitality", "Hotels");
-    if (flags.technology) preferredIndustries.push("Travel Technology");
-    if (!preferredIndustries.length) preferredIndustries.push("Travel", "Tourism", "Hospitality");
-    return {
-      fullName: extractName(text) || "",
-      email: extractEmail(text) || "",
-      phone: extractPhone(text) || "",
-      address: "",
+    if (flags.technology) preferredIndustries.push("Technology");
+
+    const profile = {
+      fullName: extractName(raw) || "",
+      email: extractEmail(raw) || "",
+      phone: extractPhone(raw) || "",
+      address: extractAddress(raw),
       nationality: "",
-      currentLocation: /tokyo|東京/i.test(text) ? "Tokyo" : (/osaka|大阪/i.test(text) ? "Osaka" : (/yokohama|横浜/i.test(text) ? "Yokohama" : "")),
-      visaStatus: /permanent resident|永住|spouse visa|work visa|engineer.?humanities|specified skilled/i.test(text) ? "Work-authorized" : "",
-      languages: langs,
+      currentLocation: extractLocation(raw),
+      visaStatus: extractVisa(raw),
+      languages: langPack.languages,
+      languageProficiency: langPack.jlpt,
       skills,
-      workHistory: text.split(/\r?\n/).map(x => x.trim()).filter(Boolean).slice(0, 18).join("\n").slice(0, 1800),
+      workHistory,
+      workHistoryEntries: workEntries,
       yearsExperience: years,
-      education: "",
+      education,
       preferredRoles,
       preferredIndustries,
       executiveLevel,
       managementLevel,
-      travelIndustryExperience: flags.travel,
-      tourismExperience: flags.tourism,
-      hospitalityExperience: flags.hospitality,
-      technologyExperience: flags.technology,
-      certifications: [],
-      linkedin: (text.match(/linkedin\.com\/in\/[a-zA-Z0-9\-_]+/i) || [""])[0],
-      website: "",
+      travelIndustryExperience: !!flags.travel,
+      tourismExperience: !!flags.tourism,
+      hospitalityExperience: !!flags.hospitality,
+      technologyExperience: !!flags.technology,
+      certifications,
+      linkedin: extractLinkedIn(raw),
+      website: extractWebsite(raw),
       portfolio: "",
-      seniority,
-      rawTextPreview: text.slice(0, 400)
+      seniority: seniority || "",
+      rawTextPreview: raw.slice(0, 600),
+      analysisMeta: {
+        extractedAt: new Date().toISOString(),
+        workEntryCount: workEntries.length,
+        textLength: raw.length,
+        fieldStatus: {}
+      }
     };
+    const fs = profile.analysisMeta.fieldStatus;
+    ["fullName", "email", "phone", "currentLocation", "visaStatus", "languages", "skills", "education", "workHistory", "yearsExperience", "certifications", "linkedin"].forEach(k => {
+      fs[k] = fieldStatus(profile[k]);
+    });
+    if (years === 0) fs.yearsExperience = "missing";
+    if (workEntries.length) fs.workHistory = "ok";
+    return profile;
   }
+
+  function mergeProfilePreserveEdits(previous, next) {
+    if (!previous) return next;
+    const out = { ...next };
+    if (previous._userEdited) {
+      Object.keys(previous._userEdited).forEach(k => {
+        if (previous._userEdited[k] && previous[k] !== undefined) out[k] = previous[k];
+      });
+      out._userEdited = { ...previous._userEdited };
+    }
+    return out;
+  }
+
 
   // ─── Job matching score 0–100 ──────────────────────────────────────
   function scoreJobMatch(job, profile) {
@@ -2504,16 +2653,34 @@ Rafat Kotaki`;
 
   function renderProfileForm(editable = true) {
     const p = STATE.profile || {};
+    const fs = (p.analysisMeta && p.analysisMeta.fieldStatus) || {};
+    const statusMark = (key) => {
+      const s = fs[key];
+      if (s === "ok") return `<span class="fld-status ok" title="Extracted">✅</span>`;
+      if (s === "missing") return `<span class="fld-status miss" title="Not found in resume">⬜</span>`;
+      return `<span class="fld-status unk" title="Needs verification">⚠️</span>`;
+    };
     const field = (key, label, type = "text") => {
       const val = Array.isArray(p[key]) ? p[key].join(", ") : (p[key] ?? "");
+      const mark = statusMark(key);
       if (type === "textarea") {
-        return `<div class="field-row"><label>${label}</label><textarea data-pf="${key}" ${editable ? "" : "readonly"}>${esc(val)}</textarea></div>`;
+        return `<div class="field-row"><label>${mark} ${label}</label><textarea data-pf="${key}" ${editable ? "" : "readonly"}>${esc(val)}</textarea></div>`;
       }
-      return `<div class="field-row"><label>${label}</label><input type="${type}" data-pf="${key}" value="${esc(val)}" ${editable ? "" : "readonly"}></div>`;
+      return `<div class="field-row"><label>${mark} ${label}</label><input type="${type}" data-pf="${key}" value="${esc(val)}" ${editable ? "" : "readonly"}></div>`;
     };
+    const entryCount = (p.workHistoryEntries && p.workHistoryEntries.length) || 0;
+    const metaLine = p.analysisMeta
+      ? tx(`Resume analysis: ${entryCount} work block(s) · text ${p.analysisMeta.textLength || 0} chars`,
+          `履歴書分析: 職歴ブロック ${entryCount} · 文字数 ${p.analysisMeta.textLength || 0}`)
+      : "";
     return `<div class="screen-enter" style="padding:12px 16px 24px">
-      <h2 style="margin:0 0 4px">${tx("Master Profile", "マスタープロフィール")}</h2>
-      <p style="color:var(--mu);font-size:13px;margin:0 0 16px">${tx("Auto-generated from your resume. Edit anything.", "履歴書から自動生成。自由に編集できます。")}</p>
+      <h2 style="margin:0 0 4px">${tx("Resume Analysis Results", "履歴書分析結果")}</h2>
+      <p style="color:var(--mu);font-size:13px;margin:0 0 8px">${tx("Extracted on this device only. Empty fields were not found — nothing was invented. Edit freely.", "この端末のみで抽出。空欄は履歴書に無かった項目です（推測しません）。自由に編集できます。")}</p>
+      <p style="font-size:12px;color:var(--mu);margin:0 0 12px">✅ ${tx("Extracted", "抽出済")} · ⚠️ ${tx("Check", "要確認")} · ⬜ ${tx("Not found", "未検出")}${metaLine ? " · " + metaLine : ""}</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px">
+        <button type="button" class="btn secondary sm" id="btnAnalyzeAgain">${tx("Analyze Again", "再分析")}</button>
+        <button type="button" class="btn secondary sm" id="btnUploadAnother">${tx("Upload Another", "別の履歴書")}</button>
+      </div>
       <div class="profile-section">
         <h3>${tx("Identity", "基本情報")}</h3>
         ${field("fullName", tx("Full Name", "氏名"))}
@@ -2529,8 +2696,10 @@ Rafat Kotaki`;
         ${field("seniority", tx("Seniority", "職位レベル"))}
         ${field("skills", tx("Skills (comma-separated)", "スキル（カンマ区切り）"))}
         ${field("languages", tx("Languages", "言語"))}
+        ${field("languageProficiency", tx("Language certificates (e.g. JLPT)", "語学資格（JLPT等）"))}
         ${field("education", tx("Education", "学歴"), "textarea")}
-        ${field("workHistory", tx("Work History Summary", "職歴概要"), "textarea")}
+        ${field("workHistory", tx("Work History (all entries kept)", "職歴（全件保持）"), "textarea")}
+        ${field("certifications", tx("Certifications", "資格・認定"))}
       </div>
       <div class="profile-section">
         <h3>${tx("Preferences & Flags", "希望・フラグ")}</h3>
@@ -2553,12 +2722,12 @@ Rafat Kotaki`;
           <textarea id="noteEditor" style="min-height:180px">${esc(STATE.applicationNote || DEFAULT_NOTE)}</textarea>
         </div>
       </div>
-      ${nextStep(tx("Save profile, then find real opportunities", "プロフィールを保存して実際の求人を探す"))}
+      ${nextStep(tx("Confirm profile, then set job preferences", "プロフィールを確定して希望条件へ"))}
       <button type="button" class="btn primary pulse" id="btnSaveProfile" style="width:100%;min-height:52px;margin-top:8px">
-        ${tx("Save Profile & Package", "プロフィールとパッケージを保存")}
+        ✅ ${tx("Confirm Profile", "プロフィールを確定")}
       </button>
       <button type="button" class="btn secondary" id="btnFindJobsFromProfile" style="width:100%;min-height:48px;margin-top:10px">
-        ⚙️ ${tx("Review Job Preferences", "希望条件を確認")}
+        ⚙️ ${tx("Edit Preferences & Search", "希望条件を編集して検索")}
       </button>
     </div>`;
   }
@@ -3107,6 +3276,39 @@ Rafat Kotaki`;
       requestSearch();
     });
 
+    
+    document.getElementById("btnAnalyzeAgain")?.addEventListener("click", async () => {
+      try {
+        const stored = await readStoredResume();
+        if (!stored || !stored.blob) {
+          say(tx("No resume on device — upload again", "端末に履歴書がありません — 再アップロード"), 3);
+          return;
+        }
+        const file = stored.blob instanceof File ? stored.blob : new File([stored.blob], stored.name || "resume.pdf", { type: stored.mime || "application/pdf" });
+        say(tx("Re-analyzing resume…", "履歴書を再分析中…"), 2);
+        const text = await extractTextFromFile(file);
+        let profile = analyseResume(text);
+        profile = mergeProfilePreserveEdits(STATE.profile, profile);
+        STATE.profile = profile;
+        persist();
+        render();
+        say(tx("Analysis updated — your manual edits were kept", "再分析完了 — 手編集は保持しました"));
+      } catch (err) {
+        say(tx("Re-analysis failed: ", "再分析失敗: ") + (err?.message || ""), 5);
+      }
+    });
+    document.getElementById("btnUploadAnother")?.addEventListener("click", () => {
+      const inp = document.getElementById("resumeInput");
+      if (inp) { inp.value = ""; inp.click(); }
+      else {
+        const i = document.createElement("input");
+        i.type = "file";
+        i.accept = ".pdf,.docx,.txt,application/pdf";
+        i.onchange = () => { if (i.files?.[0]) handleResumeUpload(i.files[0]); };
+        i.click();
+      }
+    });
+
     document.getElementById("btnSaveProfile")?.addEventListener("click", () => {
       saveProfileFromForm();
       STATE.packageReady = true;
@@ -3379,13 +3581,18 @@ Rafat Kotaki`;
 
   function saveProfileFromForm() {
     if (!STATE.profile) STATE.profile = {};
+    STATE.profile._userEdited = STATE.profile._userEdited || {};
     document.querySelectorAll("[data-pf]").forEach(el => {
       const key = el.dataset.pf;
       let val = el.value;
-      if (key === "skills" || key === "languages" || key === "preferredRoles" || key === "preferredIndustries") {
+      if (key === "skills" || key === "languages" || key === "languageProficiency" || key === "preferredRoles" || key === "preferredIndustries" || key === "certifications") {
         val = val.split(",").map(s => s.trim()).filter(Boolean);
       }
       if (key === "yearsExperience") val = parseInt(val, 10) || 0;
+      const prev = STATE.profile[key];
+      const prevStr = Array.isArray(prev) ? prev.join(", ") : String(prev ?? "");
+      const newStr = Array.isArray(val) ? val.join(", ") : String(val ?? "");
+      if (prevStr !== newStr) STATE.profile._userEdited[key] = true;
       STATE.profile[key] = val;
     });
     const noteEl = document.getElementById("noteEditor");
@@ -3420,9 +3627,12 @@ Rafat Kotaki`;
 
       // Analyze
       const text = await extractTextFromFile(file);
-      const profile = analyseResume(text);
-      if (!profile.fullName && /rafat|kotaki/i.test(text)) profile.fullName = "Rafat Kotaki";
+      let profile = analyseResume(text);
+      // Soft name assist only when text clearly contains the tokens (not invented)
+      if (!profile.fullName && /rafat/i.test(text) && /kotaki/i.test(text)) profile.fullName = "Rafat Kotaki";
+      profile = mergeProfilePreserveEdits(STATE.profile, profile);
       STATE.profile = profile;
+      STATE._lastResumeText = text.slice(0, 200000);
       // V25.0 Travel Executive Mode auto-enable
       // V26: resume seniority is informational only — never force High / Executive
       // against explicit Low/Medium job level selection
