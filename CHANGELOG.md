@@ -1,17 +1,12 @@
-# FindJob Now v29.0.0-phase1
+# FindJob Now v29.0.0-phase2
 
-## v29.0.0-phase1 (Phase 1 — Search confirmation & stabilization)
-- **Re-search** opens a confirmation panel listing all active criteria. Network fetch starts only after **Confirm & Search**.
-- **Edit** opens preferences. Buttons: **Save Changes** (no search), **Review & Search** (save + confirmation panel), **Cancel**.
-- **Clear** asks for confirmation. Clears filters only — resume, profile, tracker, bookmarks, and application notes are kept. After clear, returns to preferences.
-- All previous auto-search entry points (Home Find Jobs, empty state, Sources, Portals, categories) now go through the same confirmation flow.
-- In-flight searches are aborted when a new confirmed search starts (`AbortController` + sequence guard).
-- Sticky filter bar from v28.3 preserved (no overlap with results).
-- Branding, EN/JP, PWA, local storage, tracker, import/export preserved.
+## v29.0.0-phase2
+- **Full-page results:** Filters bar is no longer sticky; it scrolls away so job cards are not covered on iPhone.
+- **Strict occupation matching (title-first):** Selected categories (e.g. Restaurant) require occupation match from the **job title**. Employer industry alone does not qualify a role.
+- **Hard exclusion:** Software/engineer/developer titles are excluded when the user selects restaurant, hotel, tourism, retail, etc.
+- EN + JP occupation dictionaries for restaurant, hotel, tourism, travel, retail, customer service, warehouse, delivery, office admin, technology, hospitality.
+- Empty results stay empty — no unrelated filler jobs. Clearer empty-state copy when categories are set.
+- Phase 1 confirmation workflow retained.
 
-**Not in this phase (later phases):** Japan-first feeds, strict restaurant occupation filter rewrite, full resume extraction overhaul, no-resume wizard rebuild, new match scoring.
-
-## v28.3.0
-- Jobs page: compact sticky filter bar (Re-search / Edit / Clear) with solid background and correct top offset under header + workflow steps.
-- Sources health moved below the sticky bar.
-- Measured `--wf-h` for accurate sticky positioning on iPhone.
+## v29.0.0-phase1
+- Re-search / Edit / Clear confirmation workflow; abortable search; personal data preserved on Clear.

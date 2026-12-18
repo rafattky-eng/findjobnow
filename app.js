@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V29.0.0-phase1 — Search confirmation workflow, safe Clear/Edit, abortable search
+ * FindJob Now V29.0.0-phase2 — Strict occupation matching + non-sticky results layout
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "29.0.0-phase1";
+  const APP_VERSION = "29.0.0-phase2";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -559,6 +559,147 @@ Rafat Kotaki`;
   }
 
   /** V26 Stage 1: strict eligibility — unknown is not a free pass for mandatory filters */
+
+  // ─── V29 Phase 2: occupation classification (title-first) ──────────
+  // Employer industry ≠ job occupation. Description keyword alone is NOT enough.
+  const OCC_TECH = /\b(software|developer|engineer|programmer|devops|sre|backend|front.?end|fullstack|full.?stack|data scientist|machine learning|ml engineer|ai engineer|cloud architect|solutions architect|qa engineer|test engineer|ios developer|android developer|mobile developer|platform engineer|infrastructure engineer|security engineer|cyber|sysadmin|system administrator|database administrator|dba|it support specialist|network engineer|python developer|java developer|react|node\.?js|typescript|golang|rust engineer|c\+\+|firmware|embedded software|web developer|app developer|エンジニア|開発者|プログラマ|システムエンジニア|SE\b|インフラエンジニア|データサイエンティスト)\b/i;
+  const OCC_EXCLUDE_FROM_SERVICE = OCC_TECH; // tech titles never pass restaurant/hotel/etc.
+
+  const OCC_DICTS = {
+    restaurant: {
+      title: /\b(restaurant|waiter|waitress|dishwasher|barista|chef|cook|kitchen|hall staff|floor staff|food service|cafe|café|dining|bistro|サーバー|ホールスタッフ|キッチン|調理|飲食|接客スタッフ|カフェ|レストラン|フード|給仕|洗い場)\b/i,
+      strong: /\b(restaurant staff|ホールスタッフ|キッチンスタッフ|調理補助|restaurant manager|food service staff|飲食店スタッフ|waiter|waitress|dishwasher|cafe staff|カフェスタッフ|調理スタッフ|キッチン補助)\b/i,
+      weak: /\b(fnb|f&b|food\s*&?\s*beverage|hospitality|接客)\b/i
+    },
+    hotel: {
+      title: /\b(hotel|resort|front desk|concierge|bell|housekeep|room attendant|guest service|宿泊|ホテル|フロント|コンシェルジュ|ベル|客室|清掃|旅館)\b/i,
+      strong: /\b(hotel staff|front desk|concierge|room attendant|hotel manager|宿泊スタッフ|ホテルスタッフ|フロントスタッフ)\b/i,
+      weak: /\b(hospitality|guest|resort)\b/i
+    },
+    tourism: {
+      title: /\b(tourism|tour guide|tour coordinator|travel consultant|travel agent|inbound|outbound|観光|ツアー|旅行会社|添乗|ガイド)\b/i,
+      strong: /\b(tour guide|travel consultant|tourism coordinator|旅行コンサルタント|ツアーガイド|観光スタッフ)\b/i,
+      weak: /\b(travel|tourism|ota|airline|観光|旅行)\b/i
+    },
+    travel: {
+      title: /\b(travel|tour|ota|airline|reservation agent|ticketing|旅行|航空|予約|チケット)\b/i,
+      strong: /\b(travel consultant|reservation agent|travel agent|旅行コンサルタント|予約係)\b/i,
+      weak: /\b(travel|tourism|airline|ota)\b/i
+    },
+    retail: {
+      title: /\b(retail|store|shop|cashier|sales associate|販売|店舗|レジ|売場)\b/i,
+      strong: /\b(retail assistant|sales associate|store staff|販売スタッフ|店舗スタッフ|レジ係)\b/i,
+      weak: /\b(retail|shop|store|販売)\b/i
+    },
+    "customer service": {
+      title: /\b(customer service|customer support|call center|contact center|helpdesk|ヘルプデスク|カスタマー|コールセンター|お客様対応)\b/i,
+      strong: /\b(customer service|customer support|カスタマーサポート|コールセンター)\b/i,
+      weak: /\b(support|service desk|接客)\b/i
+    },
+    warehouse: {
+      title: /\b(warehouse|picker|packer|forklift|inventory|倉庫|ピッキング|仕分け|在庫)\b/i,
+      strong: /\b(warehouse staff|warehouse operative|倉庫スタッフ|ピッキング)\b/i,
+      weak: /\b(warehouse|logistics|倉庫)\b/i
+    },
+    delivery: {
+      title: /\b(delivery|courier|driver|配送|ドライバー|配達)\b/i,
+      strong: /\b(delivery driver|courier|配達員|配送ドライバー)\b/i,
+      weak: /\b(delivery|driver|配送)\b/i
+    },
+    "office administration": {
+      title: /\b(office|admin|administrative|clerk|receptionist|事務|受付|総務|経理助手)\b/i,
+      strong: /\b(office assistant|administrative assistant|receptionist|事務アシスタント|受付)\b/i,
+      weak: /\b(office|admin|事務)\b/i
+    },
+    technology: {
+      title: OCC_TECH,
+      strong: OCC_TECH,
+      weak: /\b(it|tech|software|digital|システム)\b/i
+    },
+    hospitality: {
+      title: /\b(hospitality|hotel|restaurant|resort|guest|front desk|hotel|レストラン|ホテル|接客|ホスピタリティ)\b/i,
+      strong: /\b(hotel staff|restaurant staff|front desk|ホールスタッフ|ホテルスタッフ)\b/i,
+      weak: /\b(hospitality|guest service|接客)\b/i
+    }
+  };
+
+  // Map UI category values (from chips) to dict keys
+  function normalizeCategoryKey(c) {
+    const s = String(c || "").toLowerCase().trim();
+    if (/restaurant|飲食/.test(s)) return "restaurant";
+    if (/hotel|宿泊/.test(s)) return "hotel";
+    if (/tourism|観光/.test(s)) return "tourism";
+    if (/travel|旅行/.test(s)) return "travel";
+    if (/retail|販売/.test(s)) return "retail";
+    if (/customer/.test(s)) return "customer service";
+    if (/warehouse|logistics|倉庫/.test(s)) return "warehouse";
+    if (/delivery|配送/.test(s)) return "delivery";
+    if (/office|admin|事務/.test(s)) return "office administration";
+    if (/tech|software|it\b|開発/.test(s)) return "technology";
+    if (/hospitality|ホスピタリティ/.test(s)) return "hospitality";
+    return s;
+  }
+
+  /**
+   * Classify occupation from TITLE primarily.
+   * Returns { occupation, confidence: "strong"|"weak"|"tech"|"unknown", isTech }
+   */
+  function classifyOccupation(job) {
+    const title = String(job.title || "");
+    const desc = String(job.description || "").slice(0, 800);
+    const isTech = OCC_TECH.test(title) || (/engineer|developer|ソフトウェア/.test(title) && OCC_TECH.test(title + " " + desc.slice(0, 200)));
+    if (isTech) {
+      return { occupation: "technology", confidence: "tech", isTech: true, score: 100 };
+    }
+    // Score each dict by title first
+    let best = { occupation: "unknown", confidence: "unknown", isTech: false, score: 0 };
+    for (const [key, dict] of Object.entries(OCC_DICTS)) {
+      if (key === "technology") continue;
+      let score = 0;
+      if (dict.strong && dict.strong.test(title)) score += 100;
+      else if (dict.title && dict.title.test(title)) score += 70;
+      else if (dict.weak && dict.weak.test(title)) score += 40;
+      // Description only adds a little — never enough alone to pass a hard category
+      if (score === 0 && dict.title && dict.title.test(desc)) score += 15;
+      if (score > best.score) {
+        best = {
+          occupation: key,
+          confidence: score >= 70 ? "strong" : (score >= 40 ? "weak" : "unknown"),
+          isTech: false,
+          score
+        };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Strict category gate: selected categories must match occupation.
+   * Software Engineer at a restaurant company = technology, NOT restaurant.
+   */
+  function occupationPassesCategories(job, cats) {
+    if (!cats || !cats.length) return true;
+    const keys = cats.map(normalizeCategoryKey);
+    const occ = classifyOccupation(job);
+    job._occupation = occ.occupation;
+    job._occConfidence = occ.confidence;
+
+    // If user selected only service/hospitality categories, hard-exclude tech titles
+    const serviceOnly = keys.every(k => !["technology"].includes(k));
+    if (serviceOnly && occ.isTech) return false;
+
+    // Must match at least one selected category via title-primary occupation
+    for (const k of keys) {
+      if (k === "technology" && occ.isTech) return true;
+      if (k === "hospitality" && ["hotel", "restaurant", "hospitality"].includes(occ.occupation) && occ.score >= 40) return true;
+      if (occ.occupation === k && occ.score >= 40) return true;
+      // Allow strong title synonym across travel/tourism
+      if ((k === "travel" || k === "tourism") && (occ.occupation === "travel" || occ.occupation === "tourism") && occ.score >= 40) return true;
+    }
+    // No title match for selected category → exclude (do not rescue via description)
+    return false;
+  }
+
   function jobPassesFilters(job) {
     const title = String(job.title || "");
     const desc = String(job.description || "");
@@ -617,22 +758,10 @@ Rafat Kotaki`;
       if (!locHit) return false;
     }
 
-    // Category hard filter when description is substantial
+    // V29 Phase 2: strict occupation filter (title-first; industry ≠ occupation)
     const cats = STATE.categories || [];
-    if (cats.length) { // V28: always enforce category (title+description)
-      const catHit = cats.some(c => {
-        const cl = String(c).toLowerCase();
-        const first = cl.split(/\s+/)[0];
-        if (blob.includes(cl) || title.toLowerCase().includes(first)) return true;
-        if (/hotel|hospitality/i.test(c) && /hotel|hospitality|resort|front.?desk/i.test(blob)) return true;
-        if (/travel|tourism/i.test(c) && /travel|tourism|tour|ota|airline|inbound/i.test(blob)) return true;
-        if (/retail/i.test(c) && /retail|store|shop|販売/i.test(blob)) return true;
-        if (/warehouse|logistics/i.test(c) && /warehouse|logistics|倉庫/i.test(blob)) return true;
-        if (/restaurant|customer/i.test(c) && /restaurant|customer service|接客/i.test(blob)) return true;
-        if (/office|admin/i.test(c) && /office|admin|事務/i.test(blob)) return true;
-        return false;
-      });
-      if (!catHit) return false;
+    if (cats.length) {
+      if (!occupationPassesCategories(job, cats)) return false;
     }
 
     return true;
@@ -1370,12 +1499,18 @@ Rafat Kotaki`;
 
   function noMatchGuidanceHtml(opts = {}) {
     const few = !!opts.few;
+    const cats = STATE.categories || [];
+    const catLabel = cats.length ? cats.join(", ") : "";
     const title = few
       ? tx("Few matching jobs", "マッチが少ない")
-      : tx("No matching jobs", "条件に合う求人がありません");
+      : (cats.length
+          ? tx("No verified matching " + catLabel + " vacancies found with your current filters.", "現在の条件に合う検証済み「" + catLabel + "」求人はありません。")
+          : tx("No matching jobs", "条件に合う求人がありません"));
     const body = few
-      ? tx("Strict filters are working correctly. Widen level or location, or search on major Japan boards.", "条件フィルタは正常です。レベルや勤務地を広げるか、主要求人サイトで検索してください。")
-      : tx("This is not an error — no feed items passed your filters. Try the steps below.", "エラーではありません。フィードに条件を満たす求人がありません。下の手順を試してください。");
+      ? tx("Strict occupation filters are working correctly. Unrelated titles (e.g. software) are excluded. Widen level or location, or use Japan external search links.", "職種の厳密フィルタは正常です。無関係な職種（例: ソフトウェア）は除外されます。レベルや勤務地を広げるか、日本の外部検索リンクを使ってください。")
+      : (cats.length
+          ? tx("No feed items matched your selected occupation. We do not fill empty results with unrelated jobs. Try Japan Deep Search / external boards, or widen location and level.", "選択した職種に一致するフィードがありません。無関係な求人で埋めません。Japan Deep Search や外部求人サイトを使うか、勤務地・レベルを広げてください。")
+          : tx("This is not an error — no feed items passed your filters. Try the steps below.", "エラーではありません。フィードに条件を満たす求人がありません。下の手順を試してください。"));
     return `<div class="guidance-panel profile-section">
       <h3 style="margin:0 0 8px">${few ? "💡" : "📭"} ${title}</h3>
       <p style="font-size:13px;color:var(--mu);margin:0 0 10px">${body}</p>
@@ -1685,7 +1820,12 @@ Rafat Kotaki`;
 
     const filteredOut = before - filtered.length;
     if (!STATE.jobs.length) {
-      say(tx("No matching jobs for current filters. Try widening level or location.", "条件に合う求人がありません。レベルや勤務地を広げてください。"), 4);
+      const cats = STATE.categories || [];
+      if (cats.length) {
+        say(tx("No verified matching vacancies found with your current filters.", "現在の条件に合う検証済み求人はありません。"), 4);
+      } else {
+        say(tx("No matching jobs for current filters. Try widening level or location.", "条件に合う求人がありません。レベルや勤務地を広げてください。"), 4);
+      }
     } else if (STATE.jobs.length < 5) {
       say(tx(`${STATE.jobs.length} matches (${filteredOut} filtered). Try Japan Deep Search or optional Apify.`, `${STATE.jobs.length}件（${filteredOut}件除外）。Deep Search または Apify を試せます。`), 3.5);
     } else {
@@ -2351,7 +2491,7 @@ Rafat Kotaki`;
         <button type="button" class="btn secondary sm" id="btnJapanDeepSearchJobs" title="Japan Deep Search">🇯🇵</button>
         <button type="button" class="btn secondary sm" id="btnRefreshJobsIcon" title="Re-search">🔄</button>
       </div>
-      <section class="profile-section fj-filters-used sticky-filters" aria-label="Active filters">
+      <section class="profile-section fj-filters-used filters-bar" aria-label="Active filters">
         <div class="filters-compact-head">
           <div class="filters-summary-line">
             <span class="filters-label">🔎 ${tx("Filters", "条件")}</span>
