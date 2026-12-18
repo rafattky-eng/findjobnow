@@ -1,14 +1,11 @@
-# FindJob Now v30.0.0-phase2
+# FindJob Now v30.0.0-phase3
 
-## v30.0.0-phase2 (Japanese job data architecture)
-- Japan-first filter: domestic categories / easy mode deprioritize pure foreign remote listings.
-- `japanLocationScore` ranks Tokyo/on-site Japan above vague worldwide remote.
-- Expanded external-search keywords for V30 categories (restaurant hall/kitchen, hotel housekeeping, retail, warehouse, etc.).
-- Tokyo ward locations (Nerima, Nakano, Itabashi, Toshima, Saitama) in JP search context.
-- `normalizeJob`: verificationStatus, rejects homepage-only URLs as vacancies.
-- Source health: explicit `JapanDomestic: no_public_api` and clearer external-only messaging.
-- Still no scraped Hello Work / Indeed JP / Townwork (CORS/ToS) — External Search panel remains the path for those boards.
-- No fabricated job cards.
+## Bugfix
+- Guided search: "Select at least one category" incorrectly blocked **step 1 (difficulty)**. Categories are validated on **step 2** only. Next works after choosing difficulty.
 
-## v30.0.0-phase1
-- Guided 8-step search; Find Easy Jobs / Search by Experience.
+## v30.0.0-phase3 (Employer verification)
+- Ownership labels: Japanese Company / Foreign-owned / Multinational / **Employer Type Not Verified**
+- Hiring channel: Direct Employer / Recruitment Agency / Staffing / **Not Verified**
+- Evidence-based only (known domains + explicit 派遣/人材紹介 wording + employer ATS boards)
+- Never guessed from English job text or Tokyo location alone
+- Labels shown on every job card with dashed style when unverified

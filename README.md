@@ -1,6 +1,7 @@
-# FindJob Now PWA v30.0.0-phase2
+# FindJob Now v30.0.0-phase3
 
-Phase 1: guided search (easy / experience).
-Phase 2: Japan-first data pipeline — expanded JP keywords for V30 categories, Japan location ranking, honest source diagnostics, no fake Japan vacancies.
+Phase 1: guided search. Phase 2: Japan-first data. Phase 3: employer ownership + hiring channel labels (evidence only).
 
-SW: `fj-v30.0.0-phase2`
+**Bugfix:** Guided search Next on difficulty step no longer requires categories (categories are step 2).
+
+SW: `fj-v30.0.0-phase3`

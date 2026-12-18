@@ -1743,3 +1743,6 @@ a.jp-ext-link:active, button.jp-ext-link:active {
 .fld-status.ok { opacity: 1; }
 .fld-status.miss { opacity: 0.7; }
 .fld-status.unk { opacity: 0.9; }
+
+.employer-tags .chip.verified { border-color: rgba(212,179,106,0.55); }
+.employer-tags .chip.unverified { opacity: 0.85; border-style: dashed; }

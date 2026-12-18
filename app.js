@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V30.0.0-phase2 — V30 Phase2 Japan-first data · external links · guided search
+ * FindJob Now V30.0.0-phase3 — V30 Phase3 employer verification · Japan-first · guided search
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "30.0.0-phase2";
+  const APP_VERSION = "30.0.0-phase3";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -1079,6 +1079,161 @@ Rafat Kotaki`;
     if (/remote/i.test(loc) && /japan|日本|apac|asia|worldwide|anywhere/i.test(loc)) return 8;
     if (/remote|worldwide|anywhere/i.test(loc)) return 2;
     return 0;
+  }
+
+
+
+  // ─── V30 Phase 3: employer ownership & hiring channel (evidence only) ──
+  // Never classify from language of the posting alone.
+  // Domains and well-known entities only — everything else = unknown.
+
+  const EMPLOYER_EVIDENCE = {
+    // Japanese companies (primary HQ Japan / JP group)
+    "jtb": { ownership: "japanese", note: "JTB Corp (JP)" },
+    "jtbcorp": { ownership: "japanese", note: "JTB Corp" },
+    "his.co.jp": { ownership: "japanese", note: "HIS Co., Ltd." },
+    "ana.co.jp": { ownership: "japanese", note: "ANA" },
+    "jal.com": { ownership: "japanese", note: "JAL" },
+    "jr-central": { ownership: "japanese", note: "JR Central" },
+    "recruit.co.jp": { ownership: "japanese", note: "Recruit Holdings" },
+    "rakuten": { ownership: "japanese", note: "Rakuten Group" },
+    "softbank": { ownership: "japanese", note: "SoftBank Group" },
+    "linecorp": { ownership: "japanese", note: "LY Corporation / LINE" },
+    "cyberagent": { ownership: "japanese", note: "CyberAgent" },
+    "hoshinoresorts": { ownership: "japanese", note: "Hoshino Resorts" },
+    "tokyu": { ownership: "japanese", note: "Tokyu" },
+    "odakyū": { ownership: "japanese", note: "Odakyu" },
+    "seven-eleven": { ownership: "japanese", note: "Seven & i" },
+    "lawson": { ownership: "japanese", note: "Lawson" },
+    "familymart": { ownership: "japanese", note: "FamilyMart" },
+    "aeon": { ownership: "japanese", note: "AEON" },
+    "mufg": { ownership: "japanese", note: "MUFG" },
+    "mizuho": { ownership: "japanese", note: "Mizuho" },
+    "smbc": { ownership: "japanese", note: "SMBC" },
+    "toyota": { ownership: "japanese", note: "Toyota" },
+    "sony": { ownership: "japanese", note: "Sony" },
+    "panasonic": { ownership: "japanese", note: "Panasonic" },
+    "fujitsu": { ownership: "japanese", note: "Fujitsu" },
+    "hitachi": { ownership: "japanese", note: "Hitachi" },
+    "nippon": { ownership: "japanese", note: "Nippon / JP group signal" },
+    // Foreign-owned / multinational brands known in Japan
+    "booking.com": { ownership: "foreign", note: "Booking Holdings (NL/US)" },
+    "expedia": { ownership: "foreign", note: "Expedia Group (US)" },
+    "agoda": { ownership: "foreign", note: "Agoda / Booking Holdings" },
+    "airbnb": { ownership: "foreign", note: "Airbnb (US)" },
+    "klook": { ownership: "foreign", note: "Klook (HK/SG)" },
+    "hilton": { ownership: "foreign", note: "Hilton (US)" },
+    "marriott": { ownership: "foreign", note: "Marriott (US)" },
+    "hyatt": { ownership: "foreign", note: "Hyatt (US)" },
+    "accor": { ownership: "foreign", note: "Accor (FR)" },
+    "ihg": { ownership: "foreign", note: "IHG (UK)" },
+    "fourseasons": { ownership: "foreign", note: "Four Seasons (CA)" },
+    "google": { ownership: "foreign", note: "Google / Alphabet (US)" },
+    "amazon": { ownership: "foreign", note: "Amazon (US)" },
+    "microsoft": { ownership: "foreign", note: "Microsoft (US)" },
+    "apple": { ownership: "foreign", note: "Apple (US)" },
+    "meta": { ownership: "foreign", note: "Meta (US)" },
+    "uber": { ownership: "foreign", note: "Uber (US)" },
+    "stripe": { ownership: "foreign", note: "Stripe (US/IE)" },
+    "shopify": { ownership: "foreign", note: "Shopify (CA)" },
+    "salesforce": { ownership: "foreign", note: "Salesforce (US)" },
+    "cloudflare": { ownership: "foreign", note: "Cloudflare (US)" },
+    "openai": { ownership: "foreign", note: "OpenAI (US)" },
+    "anthropic": { ownership: "foreign", note: "Anthropic (US)" },
+    "gitlab": { ownership: "foreign", note: "GitLab" },
+    "datadog": { ownership: "foreign", note: "Datadog (US)" },
+    "twilio": { ownership: "foreign", note: "Twilio (US)" },
+    "zendesk": { ownership: "foreign", note: "Zendesk" },
+    "hubspot": { ownership: "foreign", note: "HubSpot (US)" },
+    "canva": { ownership: "foreign", note: "Canva (AU)" },
+    "figma": { ownership: "foreign", note: "Figma (US)" },
+    "wise": { ownership: "foreign", note: "Wise (UK)" },
+    "paypay": { ownership: "mixed", note: "PayPay (SoftBank / Yahoo JP joint)" },
+  };
+
+  // Agency / staffing signals — only when explicit in text
+  const AGENCY_STRONG = /人材紹介|人材派遣|派遣社員|派遣スタッフ|登録型派遣|紹介予定派遣|staffing agency|recruitment agency|temp agency|人材ビジネス|派遣会社|はけん|haken\b|派遣の求人/i;
+  const DIRECT_STRONG = /正社員募集|直接雇用|自社採用|direct hire|in-house recruitment|当社採用|社員登用/i;
+
+  function lookupEmployerEvidence(company, url) {
+    const blob = (String(company || "") + " " + String(url || "")).toLowerCase();
+    for (const [key, info] of Object.entries(EMPLOYER_EVIDENCE)) {
+      if (blob.includes(key.toLowerCase())) return { ...info, key };
+    }
+    return null;
+  }
+
+  /**
+   * Ownership: japanese | foreign | mixed | unknown
+   * Never guess from job language or location alone.
+   */
+  function classifyCompanyOwnership(job) {
+    const hit = lookupEmployerEvidence(job.company, job.url || job.companyUrl);
+    if (hit) {
+      return {
+        ownership: hit.ownership,
+        ownershipLabel: ({
+          japanese: "Japanese Company",
+          foreign: "Foreign-owned Company",
+          mixed: "Multinational / Mixed"
+        })[hit.ownership] || "Unknown",
+        ownershipEvidence: hit.note,
+        ownershipVerified: true
+      };
+    }
+    return {
+      ownership: "unknown",
+      ownershipLabel: "Employer Type Not Verified",
+      ownershipEvidence: "",
+      ownershipVerified: false
+    };
+  }
+
+  /**
+   * Channel: direct | agency | staffing | unknown
+   * Listing on Indeed alone is NOT agency evidence.
+   */
+  function classifyHiringChannel(job) {
+    const text = [job.title, job.company, job.description, job.source].map(x => String(x || "")).join(" ");
+    if (AGENCY_STRONG.test(text)) {
+      const staffing = /派遣|haken|temp agency|staffing|登録型派遣/i.test(text);
+      return {
+        channel: staffing ? "staffing" : "agency",
+        channelLabel: staffing ? "Staffing / Dispatch Agency" : "Recruitment Agency",
+        channelEvidence: "Explicit agency/dispatch wording in listing",
+        channelVerified: true
+      };
+    }
+    if (DIRECT_STRONG.test(text)) {
+      return {
+        channel: "direct",
+        channelLabel: "Direct Employer",
+        channelEvidence: "Explicit direct-hire wording",
+        channelVerified: true
+      };
+    }
+    // Greenhouse/Lever/Ashby company boards are typically the employer's own board
+    if (/greenhouse\.io|boards\.greenhouse|lever\.co|ashbyhq\.com/i.test(String(job.url || ""))) {
+      return {
+        channel: "direct",
+        channelLabel: "Direct Employer",
+        channelEvidence: "Employer ATS career board URL",
+        channelVerified: true
+      };
+    }
+    return {
+      channel: "unknown",
+      channelLabel: "Hiring Channel Not Verified",
+      channelEvidence: "",
+      channelVerified: false
+    };
+  }
+
+  function applyEmployerClassification(job) {
+    const o = classifyCompanyOwnership(job);
+    const c = classifyHiringChannel(job);
+    Object.assign(job, o, c);
+    return job;
   }
 
 
@@ -2346,6 +2501,7 @@ Rafat Kotaki`;
     japanRelevant.forEach(j => {
       j.jobLevel = classifyJobLevel(j);
       j.japanLocationScore = scoreJapanLocation(j);
+      applyEmployerClassification(j);
       j.availability = j.url && /^https?:\/\//i.test(j.url) ? "feed_listing" : "no_url";
       j.recordType = "vacancy_feed";
       j.easyApply = false;
@@ -2599,6 +2755,16 @@ Rafat Kotaki`;
         ${job.salary ? `<span class="chip">💰 ${esc(job.salary)}</span>` : ""}
         <span class="chip">📎 ${esc(job.source || "")}</span>
         <span class="chip">${tx("Assisted apply", "アシスト応募")}</span>
+      </div>
+      <div class="job-meta employer-tags" style="margin-top:4px">
+        <span class="chip ${job.ownershipVerified ? "verified" : "unverified"}" title="${esc(job.ownershipEvidence || "")}">🏢 ${esc(tx(
+          job.ownershipLabel || "Employer Type Not Verified",
+          ({japanese:"日本企業",foreign:"外資系",mixed:"外資・合弁",unknown:"企業区分未確認"})[job.ownership] || "企業区分未確認"
+        ))}</span>
+        <span class="chip ${job.channelVerified ? "verified" : "unverified"}" title="${esc(job.channelEvidence || "")}">🤝 ${esc(tx(
+          job.channelLabel || "Hiring Channel Not Verified",
+          ({direct:"直接雇用",agency:"人材紹介",staffing:"派遣",unknown:"採用経路未確認"})[job.channel] || "採用経路未確認"
+        ))}</span>
       </div>
       ${reasons.length ? `<div class="match-reasons">${reasons.map(r => `· ${esc(r)}`).join("<br>")}</div>` : ""}
       <div class="job-actions">
@@ -3775,8 +3941,9 @@ Rafat Kotaki`;
       render();
     });
     document.getElementById("btnNrNext")?.addEventListener("click", () => {
-      const step = STATE.noResumeStep || 1;
-      if (step === 1 && !(STATE.categories || []).length) {
+      const step = STATE.guidedStep || STATE.noResumeStep || 1;
+      // Categories are selected on step 2 (step 1 = difficulty only)
+      if (step === 2 && !(STATE.categories || []).length) {
         say(tx("Select at least one category", "カテゴリを1つ以上選んでください"), 3);
         return;
       }
