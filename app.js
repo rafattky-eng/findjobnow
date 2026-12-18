@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V29.0.0-phase4 — Structured resume analysis + Japan discovery + occupation matching
+ * FindJob Now V29.0.0-phase5 — Structured resume analysis + Japan discovery + occupation matching
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "29.0.0-phase4";
+  const APP_VERSION = "29.0.0-phase5";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -49,6 +49,8 @@ Rafat Kotaki`;
         executive: false, management: false, entryLevel: false, any: true
       },
       jobLevels: ["low", "medium"], // V26: low | medium | high (multi-select)
+      languageRequirement: "", // Phase 5: no-resume language preference
+      noResumeStep: 1,
       categories: [],             // tourism, hotel, ...
       locationFilters: [],        // Tokyo, Yokohama, Osaka, ...
       executiveMode: false,       // only when High selected & user opts in
@@ -553,6 +555,86 @@ Rafat Kotaki`;
     if (typeof value === "number" && value === 0) return "missing";
     return "ok";
   }
+
+  // V26 job-level classifiers
+  const LEVEL_PATTERNS = {
+    high: /\b(director|general manager|country manager|managing director|vice president|\bvp\b|head of|chief |c-level|executive advisor|regional manager|operations director|business development director|strategic partnerships|president|ceo|coo|cfo)\b/i,
+    medium: /\b(supervisor|team leader|coordinator|consultant|account executive|business development executive|assistant manager|office manager|operations specialist|senior |lead |manager\b|customer success)\b/i,
+    low: /\b(assistant|staff|receptionist|front.?desk|customer service|hotel staff|reservation agent|retail|warehouse|delivery|data entry|administrative assistant|part.?time|アルバイト|パート|entry.?level|junior|trainee|intern|crew|support|clerk|cashier|bell|housekeep|restaurant staff|sales assistant|tourism assistant|travel assistant|general support|未経験)\b/i
+  };
+
+  function classifyJobLevel(job) {
+    // V28: classify from the TITLE only; description keywords never decide the level
+    const title = String(job.title || "");
+    if (/assistant (general )?manager|assistant director|deputy manager|sales executive|account executive|customer (support|service|success) (manager|lead)|customer success/i.test(title)) return "medium";
+    if (/\b(managing director|general manager|country manager|regional (director|manager)|director|vice president|vp|head of|chief|ceo|coo|cfo|cto|executive advisor|president)\b/i.test(title)) return "high";
+    if (LEVEL_PATTERNS.medium.test(title)) return "medium";
+    if (LEVEL_PATTERNS.low.test(title)) return "low";
+    return "unclassified";
+  }
+
+  function selectedJobLevels() {
+    const levels = (STATE.jobLevels || []).filter(x => ["low","medium","high"].includes(x));
+    return levels.length ? levels : ["low", "medium", "high"];
+  }
+
+  function generateRecommendedJobTitles(text, flags, years, seniority) {
+    // V26: titles follow selected job levels — never force director/GM list
+    const levels = selectedJobLevels();
+    const titles = new Set();
+    const isTravel = flags.travel || flags.tourism || flags.hospitality ||
+      /ota|airline|hotel|hospitality|tourism|travel|inbound|outbound/i.test(text || "");
+    const cats = STATE.categories || [];
+
+    const LOW = [
+      "Hotel Staff", "Front Desk Staff", "Receptionist", "Customer Service Representative",
+      "Travel Assistant", "Tourism Assistant", "Reservation Agent", "Sales Assistant",
+      "Retail Assistant", "Restaurant Staff", "Office Assistant", "Administrative Assistant",
+      "General Assistant", "Data Entry", "Warehouse Staff", "Part-time Staff",
+      "Hotel スタッフ", "フロントスタッフ", "受付", "カスタマーサポート", "旅行アシスタント",
+      "予約係", "販売スタッフ", "事務アシスタント", "アルバイト", "未経験歓迎"
+    ];
+    const MED = [
+      "Travel Consultant", "Senior Travel Consultant", "Operations Coordinator",
+      "Business Development Executive", "Account Executive", "Sales Coordinator",
+      "Reservation Supervisor", "Hotel Supervisor", "Assistant Manager", "Office Manager",
+      "Customer Success Specialist", "Team Leader", "Operations Specialist",
+      "Travel Coordinator", "Tourism Coordinator"
+    ];
+    const HIGH = [
+      "Travel Operations Director", "General Manager", "Country Manager",
+      "Business Development Director", "Operations Director", "Regional Manager",
+      "Managing Director", "Head of Partnerships", "Strategic Partnerships Director",
+      "Hotel General Manager", "Senior Consultant", "Executive Advisor"
+    ];
+
+    if (levels.includes("low")) LOW.forEach(t => titles.add(t));
+    if (levels.includes("medium")) MED.forEach(t => titles.add(t));
+    if (levels.includes("high")) HIGH.forEach(t => titles.add(t));
+
+    // Category-specific boosts (still respect level)
+    if (cats.some(c => /hotel|hospitality/i.test(c))) {
+      if (levels.includes("low")) ["Hotel Staff", "Front Desk Staff", "Housekeeping Staff"].forEach(t => titles.add(t));
+      if (levels.includes("medium")) ["Hotel Supervisor", "Assistant Hotel Manager"].forEach(t => titles.add(t));
+      if (levels.includes("high")) ["Hotel General Manager", "Hospitality Director"].forEach(t => titles.add(t));
+    }
+    if (cats.some(c => /travel|tourism/i.test(c)) || isTravel) {
+      if (levels.includes("low")) ["Travel Assistant", "Tourism Assistant", "Reservation Agent"].forEach(t => titles.add(t));
+      if (levels.includes("medium")) ["Travel Consultant", "Tour Operations Coordinator"].forEach(t => titles.add(t));
+    }
+    if (cats.some(c => /retail|warehouse|logistics/i.test(c))) {
+      if (levels.includes("low")) ["Retail Assistant", "Warehouse Staff", "Delivery Support"].forEach(t => titles.add(t));
+    }
+    if (cats.some(c => /restaurant|飲食/i.test(c))) {
+      if (levels.includes("low")) ["Restaurant Staff", "Kitchen Staff", "Hall Staff", "Cafe Staff", "ホールスタッフ", "キッチンスタッフ"].forEach(t => titles.add(t));
+      if (levels.includes("medium")) ["Restaurant Supervisor", "Shift Leader", "Restaurant Manager"].forEach(t => titles.add(t));
+    }
+
+    // If nothing selected somehow, default to low+medium
+    if (!titles.size) LOW.concat(MED).forEach(t => titles.add(t));
+    return Array.from(titles).slice(0, 28);
+  }
+
 
   function analyseResume(text) {
     const raw = String(text || "");
@@ -2733,42 +2815,156 @@ Rafat Kotaki`;
   }
 
   function renderNoResumeGoals() {
-    const goals = [
-      ["part-time", tx("Part-Time", "パートタイム")],
-      ["hourly", tx("Hourly Work", "時給ワーク")],
-      ["full-time", tx("Full-Time", "フルタイム")],
-      ["executive", tx("Executive", "エグゼクティブ")],
-      ["remote", tx("Remote", "リモート")],
-      ["any", tx("Any Job", "すべて")]
-    ];
-    return `<div class="screen-enter" style="padding:16px">
-      <h2 style="margin:0 0 4px">${tx("Choose Goal", "目標を選ぶ")}</h2>
-      <p style="color:var(--mu);font-size:13px">${tx("Select all that apply", "該当するものをすべて選択")}</p>
-      <div class="chk-grid">
-        ${goals.map(([v, l]) => chk(STATE.goals, l, v, "goals")).join("")}
-      </div>
-      ${nextStep(tx("Next: pick categories", "次：カテゴリを選択"))}
-      <button type="button" class="btn primary" id="btnGoalsNext" style="width:100%;min-height:52px;margin-top:12px">${tx("Continue", "続ける")}</button>
-    </div>`;
+    // Phase 5: step 1 is now categories-first via unified wizard
+    return renderNoResumeWizard();
   }
 
   function renderNoResumeCategories() {
+    return renderNoResumeWizard();
+  }
+
+  function renderNoResumeWizard() {
+    const step = Math.min(6, Math.max(1, STATE.noResumeStep || 1));
     const cats = [
-      ["tourism", "Tourism"], ["travel", "Travel"], ["hotel", "Hotel"],
-      ["hospitality", "Hospitality"], ["retail", "Retail"], ["restaurant", "Restaurant"],
-      ["customer-service", "Customer Service"], ["warehouse", "Warehouse"],
-      ["delivery", "Delivery"], ["office", "Office Work"], ["remote-work", "Remote Work"]
+      ["restaurant", "Restaurant", "飲食・レストラン"],
+      ["hotel", "Hotel", "ホテル"],
+      ["tourism", "Tourism", "観光"],
+      ["travel", "Travel", "旅行"],
+      ["hospitality", "Hospitality", "ホスピタリティ"],
+      ["retail", "Retail", "販売"],
+      ["customer-service", "Customer Service", "カスタマーサービス"],
+      ["warehouse", "Warehouse", "倉庫"],
+      ["delivery", "Delivery", "配送"],
+      ["office", "Office Administration", "事務"],
+      ["technology", "Technology", "テクノロジー"]
     ];
+    const locs = ["Tokyo", "Nerima", "Shinjuku", "Shibuya", "Ikebukuro", "Yokohama", "Osaka", "Kyoto", "Nagoya", "Fukuoka", "Anywhere Japan", "Remote"];
+    const emp = [
+      ["fullTime", "Full-time", "正社員"],
+      ["partTime", "Part-time", "パート"],
+      ["contract", "Contract", "契約"],
+      ["temporary", "Temporary", "派遣・臨時"],
+      ["freelance", "Freelance", "フリーランス"],
+      ["any", "Any", "指定なし"]
+    ];
+    const levels = [
+      ["entry", "No experience / Entry", "未経験・初級", ["low"]],
+      ["medium", "Medium", "中級", ["medium"]],
+      ["management", "Management", "管理職", ["medium", "high"]],
+      ["executive", "Executive", "幹部", ["high"]],
+      ["any", "Any level", "レベル指定なし", ["low", "medium", "high"]]
+    ];
+    const langs = [
+      ["none", "Japanese not required", "日本語不要"],
+      ["basic", "Basic Japanese", "簡単な日本語"],
+      ["N5", "JLPT N5", "JLPT N5"],
+      ["N4", "JLPT N4", "JLPT N4"],
+      ["N3", "JLPT N3", "JLPT N3"],
+      ["N2", "JLPT N2", "JLPT N2"],
+      ["N1", "JLPT N1", "JLPT N1"],
+      ["english", "English-speaking positions", "英語職"],
+      ["any", "Any language requirement", "言語指定なし"]
+    ];
+
+    const chip = (on, label) => `${on ? "✅" : "⬜"} ${label}`;
+    const stepsLabel = tx(`Step ${step} of 6`, `ステップ ${step} / 6`);
+
+    let body = "";
+    if (step === 1) {
+      body = `
+        <h2 style="margin:0 0 4px">${tx("Job category", "職種カテゴリ")}</h2>
+        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("Select at least one. This is mandatory for relevant results.", "1つ以上選択（必須）。関連する求人だけを表示します。")}</p>
+        <div class="chk-grid">
+          ${cats.map(([v, en, jp]) => {
+            const on = (STATE.categories || []).includes(v);
+            return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-cat="${v}">${chip(on, tx(en, jp))}</button>`;
+          }).join("")}
+        </div>`;
+    } else if (step === 2) {
+      body = `
+        <h2 style="margin:0 0 4px">${tx("Preferred location", "希望勤務地")}</h2>
+        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("Select one or more.", "1つ以上選択")}</p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          ${locs.map(l => {
+            const on = (STATE.locationFilters || []).includes(l);
+            return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-loc="${esc(l)}">${chip(on, l)}</button>`;
+          }).join("")}
+        </div>`;
+    } else if (step === 3) {
+      const pref = STATE.preferences || {};
+      body = `
+        <h2 style="margin:0 0 4px">${tx("Employment type", "雇用形態")}</h2>
+        <div class="chk-grid">
+          ${emp.map(([k, en, jp]) => {
+            const on = k === "any" ? !!pref.any : !!pref[k];
+            return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-emp="${k}">${chip(on, tx(en, jp))}</button>`;
+          }).join("")}
+        </div>`;
+    } else if (step === 4) {
+      const cur = STATE.jobLevels || [];
+      body = `
+        <h2 style="margin:0 0 4px">${tx("Experience level", "経験レベル")}</h2>
+        <div class="chk-grid">
+          ${levels.map(([id, en, jp, lv]) => {
+            const on = id === "any" ? (cur.includes("low") && cur.includes("medium") && cur.includes("high"))
+              : id === "entry" ? (cur.includes("low") && !cur.includes("high"))
+              : id === "medium" ? (cur.includes("medium") && !cur.includes("high") && !cur.includes("low"))
+              : id === "management" ? (cur.includes("medium") && cur.includes("high"))
+              : id === "executive" ? (cur.includes("high") && !cur.includes("low"))
+              : false;
+            // simpler: match by data
+            return `<button type="button" class="chip" data-nr-level="${id}">${tx(en, jp)}</button>`;
+          }).join("")}
+        </div>
+        <p style="font-size:12px;color:var(--mu);margin-top:10px">${tx("Current levels: ", "現在のレベル: ")}${(STATE.jobLevels || []).join(", ") || "—"}</p>`;
+    } else if (step === 5) {
+      body = `
+        <h2 style="margin:0 0 4px">${tx("Language requirements", "言語条件")}</h2>
+        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("We do not assume your Japanese level.", "日本語レベルは仮定しません。")}</p>
+        <div class="chk-grid">
+          ${langs.map(([id, en, jp]) => {
+            const on = (STATE.languageRequirement || "") === id;
+            return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-lang="${id}">${chip(on, tx(en, jp))}</button>`;
+          }).join("")}
+        </div>`;
+    } else {
+      const pref = STATE.preferences || {};
+      const empBits = [];
+      if (pref.fullTime) empBits.push(tx("Full-time", "正社員"));
+      if (pref.partTime) empBits.push(tx("Part-time", "パート"));
+      if (pref.contract) empBits.push(tx("Contract", "契約"));
+      if (pref.temporary) empBits.push(tx("Temporary", "派遣"));
+      if (pref.freelance) empBits.push(tx("Freelance", "フリーランス"));
+      if (pref.any || !empBits.length) empBits.push(tx("Any", "指定なし"));
+      const rows = [
+        [tx("Categories", "カテゴリ"), (STATE.categories || []).join(", ") || "—"],
+        [tx("Locations", "勤務地"), (STATE.locationFilters || []).join(", ") || "—"],
+        [tx("Employment", "雇用形態"), empBits.join(", ")],
+        [tx("Levels", "レベル"), (STATE.jobLevels || []).join(", ") || "—"],
+        [tx("Language", "言語"), STATE.languageRequirement || tx("Any", "指定なし")]
+      ];
+      body = `
+        <h2 style="margin:0 0 4px">${tx("Confirm your search", "検索条件の確認")}</h2>
+        <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("Search starts only after you confirm on the next screen.", "次の画面で確定するまで検索は始まりません。")}</p>
+        <div class="fj-confirm-grid">
+          ${rows.map(([k,v]) => `<div class="fj-confirm-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")}
+        </div>`;
+    }
+
+    const canNext = step < 6
+      ? (step === 1 ? (STATE.categories || []).length > 0 : true)
+      : true;
+
     return `<div class="screen-enter" style="padding:16px">
-      <h2 style="margin:0 0 4px">${tx("Categories", "カテゴリ")}</h2>
-      <p style="color:var(--mu);font-size:13px">${tx("Select all that apply", "該当するものをすべて選択")}</p>
-      <div class="chk-grid">
-        ${cats.map(([v, l]) => chk(STATE.categories, l, v, "categories")).join("")}
+      <div style="font-size:12px;color:var(--ac);font-weight:700;margin-bottom:8px">${stepsLabel} · ${tx("No resume", "履歴書なし")}</div>
+      ${body}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:18px">
+        <button type="button" class="btn secondary" id="btnNrBack" ${step <= 1 ? "disabled" : ""}>${tx("Back", "戻る")}</button>
+        ${step < 6
+          ? `<button type="button" class="btn primary" id="btnNrNext" ${!canNext ? "disabled" : ""}>${tx("Next", "次へ")}</button>`
+          : `<button type="button" class="btn primary pulse" id="btnNrConfirmSearch">${tx("Review & Search", "確認して検索")}</button>`}
       </div>
-      ${nextStep(tx("Find real opportunities", "実際の求人を探す"))}
-      <button type="button" class="btn primary pulse" id="btnFindFromCats" style="width:100%;min-height:52px;margin-top:12px">
-        🔍 ${tx("Find Real Opportunities", "実際の求人を探す")}
-      </button>
+      ${step === 1 && !(STATE.categories || []).length ? `<p style="font-size:12px;color:var(--warn,#FACC15);margin-top:10px">${tx("Select at least one category to continue.", "続行するにはカテゴリを1つ以上選んでください。")}</p>` : ""}
     </div>`;
   }
 
@@ -3232,9 +3428,95 @@ Rafat Kotaki`;
     });
     document.getElementById("btnNoResume")?.addEventListener("click", () => {
       STATE.flow = "noresume";
+      STATE.noResumeStep = 1;
+      STATE.categories = STATE.categories || [];
       STATE.view = "goals";
       persist();
       render();
+    });
+
+    // Phase 5 no-resume wizard controls
+    document.querySelectorAll("[data-nr-cat]").forEach(el => {
+      el.addEventListener("click", () => {
+        const v = el.dataset.nrCat;
+        STATE.categories = STATE.categories || [];
+        const i = STATE.categories.indexOf(v);
+        if (i >= 0) STATE.categories.splice(i, 1);
+        else STATE.categories.push(v);
+        persist();
+        render();
+      });
+    });
+    document.querySelectorAll("[data-nr-loc]").forEach(el => {
+      el.addEventListener("click", () => {
+        const v = el.dataset.nrLoc;
+        STATE.locationFilters = STATE.locationFilters || [];
+        const i = STATE.locationFilters.indexOf(v);
+        if (i >= 0) STATE.locationFilters.splice(i, 1);
+        else STATE.locationFilters.push(v);
+        persist();
+        render();
+      });
+    });
+    document.querySelectorAll("[data-nr-emp]").forEach(el => {
+      el.addEventListener("click", () => {
+        const k = el.dataset.nrEmp;
+        STATE.preferences = STATE.preferences || {};
+        if (k === "any") {
+          STATE.preferences = { ...STATE.preferences, fullTime: false, partTime: false, contract: false, temporary: false, freelance: false, any: true };
+        } else {
+          STATE.preferences.any = false;
+          STATE.preferences[k] = !STATE.preferences[k];
+        }
+        persist();
+        render();
+      });
+    });
+    document.querySelectorAll("[data-nr-level]").forEach(el => {
+      el.addEventListener("click", () => {
+        const id = el.dataset.nrLevel;
+        const map = {
+          entry: ["low"],
+          medium: ["medium"],
+          management: ["medium", "high"],
+          executive: ["high"],
+          any: ["low", "medium", "high"]
+        };
+        STATE.jobLevels = map[id] || ["low", "medium"];
+        STATE.executiveMode = id === "executive";
+        persist();
+        render();
+      });
+    });
+    document.querySelectorAll("[data-nr-lang]").forEach(el => {
+      el.addEventListener("click", () => {
+        STATE.languageRequirement = el.dataset.nrLang || "";
+        persist();
+        render();
+      });
+    });
+    document.getElementById("btnNrBack")?.addEventListener("click", () => {
+      STATE.noResumeStep = Math.max(1, (STATE.noResumeStep || 1) - 1);
+      persist();
+      render();
+    });
+    document.getElementById("btnNrNext")?.addEventListener("click", () => {
+      const step = STATE.noResumeStep || 1;
+      if (step === 1 && !(STATE.categories || []).length) {
+        say(tx("Select at least one category", "カテゴリを1つ以上選んでください"), 3);
+        return;
+      }
+      STATE.noResumeStep = Math.min(6, step + 1);
+      persist();
+      render();
+    });
+    document.getElementById("btnNrConfirmSearch")?.addEventListener("click", () => {
+      // Apply categories as mandatory; open search confirmation (no auto-fetch)
+      STATE.view = "jobs";
+      STATE.packageReady = true;
+      persist();
+      render();
+      requestSearch();
     });
     document.getElementById("btnLoadProfile")?.addEventListener("click", () => {
       document.getElementById("packageInput")?.click();

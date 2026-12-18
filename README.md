@@ -1,6 +1,6 @@
-# FindJob Now PWA v29.0.0-phase4
+# FindJob Now PWA v29.0.0-phase5
 
-Phases 1–3: confirmation, occupation matching, Japan external discovery.
-Phase 4: structured resume analysis (full work history, education, certs, field status, preserve edits).
+Bugfix: restored generateRecommendedJobTitles / classifyJobLevel (resume upload crash).
+Phase 5: no-resume 6-step wizard (category → location → employment → level → language → confirm → search confirmation).
 
-SW: `fj-v29.0.0-phase4`
+SW: `fj-v29.0.0-phase5`
