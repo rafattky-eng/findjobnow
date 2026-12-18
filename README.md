@@ -1,8 +1,7 @@
-# FindJob Now PWA v29.0.0-phase2
+# FindJob Now PWA v29.0.0-phase3
 
-Phase 1: search confirmation, safe Clear/Edit, abortable search.
-Phase 2: strict occupation matching (title-first); filters bar no longer sticky (full-page results).
+Phase 1: search confirmation.
+Phase 2: strict occupation matching; full-page results.
+Phase 3: Japan-first external discovery (category-prefilled Indeed JP / 求人ボックス / Townwork / Baitoru / etc.). No fake jobs. No multi-tab spam.
 
-Deploy all root files to GitHub Pages. SW cache: `fj-v29.0.0-phase2`.
-
-See CHANGELOG.md and PHASE2-REPORT.md.
+SW: `fj-v29.0.0-phase3`

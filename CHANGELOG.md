@@ -1,12 +1,15 @@
-# FindJob Now v29.0.0-phase2
+# FindJob Now v29.0.0-phase3
+
+## v29.0.0-phase3
+- **Japan-first discovery:** Category/location-aware external search links (Indeed Japan, 求人ボックス, スタンバイ, タウンワーク, バイトル, ハローワーク, GaijinPot, Jobs in Japan, CareerCross, Daijob, HotelCareer).
+- Restaurant / hotel / part-time searches use **飲食・ホール・キッチン・アルバイト** style queries — not executive defaults.
+- Jobs page always shows **Japan real job search (external)** panel; emphasized when in-app results are empty.
+- Japan Deep Search opens a **picker** (one board at a time) instead of 8 tabs.
+- Honest labeling: external links are not claimed as in-app verified vacancies. No invented job cards.
+- In-app Remotive/Greenhouse feeds still run; strict occupation filter remains.
 
 ## v29.0.0-phase2
-- **Full-page results:** Filters bar is no longer sticky; it scrolls away so job cards are not covered on iPhone.
-- **Strict occupation matching (title-first):** Selected categories (e.g. Restaurant) require occupation match from the **job title**. Employer industry alone does not qualify a role.
-- **Hard exclusion:** Software/engineer/developer titles are excluded when the user selects restaurant, hotel, tourism, retail, etc.
-- EN + JP occupation dictionaries for restaurant, hotel, tourism, travel, retail, customer service, warehouse, delivery, office admin, technology, hospitality.
-- Empty results stay empty — no unrelated filler jobs. Clearer empty-state copy when categories are set.
-- Phase 1 confirmation workflow retained.
+- Non-sticky filters; title-first occupation matching; tech titles excluded from restaurant/hotel/etc.
 
 ## v29.0.0-phase1
-- Re-search / Edit / Clear confirmation workflow; abortable search; personal data preserved on Clear.
+- Search confirmation; safe Clear/Edit; abortable search.

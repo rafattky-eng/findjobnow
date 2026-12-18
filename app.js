@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V29.0.0-phase2 — Strict occupation matching + non-sticky results layout
+ * FindJob Now V29.0.0-phase3 — Japan-first external discovery + occupation matching + confirmation
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "29.0.0-phase2";
+  const APP_VERSION = "29.0.0-phase3";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -1329,53 +1329,282 @@ Rafat Kotaki`;
     }).slice(0, 20);
   }
 
-  // ─── V25.0 Japan Deep Search Mode ──────────────────────────────────
-  function buildJapanDeepSearchLinks() {
-    const profile = STATE.profile || {};
-    const roles = (profile.preferredRoles || []).slice(0, 4);
-    const skills = (profile.skills || []).slice(0, 5);
+  // ─── V29 Phase 3: Japan-first discovery (external search; no fake jobs) ──
+  /**
+   * Build Japanese + English query terms from selected categories / prefs.
+   * Does NOT inject travel/executive defaults when user selected restaurant, etc.
+   */
+  function japanSearchContext() {
+    const cats = (STATE.categories || []).map(c => String(c).toLowerCase());
     const locs = STATE.locationFilters || [];
-    const locStr = locs.length ? locs.join(" OR ") : "Tokyo";
-    const roleStr = roles.length ? roles.join(" OR ") : "Business Development OR General Manager OR Director";
-    const kwBase = [roleStr, "Japan", locStr].filter(Boolean).join(" ");
-    const q = encodeURIComponent(kwBase);
-    const qRole = encodeURIComponent(roles[0] || "Director");
-    const qLoc = encodeURIComponent(locs[0] || "Tokyo");
-    const links = [
-      { name: "LinkedIn", url: `https://www.linkedin.com/jobs/search/?keywords=${q}&location=Japan` },
-      { name: "Indeed Japan", url: `https://jp.indeed.com/jobs?q=${q}&l=${encodeURIComponent(locStr)}` },
-      { name: "Jobs in Japan", url: `https://jobsinjapan.com/job-search/?keyword=${qRole}` },
-      { name: "GaijinPot", url: `https://jobs.gaijinpot.com/job/index/page/1/lang/en?keyword=${qRole}` },
-      { name: "CareerCross", url: `https://www.careercross.com/en/job-search?keyword=${qRole}` },
-      { name: "Daijob", url: `https://www.daijob.com/en/jobs?keyword=${qRole}` },
-      { name: "HelloWorld Japan", url: `https://helloworldjapan.com/en/job` },
-      { name: "Google Jobs", url: `https://www.google.com/search?q=${q}+jobs&ibp=htl;jobs` },
-      { name: "HotelCareer", url: `https://www.hotelcareer.jp/` },
-      { name: "Mynavi", url: `https://tenshoku.mynavi.jp/` },
-      { name: "KyujinBox", url: `https://xn--pckua2a7gp15o89zb.com/` },
-      { name: "Townwork", url: `https://townwork.net/` },
-      { name: "Baitoru", url: `https://www.baitoru.com/` }
+    const pref = STATE.preferences || {};
+    const levels = selectedJobLevels();
+
+    // Location for JP boards
+    let locJp = "東京";
+    let locEn = "Tokyo";
+    if (locs.length) {
+      const L0 = String(locs[0]);
+      const map = {
+        Tokyo: ["東京", "Tokyo"], Yokohama: ["横浜", "Yokohama"], Osaka: ["大阪", "Osaka"],
+        Kyoto: ["京都", "Kyoto"], Nagoya: ["名古屋", "Nagoya"], Fukuoka: ["福岡", "Fukuoka"],
+        Nerima: ["練馬", "Nerima"], Shinjuku: ["新宿", "Shinjuku"], Shibuya: ["渋谷", "Shibuya"],
+        Ikebukuro: ["池袋", "Ikebukuro"], Remote: ["リモート", "Remote"],
+        "Anywhere Japan": ["日本", "Japan"]
+      };
+      for (const [k, v] of Object.entries(map)) {
+        if (L0.toLowerCase() === k.toLowerCase() || L0.includes(k)) {
+          locJp = v[0]; locEn = v[1]; break;
+        }
+      }
+    }
+
+    // Occupation keywords — category drives, never default to Director/GM
+    let kwJp = [];
+    let kwEn = [];
+    let tier = "domestic"; // domestic | international | any
+    const add = (jp, en) => { kwJp.push(...jp); kwEn.push(...en); };
+
+    if (cats.some(c => /restaurant|飲食/.test(c))) {
+      add(["飲食", "ホール", "キッチン", "調理補助", "レストラン"], ["restaurant", "kitchen staff", "waiter", "cafe"]);
+      tier = "domestic";
+    }
+    if (cats.some(c => /hotel|宿泊/.test(c))) {
+      add(["ホテル", "フロント", "宿泊", "客室"], ["hotel", "front desk", "concierge"]);
+      tier = "domestic";
+    }
+    if (cats.some(c => /tourism|観光/.test(c))) {
+      add(["観光", "ツアー", "ガイド"], ["tourism", "tour guide"]);
+    }
+    if (cats.some(c => /travel|旅行/.test(c))) {
+      add(["旅行", "旅行会社", "予約"], ["travel", "travel consultant"]);
+      tier = "international";
+    }
+    if (cats.some(c => /retail|販売/.test(c))) {
+      add(["販売", "店舗", "レジ"], ["retail", "store staff"]);
+      tier = "domestic";
+    }
+    if (cats.some(c => /warehouse|倉庫|logistics/.test(c))) {
+      add(["倉庫", "ピッキング", "仕分け"], ["warehouse", "picker"]);
+      tier = "domestic";
+    }
+    if (cats.some(c => /delivery|配送/.test(c))) {
+      add(["配送", "配達", "ドライバー"], ["delivery", "driver"]);
+    }
+    if (cats.some(c => /customer/.test(c))) {
+      add(["カスタマーサポート", "コールセンター", "接客"], ["customer service", "call center"]);
+    }
+    if (cats.some(c => /office|admin|事務/.test(c))) {
+      add(["事務", "受付", "オフィス"], ["office", "administrative assistant"]);
+    }
+    if (cats.some(c => /tech|software|it\b|開発/.test(c))) {
+      add(["エンジニア", "開発"], ["software engineer", "developer"]);
+      tier = "international";
+    }
+    if (cats.some(c => /hospitality|ホスピタリティ/.test(c))) {
+      add(["ホテル", "飲食", "接客", "ホスピタリティ"], ["hospitality", "hotel", "restaurant"]);
+    }
+
+    // If no category, use mild generic Japan job terms (not executive)
+    if (!kwJp.length) {
+      const roles = (STATE.profile && STATE.profile.preferredRoles) || [];
+      if (roles.length) {
+        kwEn = roles.slice(0, 3).map(String);
+        kwJp = roles.slice(0, 3).map(String);
+      } else {
+        add(["求人", "スタッフ"], ["staff", "jobs Japan"]);
+      }
+    }
+
+    // Employment hints for Indeed jt= param
+    let jt = "";
+    if (pref.partTime && !pref.fullTime) jt = "parttime";
+    else if (pref.fullTime && !pref.partTime) jt = "fulltime";
+    else if (pref.contract) jt = "contract";
+    else if (pref.temporary) jt = "temporary";
+
+    if (pref.partTime) {
+      kwJp.push("アルバイト", "パート");
+      kwEn.push("part-time");
+    }
+
+    // de-dupe
+    const uniq = a => [...new Set(a.filter(Boolean))];
+    return {
+      locJp, locEn, locs,
+      kwJp: uniq(kwJp).slice(0, 6),
+      kwEn: uniq(kwEn).slice(0, 6),
+      jt, tier, cats, levels
+    };
+  }
+
+  /**
+   * Category-specific Japan external search links.
+   * These are REAL search pages — not in-app vacancy objects.
+   * Labeled external; never presented as verified in-feed jobs.
+   */
+  function buildJapanExternalSearchLinks() {
+    const ctx = japanSearchContext();
+    const qJp = encodeURIComponent(ctx.kwJp.join(" "));
+    const qEn = encodeURIComponent(ctx.kwEn.join(" "));
+    const locJp = encodeURIComponent(ctx.locJp);
+    const locEn = encodeURIComponent(ctx.locEn);
+    const jt = ctx.jt ? `&jt=${encodeURIComponent(ctx.jt)}` : "";
+
+    const domestic = [
+      {
+        name: "Indeed Japan",
+        tier: "Tier1",
+        note: tx("Largest JP job search — prefilled keywords", "日本最大級の検索（キーワード入力済）"),
+        url: `https://jp.indeed.com/jobs?q=${qJp}&l=${locJp}${jt}`
+      },
+      {
+        name: "求人ボックス",
+        tier: "Tier1",
+        note: tx("Aggregates many JP boards", "複数求人サイトを横断検索"),
+        url: `https://xn--pckua2a7gp15o89zb.com/search?query=${qJp}&location=${locJp}`
+      },
+      {
+        name: "スタンバイ",
+        tier: "Tier1",
+        note: tx("Yahoo! Japan jobs", "Yahoo! Japan 求人"),
+        url: `https://jp.stanby.com/search?q=${qJp}&l=${locJp}`
+      },
+      {
+        name: "タウンワーク",
+        tier: "Tier1",
+        note: tx("Part-time / hourly focus", "アルバイト・パート向け"),
+        url: `https://townwork.net/joSrchRsltList/?ab=2&ks=${qJp}`
+      },
+      {
+        name: "バイトル",
+        tier: "Tier1",
+        note: tx("Part-time jobs Japan", "バイト求人"),
+        url: `https://www.baitoru.com/kanto/jlist/k${encodeURIComponent(ctx.kwJp[0] || "飲食")}/`
+      },
+      {
+        name: "ハローワーク インターネット",
+        tier: "Tier1",
+        note: tx("Official public employment", "公的職業紹介"),
+        url: `https://www.hellowork.mhlw.go.jp/index.html`
+      }
     ];
-    // Employer career deep links for priority companies
-    (PRIORITY_EMPLOYER_DB.travel || []).slice(0, 8).forEach(name => {
-      const e = (typeof JAPAN_TRAVEL_EMPLOYERS !== "undefined" ? JAPAN_TRAVEL_EMPLOYERS : []).find(x => (x.name || "").toLowerCase().includes(name.toLowerCase().split(" ")[0]));
-      if (e && e.career) links.push({ name: name + " Careers", url: e.career });
-    });
-    return links;
+
+    const international = [
+      {
+        name: "GaijinPot Jobs",
+        tier: "Tier2",
+        note: tx("English-friendly Japan roles", "英語可の求人"),
+        url: `https://jobs.gaijinpot.com/job/index/page/1/lang/en?keyword=${qEn}`
+      },
+      {
+        name: "Jobs in Japan",
+        tier: "Tier2",
+        note: tx("International candidates", "外国人向け"),
+        url: `https://jobsinjapan.com/job-search/?keyword=${qEn}`
+      },
+      {
+        name: "CareerCross",
+        tier: "Tier2",
+        note: tx("Bilingual professional", "バイリンガル"),
+        url: `https://www.careercross.com/en/job-search?keyword=${qEn}`
+      },
+      {
+        name: "Daijob",
+        tier: "Tier2",
+        note: tx("Global careers in Japan", "グローバル求人"),
+        url: `https://www.daijob.com/en/jobs?keyword=${qEn}`
+      }
+    ];
+
+    const more = [
+      {
+        name: "HotelCareer",
+        tier: "Tier3",
+        note: tx("Hotel industry", "ホテル業界"),
+        url: "https://www.hotelcareer.jp/"
+      },
+      {
+        name: "LinkedIn Japan",
+        tier: "Tier3",
+        note: tx("Professional network", "プロフィール連携"),
+        url: `https://www.linkedin.com/jobs/search/?keywords=${qEn}&location=${encodeURIComponent("Japan")}`
+      },
+      {
+        name: "Google Jobs",
+        tier: "Tier3",
+        note: tx("Aggregated web results", "Web横断"),
+        url: `https://www.google.com/search?q=${qJp}+${locJp}+求人&ibp=htl;jobs`
+      }
+    ];
+
+    // Order: domestic first for restaurant/hotel/retail; international first for tech/travel exec
+    if (ctx.tier === "international") return [...international, ...domestic, ...more];
+    return [...domestic, ...international, ...more];
+  }
+
+  function renderJapanExternalPanel(opts = {}) {
+    const links = buildJapanExternalSearchLinks();
+    const ctx = japanSearchContext();
+    const emphasize = !!opts.emphasize;
+    const qShow = ctx.kwJp.slice(0, 4).join(" · ") + " / " + ctx.locJp;
+    const rows = links.map(l => `
+      <a class="jp-ext-link" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">
+        <span class="jp-ext-name">${esc(l.name)}</span>
+        <span class="jp-ext-note">${esc(l.note || "")}</span>
+        <span class="jp-ext-tier">${esc(l.tier || "")}</span>
+      </a>`).join("");
+    return `
+      <section class="profile-section japan-ext-panel ${emphasize ? "emphasize" : ""}">
+        <h3>🇯🇵 ${tx("Japan real job search (external)", "日本の実求人検索（外部）")}</h3>
+        <p class="japan-ext-lead">${tx(
+          "In-app feeds rarely list Japan restaurant / hotel / part-time roles. Use these prefilled searches on major Japanese boards. Links open real vacancy lists — not invented jobs.",
+          "アプリ内フィードには日本の飲食・ホテル・パート求人がほとんどありません。以下は主要求人サイトへの条件入り検索です。実在の求人一覧を開きます（架空求人ではありません）。"
+        )}</p>
+        <div class="japan-ext-query"><strong>${tx("Search context", "検索条件")}:</strong> ${esc(qShow)}</div>
+        <div class="japan-ext-list">${rows}</div>
+        <p class="japan-ext-foot">${tx(
+          "Verification: external boards show live listings. This app does not scrape or mirror those pages (CORS / ToS). GitHub Pages stays frontend-only.",
+          "検証: 外部サイトの掲載が実求人です。本アプリはCORS・利用規約のためページを取得・複製しません。GitHub Pagesはフロントのみです。"
+        )}</p>
+      </section>`;
   }
 
   function openJapanDeepSearch() {
-    const links = buildJapanDeepSearchLinks();
-    let opened = 0;
-    links.slice(0, 8).forEach((l, i) => {
-      setTimeout(() => {
-        try { window.open(l.url, "_blank", "noopener,noreferrer"); } catch (_) {}
-      }, i * 250);
-      opened++;
+    // Phase 3: show picker modal — do NOT open many tabs automatically
+    const links = buildJapanExternalSearchLinks();
+    const body = `
+      <p class="fj-modal-lead">${tx("Pick one Japan job board. Opens in a new tab with your filters applied where possible.", "求人サイトを1つ選んでください。可能な範囲で条件を反映した検索が新しいタブで開きます。")}</p>
+      <div class="japan-ext-list modal-list">
+        ${links.map((l, i) => `
+          <button type="button" class="jp-ext-link as-btn" data-jp-open="${i}">
+            <span class="jp-ext-name">${esc(l.name)}</span>
+            <span class="jp-ext-note">${esc(l.note || "")}</span>
+          </button>`).join("")}
+      </div>`;
+    openAppModal({
+      title: tx("Japan job boards", "日本の求人サイト"),
+      bodyHtml: body,
+      primaryLabel: tx("Close", "閉じる"),
+      primaryId: "btnJpExtClose",
+      secondaryLabel: tx("Cancel", "キャンセル"),
+      secondaryId: "btnJpExtCancel"
     });
-    say(tx(`Opened ${opened} Japan Deep Search tabs`, `Japan Deep Search を${opened}タブ開きました`), 3);
+    const close = () => closeAppModal();
+    document.getElementById("btnJpExtClose")?.addEventListener("click", close);
+    document.getElementById("btnJpExtCancel")?.addEventListener("click", close);
+    document.querySelectorAll("[data-jp-open]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const i = +btn.getAttribute("data-jp-open");
+        const link = links[i];
+        if (link) {
+          try { window.open(link.url, "_blank", "noopener,noreferrer"); } catch (_) {}
+          say(tx("Opened ", "開きました: ") + link.name, 2);
+        }
+        close();
+      });
+    });
   }
-
 
   function buildOpenJobWebsiteLinks() {
     const roles = (STATE.profile && STATE.profile.preferredRoles) || ["Travel Manager", "Hospitality Manager", "Business Development"];
@@ -2506,6 +2735,7 @@ Rafat Kotaki`;
         </div>
       </section>
       ${sourceHealthHtml() ? `<div class="source-health-block">${sourceHealthHtml()}</div>` : ""}
+      ${renderJapanExternalPanel({ emphasize: !jobs.length })}
       ${jobs.length ? `
         <section class="profile-section" style="margin-bottom:14px">
           <h3>🗼 ${tx("Tokyo Priority Jobs", "東京優先求人")} (${tokyoPriority.length})</h3>
@@ -2529,8 +2759,9 @@ Rafat Kotaki`;
         ${partTime ? `<p style="font-size:12px;color:var(--mu)">${tx("Part-time filter is prioritized when listings include clear part-time / hourly signals. Some feeds do not provide employment type, so check each employer listing.", "パート・時給条件を優先しています。雇用形態がデータにない場合があるため、応募先で確認してください。")}</p>` : ""}
       ` : `
         ${noMatchGuidanceHtml({ few: false })}
-        <div style="margin-top:12px">
-          <button type="button" class="btn primary pulse" id="btnFindJobsEmpty" style="width:100%;min-height:52px">🔍 ${tx("Find Real Opportunities", "実際の求人を探す")}</button>
+        <div style="margin-top:12px;display:grid;gap:8px">
+          <button type="button" class="btn primary pulse" id="btnJapanDeepSearchEmpty" style="width:100%;min-height:52px">🇯🇵 ${tx("Search Japan job boards", "日本の求人サイトで探す")}</button>
+          <button type="button" class="btn secondary" id="btnFindJobsEmpty" style="width:100%;min-height:48px">🔍 ${tx("Retry in-app feeds", "アプリ内フィードを再試行")}</button>
         </div>
       `}
       ${jobs.length && jobs.length < 5 ? noMatchGuidanceHtml({ few: true }) : ""}
@@ -3004,6 +3235,7 @@ Rafat Kotaki`;
     document.getElementById("btnPortalHome")?.addEventListener("click", () => navigate("portals"));
     document.getElementById("btnJapanDeepSearch")?.addEventListener("click", () => openJapanDeepSearch());
     document.getElementById("btnJapanDeepSearchJobs")?.addEventListener("click", () => openJapanDeepSearch());
+    document.getElementById("btnJapanDeepSearchEmpty")?.addEventListener("click", () => openJapanDeepSearch());
     document.getElementById("btnPortalToJobs")?.addEventListener("click", () => {
       navigate("jobs");
       requestSearch();
