@@ -808,7 +808,7 @@ Rafat Kotaki`;
 
   const OCC_DICTS = {
     restaurant: {
-      title: /\b(restaurant|waiter|waitress|dishwasher|barista|chef|cook|kitchen|hall staff|floor staff|food service|cafe|café|dining|bistro|サーバー|ホールスタッフ|キッチン|調理|飲食|接客スタッフ|カフェ|レストラン|フード|給仕|洗い場)\b/i,
+      title: /(restaurant|waiter|waitress|dishwasher|barista|chef|cook|kitchen|hall staff|floor staff|food service|cafe|café|dining|bistro|サーバー|ホールスタッフ|キッチン|調理|飲食|接客スタッフ|カフェ|レストラン|フード|給仕|洗い場|居酒屋|ファミレス|喫茶|ダイニング|フードコート|学食|社食|給食|弁当|惣菜|デリ|テイクアウト|ホール|洗い場|接客|配膳|食器|清掃)/i,
       strong: /\b(restaurant staff|ホールスタッフ|キッチンスタッフ|調理補助|restaurant manager|food service staff|飲食店スタッフ|waiter|waitress|dishwasher|cafe staff|カフェスタッフ|調理スタッフ|キッチン補助)\b/i,
       weak: /\b(fnb|f&b|food\s*&?\s*beverage|hospitality|接客)\b/i
     },
@@ -927,6 +927,13 @@ Rafat Kotaki`;
     job._occupation = occ.occupation;
     job._occConfidence = occ.confidence;
 
+    // Unknown occupations are visible for non-technology searches; label them unconfirmed.
+    if (occ.occupation === "unknown" && !keys.includes("technology")) {
+      job._occupation = "unknown";
+      job._occConfidence = "unknown";
+      return true;
+    }
+
     // If user selected only service/hospitality categories, hard-exclude tech titles
     const serviceOnly = keys.every(k => !["technology"].includes(k));
     if (serviceOnly && occ.isTech) return false;
@@ -943,7 +950,7 @@ Rafat Kotaki`;
     return false;
   }
 
-  function jobPassesFilters(job) {
+  function jobPassesFilters(job, skipOccupation = false) {
     const title = String(job.title || "");
     const desc = String(job.description || "");
     const loc = String(job.location || "");
@@ -1003,7 +1010,8 @@ Rafat Kotaki`;
 
     // V29 Phase 2: strict occupation filter (title-first; industry ≠ occupation)
     const cats = STATE.categories || [];
-    if (cats.length) {
+    const hasResumeProfile = !!(STATE.resumeHash || (STATE.profile && (STATE.profile.fullName || STATE.profile.email)));
+    if (!skipOccupation && hasResumeProfile && cats.length) {
       if (!occupationPassesCategories(job, cats)) return false;
     }
 
@@ -1036,6 +1044,28 @@ Rafat Kotaki`;
       return Array.isArray(data) ? data : (data && (data.items || data.results)) || [];
     } catch { return []; }
     finally { clearTimeout(timer); }
+  }
+
+  async function fetchTownworkJobs(keyword, area, token) {
+    const apifyToken = token || STATE.settings?.apifyToken || L("fj_apify_token", "") || "";
+    if (!apifyToken) return [];
+    const items = await fetchApifyActor("bovi~townwork-jobs-scraper", {
+      keyword: keyword || "飲食 アルバイト",
+      maxItems: 50,
+      pagesToFetch: 2,
+      includeDescription: false,
+      area: area || "東京"
+    }, apifyToken, 90000);
+    return items.map(it => normalizeJob({
+      id: it.id || it.url,
+      title: it.title || it.jobTitle,
+      company: it.company || it.companyName,
+      salary: it.wage || it.salary || "",
+      workType: it.employmentType || it.jobType || "part-time",
+      url: it.url || it.applyUrl,
+      location: it.station || it.location || area || "Japan",
+      description: it.description || ""
+    }, "Townwork"));
   }
 
   function normalizeJob(raw, source) {
@@ -2544,6 +2574,23 @@ Rafat Kotaki`;
 
     let all = [...ats, ...remote, ...(htmlPack.jobs || [])];
 
+    // Townwork Japan part-time feed via user-supplied Apify token.
+    const wantsTownwork = (STATE.preferences?.partTime || (STATE.categories || []).some(c =>
+      /restaurant|hospitality|cafe|kitchen|hall|飲食|居酒屋|カフェ|ホール|キッチン/i.test(String(c))
+    ));
+    if (wantsTownwork) {
+      if (token) {
+        const twKeyword = (keywords || []).find(k => /飲食|restaurant|アルバイト|part.?time/i.test(k)) || "飲食 アルバイト";
+        const twArea = (STATE.locationFilters || []).find(l => !/remote|anywhere/i.test(l)) || "東京";
+        const townwork = await fetchTownworkJobs(twKeyword, twArea, token);
+        all = all.concat(townwork);
+        health.Townwork = { count: townwork.length, status: townwork.length ? "ok" : "empty" };
+      } else {
+        health.Townwork = { count: 0, status: "skipped_no_token", note: "Add your Apify token in Settings to fetch live Townwork jobs." };
+        say(tx("Add your Apify token in Settings to fetch live Townwork jobs.", "Townworkの求人取得には設定でApifyトークンを追加してください。"), 4);
+      }
+    }
+
     // Apify only when thin results and token present
     let apifyJobs = [];
     if (token && all.length < 5) {
@@ -2614,6 +2661,11 @@ Rafat Kotaki`;
 
     const before = japanRelevant.length;
     let filtered = japanRelevant.filter(jobPassesFilters);
+    let relaxedMatch = false;
+    if (!filtered.length && (STATE.categories || []).length) {
+      filtered = japanRelevant.filter(job => jobPassesFilters(job, true));
+      relaxedMatch = filtered.length > 0;
+    }
     filtered.forEach(j => {
       j.matchScore = scoreJobMatch(j, STATE.profile);
       // Boost real Japan locations slightly for ranking (not eligibility)
@@ -2637,7 +2689,9 @@ Rafat Kotaki`;
     persist();
 
     const filteredOut = before - filtered.length;
-    if (!STATE.jobs.length) {
+    if (relaxedMatch && STATE.jobs.length) {
+      say(tx("No exact matches — showing related jobs", "完全一致なし — 関連求人を表示しています"), 4);
+    } else if (!STATE.jobs.length) {
       const cats = STATE.categories || [];
       if (cats.length) {
         say(tx("No verified matching vacancies found with your current filters.", "現在の条件に合う検証済み求人はありません。"), 4);
@@ -2934,7 +2988,7 @@ Rafat Kotaki`;
     const levels = STATE.jobLevels || [];
     const levelBtn = (id, en, jp) => {
       const on = levels.includes(id);
-      return `<button type="button" class="chip ${on ? "active" : ""}" data-job-level="${id}">${on ? "✅" : "⬜"} ${tx(en, jp)}</button>`;
+      return `<button type="button" class="chk-item ${on ? "on" : ""}" data-job-level="${id}">${on ? "✅" : "⬜"} ${tx(en, jp)}</button>`;
     };
     return `<div class="screen-enter" style="padding:12px 16px 24px">
       <h2 style="margin:0 0 4px">${tx("Job Preferences", "希望条件")}</h2>
@@ -2961,7 +3015,7 @@ Rafat Kotaki`;
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           ${locOpts.map(l => {
             const on = locs.includes(l);
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-loc="${esc(l)}">${on ? "✅" : "⬜"} ${esc(l)} <small>${selectedMark(on)}</small></button>`;
+            return `<button type="button" class="chk-item ${on ? "on" : ""}" data-loc="${esc(l)}">${on ? "✅" : "⬜"} ${esc(l)} <small>${selectedMark(on)}</small></button>`;
           }).join("")}
         </div>
       </div>
@@ -3018,7 +3072,7 @@ Rafat Kotaki`;
       <h2 style="margin:0 0 4px">${tx("Travel Industry Portal", "旅行業界ポータル")}</h2>
       <p style="color:var(--mu);font-size:13px;margin:0 0 12px">${tx("One-click career sources for Japan travel, hospitality, international and government roles.", "日本の旅行・ホスピタリティ・外資・政府のキャリアソース。")}</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
-        ${modes.filter(([id]) => id !== "all").map(([id, label]) => { const on = selectedModes.includes(id); return `<button type="button" class="chip ${on ? "active" : ""}" data-discovery="${id}">${on ? "✅" : "⬜"} ${label} <small>${selectedMark(on)}</small></button>`; }).join("")}
+        ${modes.filter(([id]) => id !== "all").map(([id, label]) => { const on = selectedModes.includes(id); return `<button type="button" class="chk-item ${on ? "on" : ""}" data-discovery="${id}">${on ? "✅" : "⬜"} ${label} <small>${selectedMark(on)}</small></button>`; }).join("")}
       </div>
       ${sections.map(([key, title]) => {
         const items = (CAREER_PORTALS[key] || []);
@@ -3289,7 +3343,7 @@ Rafat Kotaki`;
         <div class="chk-grid">
           ${diffs.map(([id, en, jp]) => {
             const on = (STATE.difficulty || "any") === id;
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-gs-diff="${id}">${chip(on, tx(en, jp))}</button>`;
+            return `<button type="button" class="chk-item ${on ? "on" : ""}" data-gs-diff="${id}">${chip(on, tx(en, jp))}</button>`;
           }).join("")}
         </div>`;
     } else if (step === 2) {
@@ -3302,7 +3356,7 @@ Rafat Kotaki`;
             <div style="display:flex;flex-wrap:wrap;gap:6px">
               ${g.items.map(([v, en, jp]) => {
                 const on = (STATE.categories || []).includes(v);
-                return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-cat="${v}">${chip(on, tx(en, jp))}</button>`;
+                return `<button type="button" class="chk-item ${on ? "on" : ""}" data-nr-cat="${v}">${chip(on, tx(en, jp))}</button>`;
               }).join("")}
             </div>
           </div>`).join("")}`;
@@ -3312,7 +3366,7 @@ Rafat Kotaki`;
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           ${locs.map(l => {
             const on = (STATE.locationFilters || []).includes(l);
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-loc="${esc(l)}">${chip(on, l)}</button>`;
+            return `<button type="button" class="chk-item ${on ? "on" : ""}" data-nr-loc="${esc(l)}">${chip(on, l)}</button>`;
           }).join("")}
         </div>`;
     } else if (step === 4) {
@@ -3330,7 +3384,7 @@ Rafat Kotaki`;
         <div class="chk-grid">
           ${emp.map(([k, en, jp]) => {
             const on = k === "any" ? !!pref.any : !!(pref[k] || (k === "hourly" && pref.partTime));
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-emp="${k}">${chip(on, tx(en, jp))}</button>`;
+            return `<button type="button" class="chk-item ${on ? "on" : ""}" data-nr-emp="${k}">${chip(on, tx(en, jp))}</button>`;
           }).join("")}
         </div>`;
     } else if (step === 5) {
@@ -3349,7 +3403,7 @@ Rafat Kotaki`;
         <div class="chk-grid">
           ${hours.map(([id, en, jp]) => {
             const on = cur.includes(id);
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-gs-hours="${id}">${chip(on, tx(en, jp))}</button>`;
+            return `<button type="button" class="chk-item ${on ? "on" : ""}" data-gs-hours="${id}">${chip(on, tx(en, jp))}</button>`;
           }).join("")}
         </div>`;
     } else if (step === 6) {
@@ -3370,7 +3424,7 @@ Rafat Kotaki`;
         <div class="chk-grid">
           ${langs.map(([id, en, jp]) => {
             const on = (STATE.languageRequirement || "any") === id;
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-nr-lang="${id}">${chip(on, tx(en, jp))}</button>`;
+            return `<button type="button" class="chk-item ${on ? "on" : ""}" data-nr-lang="${id}">${chip(on, tx(en, jp))}</button>`;
           }).join("")}
         </div>`;
     } else if (step === 7) {
@@ -3394,14 +3448,14 @@ Rafat Kotaki`;
         <div class="chk-grid" style="margin-bottom:14px">
           ${exps.map(([id, en, jp]) => {
             const on = (STATE.experiencePreference || "any") === id;
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-gs-exp="${id}">${chip(on, tx(en, jp))}</button>`;
+            return `<button type="button" class="chk-item ${on ? "on" : ""}" data-gs-exp="${id}">${chip(on, tx(en, jp))}</button>`;
           }).join("")}
         </div>
         <p style="font-size:13px;font-weight:700;margin:8px 0 6px">${tx("Application preference", "応募の希望")}</p>
         <div class="chk-grid">
           ${apps.map(([id, en, jp]) => {
             const on = (STATE.applicationPreference || "either") === id;
-            return `<button type="button" class="chip ${on ? "active" : ""}" data-gs-app="${id}">${chip(on, tx(en, jp))}</button>`;
+            return `<button type="button" class="chk-item ${on ? "on" : ""}" data-gs-app="${id}">${chip(on, tx(en, jp))}</button>`;
           }).join("")}
         </div>`;
     } else {

@@ -211,12 +211,7 @@ h3 { font-size: 15px; font-weight: 700; margin: 0 0 8px; color: var(--ac); }
   min-height: 40px;
   transition: border-color .15s, background .15s, color .15s;
 }
-.chip.on {
-  background: rgba(244,180,0,0.16);
-  border-color: var(--ac);
-  color: var(--ac);
-  font-weight: 800;
-}
+
 .field-label { font-size: 13px; font-weight: 700; color: var(--mu); margin: 12px 0 4px; }
 
 /* Score pills */
@@ -1761,3 +1756,7 @@ a.jp-ext-link:active, button.jp-ext-link:active {
 .apply-method-list .apply-method-card:not(.disabled):hover {
   border-color: rgba(212,179,106,0.55);
 }
+
+/* V30.1 unified interactive selection controls */
+.chk-item { display:inline-flex; align-items:center; gap:8px; cursor:pointer; border:1px solid var(--bd); border-radius:12px; padding:9px 12px; background:var(--card); color:var(--tx); }
+.chk-item.on { border-color:var(--accent,var(--ac)); background:rgba(59,130,246,.14); font-weight:800; }

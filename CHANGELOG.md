@@ -13,3 +13,9 @@
 
 ## Clarification
 User request “Phase 5 application redesign” maps to Phase 4 in JFV30; this build is JFV30 Phase 5 (duplicates).
+
+## V30.1.0
+- Unified interactive selection controls on `.chk-item`.
+- Improved non-resume/unknown-occupation visibility and related-match fallback.
+- Added Apify Townwork scraper integration when part-time/hospitality selected.
+- Updated service-worker network-first cache behavior for same-origin and CDN requests.

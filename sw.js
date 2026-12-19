@@ -1,5 +1,5 @@
 // FindJob Now V30.0.0-phase5 PWA service worker
-const V = "fj-v30.0.0-phase5";
+const V = "fj-v30.1.0";
 const BASE = new URL("./", self.location).pathname;
 const SHELL = [
   BASE,
@@ -56,21 +56,21 @@ self.addEventListener("fetch", event => {
 
   if (url.origin === self.location.origin) {
     event.respondWith((async () => {
+      const cache = await caches.open(V);
       try {
-        const response = await fetch(request, { cache: "no-cache" }); // always revalidate so new versions show up without a hard refresh
+        const response = await fetch(request, { cache: "default" });
         if (response && response.ok) {
-          const cache = await caches.open(V);
           try { await cache.put(request, response.clone()); } catch (_) {}
         }
         return response;
-      } catch (_) {
+      } catch (err) {
         const cached = await caches.match(request, { ignoreSearch: true });
         if (cached) return cached;
         if (isNavigation) {
           const shell = await caches.match(BASE + "index.html") || await caches.match(BASE);
           if (shell) return shell;
         }
-        throw _;
+        throw err;
       }
     })());
     return;
@@ -78,12 +78,12 @@ self.addEventListener("fetch", event => {
 
   if (CDN_HOSTS.has(url.hostname)) {
     event.respondWith((async () => {
-      const cached = await caches.match(request);
+      const cache = await caches.open(V);
+      const cached = await cache.match(request);
       if (cached) return cached;
       try {
-        const response = await fetch(request);
+        const response = await fetch(request, { mode: "no-cors" });
         if (response && (response.ok || response.type === "opaque")) {
-          const cache = await caches.open(V);
           try { await cache.put(request, response.clone()); } catch (_) {}
         }
         return response;
