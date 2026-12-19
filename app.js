@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V30.0.0-phase3 — V30 Phase3 employer verification · Japan-first · guided search
+ * FindJob Now V30.0.0-phase4 — V30 Phase4 Assisted Apply · employer verification · guided search
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "30.0.0-phase3";
+  const APP_VERSION = "30.0.0-phase4";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -2768,7 +2768,7 @@ Rafat Kotaki`;
       </div>
       ${reasons.length ? `<div class="match-reasons">${reasons.map(r => `· ${esc(r)}`).join("<br>")}</div>` : ""}
       <div class="job-actions">
-        <button type="button" class="btn primary sm" data-open-apply="${job.id}">${tx("Smart Apply", "スマート応募")}</button>
+        <button type="button" class="btn primary sm" data-open-apply="${job.id}">${tx("Apply", "応募")}</button>
         <button type="button" class="btn secondary sm" data-save-job="${job.id}">${tx("Save company", "企業を保存")}</button>
         ${link
           ? `<a class="btn secondary sm" href="${esc(applyUrl)}" target="_blank" rel="noopener noreferrer" style="grid-column:1 / -1">${tx("Open listing", "求人を開く")}</a>`
@@ -3534,7 +3534,9 @@ Rafat Kotaki`;
   }
 
   function renderApply() {
-    const job = STATE.jobs.find(j => j.id === STATE.currentJobId) || STATE.jobs[0];
+    const job = STATE.jobs.find(j => j.id === STATE.currentJobId)
+      || (STATE.currentJobId && (STATE.savedJobs || []).find(j => j.id === STATE.currentJobId))
+      || STATE.jobs[0];
     if (!job) {
       return `<div class="screen-enter empty-state" style="padding:40px 16px">
         <div class="ico">📨</div>
@@ -3545,64 +3547,145 @@ Rafat Kotaki`;
     const { hasResume, profileOk, noteOk, p } = applicationReadiness();
     const note = personalizedNote(job);
     const level = job.jobLevel || classifyJobLevel(job);
-    // Mode A (API one-click) requires a secure backend — not available on static GitHub Pages
     let applyOpenUrl = job.url || "";
     if (/greenhouse\.io/i.test(applyOpenUrl) && !/[?&]embed=true/i.test(applyOpenUrl)) {
       applyOpenUrl += (applyOpenUrl.includes("?") ? "&" : "?") + "embed=true";
     }
-    const isAtsForm = /greenhouse|lever\.co/i.test(applyOpenUrl);
-    const method = tx(
-      "Assisted Easy Apply (recommended): we prepare resume, profile, and note. You submit on the employer site. Opening a page is not the same as Submitted.",
-      "アシスト応募（推奨）: 履歴書・プロフィール・応募文を準備します。送信は企業サイトで行います。「開く」だけでは提出済みになりません。"
-    );
+    const hasUrl = /^https?:\/\//i.test(applyOpenUrl);
+    // Method A: true direct API submit — not available on static GitHub Pages
+    const directAvailable = false;
+    const mode = STATE.applyUiMode || "choose"; // choose | assisted | quick
+
+    const ownershipChip = job.ownershipLabel
+      ? `<span class="chip ${job.ownershipVerified ? "verified" : "unverified"}">🏢 ${esc(job.ownershipLabel)}</span>` : "";
+    const channelChip = job.channelLabel
+      ? `<span class="chip ${job.channelVerified ? "verified" : "unverified"}">🤝 ${esc(job.channelLabel)}</span>` : "";
+
+    if (mode === "choose") {
+      return `<div class="screen-enter" style="padding:12px 16px 24px">
+        <h2 style="margin:0 0 8px">${tx("Apply", "応募")}</h2>
+        <div class="apply-panel">
+          <h3 style="margin:0 0 4px;font-size:16px">${esc(job.title)}</h3>
+          <div style="color:var(--mu);font-size:14px;margin-bottom:8px">${esc(job.company)} · ${esc(job.location || "")}</div>
+          <div class="job-meta" style="margin-bottom:12px">
+            <span class="chip">📶 ${esc(level)}</span>
+            ${ownershipChip}${channelChip}
+            <span class="chip">📎 ${esc(job.source || "")}</span>
+          </div>
+          <p style="font-size:13px;color:var(--mu);margin:0 0 14px">${tx(
+            "Choose how you want to apply. Opening a website is not the same as submitting an application.",
+            "応募方法を選んでください。サイトを開いただけでは「提出済み」にはなりません。"
+          )}</p>
+
+          <div class="apply-method-list">
+            <button type="button" class="apply-method-card" id="btnApplyMethodAssisted" style="text-align:left;width:100%;margin-bottom:10px">
+              <div style="font-weight:800;font-size:15px">📋 ${tx("Prepare Application", "応募を準備")}</div>
+              <div style="font-size:12px;color:var(--mu);margin-top:4px">${tx(
+                "Assisted Apply: reuse your saved profile, copy fields, download resume, then open the employer form. Recommended.",
+                "アシスト応募: 保存済みプロフィールを使い、項目コピー・履歴書DLのあと企業フォームを開きます（推奨）。"
+              )}</div>
+            </button>
+            <button type="button" class="apply-method-card" id="btnApplyMethodQuick" ${hasUrl ? "" : "disabled"} style="text-align:left;width:100%;margin-bottom:10px">
+              <div style="font-weight:800;font-size:15px">🔗 ${tx("Open Original Application", "元の応募ページを開く")}</div>
+              <div style="font-size:12px;color:var(--mu);margin-top:4px">${tx(
+                "Quick external apply: open the listing with a short checklist. Mark Submitted yourself after you finish.",
+                "クイック外部応募: 求人を開きチェックリストを確認。完了後に自分で「提出済み」にしてください。"
+              )}</div>
+            </button>
+            <div class="apply-method-card disabled" style="opacity:0.65;margin-bottom:10px">
+              <div style="font-weight:800;font-size:15px">⚡ ${tx("Direct Application (API)", "直接応募（API）")}</div>
+              <div style="font-size:12px;color:var(--mu);margin-top:4px">${tx(
+                "Not available on this public site. One-click submit needs an authorized employer integration and secure backend — we do not claim it here.",
+                "この公開サイトでは利用できません。ワンクリック送信には認可された連携と安全なバックエンドが必要です。"
+              )}</div>
+            </div>
+          </div>
+          <button type="button" class="btn secondary" data-go="jobs" style="width:100%;margin-top:8px">${tx("Back to Jobs", "求人一覧へ")}</button>
+        </div>
+      </div>`;
+    }
+
+    // Shared package panel for assisted + quick
+    const packageHtml = `
+      <div class="profile-section" style="margin-top:12px">
+        <h3>${tx("Saved application information", "保存済み応募情報")}</h3>
+        <div class="ready-row">
+          <span class="ready-chip ${hasResume ? "" : "off"}">${hasResume ? "✅" : "⬜"} ${tx("Resume", "履歴書")}</span>
+          <span class="ready-chip ${profileOk ? "" : "off"}">${profileOk ? "✅" : "⬜"} ${tx("Profile", "プロフィール")}</span>
+          <span class="ready-chip ${noteOk ? "" : "off"}">${noteOk ? "✅" : "⬜"} ${tx("Note", "応募文")}</span>
+        </div>
+        <div style="font-size:13px;margin-top:10px;line-height:1.6">
+          <div><strong>${tx("Name", "氏名")}:</strong> ${esc(p?.fullName || "—")}</div>
+          <div><strong>Email:</strong> ${esc(p?.email || "—")}</div>
+          <div><strong>${tx("Phone", "電話")}:</strong> ${esc(p?.phone || "—")}</div>
+          <div><strong>${tx("Location", "勤務地")}:</strong> ${esc(p?.currentLocation || "—")}</div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+          <button type="button" class="btn secondary sm" id="btnCopyAllApply">${tx("Copy all fields", "全項目コピー")}</button>
+          <button type="button" class="btn secondary sm" id="btnCopyName">${tx("Copy name", "氏名")}</button>
+          <button type="button" class="btn secondary sm" id="btnCopyEmail">${tx("Copy email", "メール")}</button>
+          <button type="button" class="btn secondary sm" id="btnCopyPhone">${tx("Copy phone", "電話")}</button>
+          <button type="button" class="btn secondary sm" id="btnDownloadResume">${tx("Download resume", "履歴書DL")}</button>
+          <button type="button" class="btn secondary sm" data-go="profile">${tx("Edit profile", "プロフィール編集")}</button>
+        </div>
+      </div>
+      <div class="profile-section" style="margin-top:12px">
+        <h3>${tx("Application note", "応募文")}</h3>
+        <textarea id="applyNoteBox" rows="5" style="width:100%;min-height:100px">${esc(note || STATE.applicationNote || "")}</textarea>
+        <button type="button" class="btn secondary sm" id="btnCopyNote" style="margin-top:8px">${tx("Copy note", "応募文をコピー")}</button>
+      </div>`;
+
+    if (mode === "assisted") {
+      return `<div class="screen-enter" style="padding:12px 16px 24px">
+        <button type="button" class="btn ghost sm" id="btnApplyBackChoose">← ${tx("Change method", "方法を変更")}</button>
+        <h2 style="margin:8px 0 8px">📋 ${tx("Prepare Application", "応募を準備")}</h2>
+        <div class="apply-panel">
+          <h3 style="margin:0 0 4px;font-size:16px">${esc(job.title)}</h3>
+          <div style="color:var(--mu);font-size:13px">${esc(job.company)} · ${esc(job.location || "")}</div>
+          <p style="font-size:12px;color:var(--mu);margin:8px 0 0">${tx(
+            "Assisted Apply prepares your information. You still complete and submit on the employer site. We never auto-submit.",
+            "アシスト応募は情報を準備します。送信は企業サイトで行います。自動送信はしません。"
+          )}</p>
+          ${packageHtml}
+          <ol style="font-size:13px;line-height:1.6;padding-left:18px;margin:14px 0">
+            <li>${tx("Review / copy fields above", "上の項目を確認・コピー")}</li>
+            <li>${tx("Download resume if needed", "必要なら履歴書をダウンロード")}</li>
+            <li>${tx("Open employer application page", "企業の応募ページを開く")}</li>
+            <li>${tx("Paste and submit there", "そちらで貼り付けて送信")}</li>
+            <li>${tx("Return here and mark Submitted if you finished", "戻って完了したら「提出済み」にする")}</li>
+          </ol>
+          ${hasUrl
+            ? `<a class="btn primary" href="${esc(applyOpenUrl)}" target="_blank" rel="noopener" id="btnOpenApplyAssisted" style="display:block;text-align:center;min-height:52px;line-height:52px">${tx("Open employer application page", "企業の応募ページを開く")}</a>`
+            : `<p class="muted">${tx("No application URL available for this listing.", "この求人には応募URLがありません。")}</p>`}
+          <button type="button" class="btn secondary" id="btnMarkOpened" style="width:100%;margin-top:8px">${tx("I opened the page (not submitted yet)", "ページを開いた（未提出）")}</button>
+          <button type="button" class="btn primary" id="btnMarkSubmitted" style="width:100%;margin-top:8px">${tx("I submitted the application", "応募を提出した")}</button>
+          <p style="font-size:11px;color:var(--mu);margin:10px 0 0">${tx(
+            "Local-first: data stays on this device until you copy it or open an external site. True one-click API apply is not offered on this public static site.",
+            "ローカル優先: コピーや外部サイトを開くまでデータはこの端末に残ります。公開静的サイトではAPIワンクリック応募は提供しません。"
+          )}</p>
+        </div>
+      </div>`;
+    }
+
+    // quick external
     return `<div class="screen-enter" style="padding:12px 16px 24px">
-      <h2 style="margin:0 0 12px">⚡ ${tx("Smart Easy Apply", "スマート・イージー応募")}</h2>
+      <button type="button" class="btn ghost sm" id="btnApplyBackChoose">← ${tx("Change method", "方法を変更")}</button>
+      <h2 style="margin:8px 0 8px">🔗 ${tx("Open Original Application", "元の応募ページを開く")}</h2>
       <div class="apply-panel">
         <h3 style="margin:0 0 4px;font-size:16px">${esc(job.title)}</h3>
-        <div style="color:var(--mu);font-size:14px">${esc(job.company)} · ${esc(job.location || "")} · ${esc(level)}</div>
-        <p style="font-size:12px;color:var(--mu);margin:8px 0 0">${method}</p>
-
-        <div class="profile-section" style="margin-top:12px">
-          <h3>${tx("Application package", "応募パッケージ")}</h3>
-          <div class="ready-row">
-            <span class="ready-chip ${hasResume ? "" : "off"}">${hasResume ? "✅" : "⬜"} ${tx("Resume", "履歴書")} ${hasResume ? tx("Ready", "準備OK") : tx("Missing — upload on Profile", "未登録 — プロフィールでアップロード")}</span>
-            <span class="ready-chip ${profileOk ? "" : "off"}">${profileOk ? "✅" : "⬜"} ${tx("Profile", "プロフィール")} ${profileOk ? tx("Ready", "準備OK") : tx("Incomplete (name + email)", "未完成（氏名とメール）")}</span>
-            <span class="ready-chip ${noteOk ? "" : "off"}">${noteOk ? "✅" : "⬜"} ${tx("Application Note", "応募文")} ${noteOk ? tx("Ready", "準備OK") : tx("Missing", "未作成")}</span>
-          </div>
-        </div>
-
-        <div class="profile-section" style="margin-top:12px">
-          <h3>${tx("Profile summary", "プロフィール概要")}</h3>
-          <p style="font-size:13px;margin:0">${esc([p?.fullName, p?.email, p?.phone, p?.currentLocation, p?.seniority, (p?.languages || []).join(", ")].filter(Boolean).join(" · ") || tx("Add a profile to personalize applications.", "応募を個別化するにはプロフィールを追加してください。"))}</p>
-        </div>
-
-        <div style="margin:12px 0 6px;font-size:12px;color:var(--mu);font-weight:700">${tx("Application note (editable)", "応募文（編集可）")}</div>
-        <textarea id="applyNoteBox" style="width:100%;min-height:140px;border-radius:12px;padding:12px;background:var(--input);border:1px solid var(--bd);color:var(--tx)">${esc(note)}</textarea>
-
-        <div class="job-actions" style="margin-top:12px">
-          <button type="button" class="btn primary" id="btnCopyAllFields" style="grid-column:1 / -1">${tx("Copy All Application Fields", "応募項目をすべてコピー")}</button>
-          <button type="button" class="btn secondary" id="btnCopyName">${tx("Copy Name", "氏名")}</button>
-          <button type="button" class="btn secondary" id="btnCopyEmail">${tx("Copy Email", "メール")}</button>
-          <button type="button" class="btn secondary" id="btnCopyPhone">${tx("Copy Phone", "電話")}</button>
-          <button type="button" class="btn secondary" id="btnCopyNote">${tx("Copy Note", "応募文")}</button>
-          <button type="button" class="btn secondary" id="btnDownloadResume">${tx("Download Resume", "履歴書DL")}</button>
-          <button type="button" class="btn secondary" data-save-job="${job.id}">${tx("Save company", "企業を保存")}</button>
-        </div>
-        ${applyOpenUrl ? `<a class="btn primary" href="${esc(applyOpenUrl)}" target="_blank" rel="noopener" id="btnOpenApply" style="display:block;text-align:center;margin-top:12px;min-height:52px;line-height:52px">${tx("Open Application Page", "応募ページを開く")}</a>
-            <p style="font-size:11px;color:var(--mu);margin:6px 0 0">${isAtsForm ? tx("Tip: scroll to the application form on the employer page and paste fields.", "ヒント: 企業ページの応募フォームまでスクロールして項目を貼り付けてください。") : ""}</p>` : ""}
-        <p style="font-size:12px;color:var(--mu);margin:12px 0 0">${tx("Local-first: resume and profile stay on this device until you open an external site or copy data yourself. True one-click API apply needs a future secure backend — not this public static site.", "ローカル優先: 外部サイトを開くか自分でコピーするまで履歴書・プロフィールはこの端末に残ります。APIワンクリック応募は将来の安全なバックエンドが必要で、この公開サイト単体では提供しません。")}</p>
-      </div>
-
-      <div class="profile-section" style="margin-top:14px">
-        <h3>🤝 ${tx("Recruiter recommendations", "人材紹介・登録")}</h3>
-        <p style="font-size:13px;color:var(--mu);margin:0 0 10px">${tx("These are registration / profile links — not job applications.", "求人への応募ではなく、エージェント登録・プロフィール用リンクです。")}</p>
-        <div class="source-list">
-          <a class="source-link" href="https://www.careercross.com/en/" target="_blank" rel="noopener"><span class="src-icon">🔗</span>CareerCross</a>
-          <a class="source-link" href="https://www.daijob.com/en/" target="_blank" rel="noopener"><span class="src-icon">🔗</span>Daijob</a>
-          <a class="source-link" href="https://jobs.gaijinpot.com/" target="_blank" rel="noopener"><span class="src-icon">🔗</span>GaijinPot</a>
-          <a class="source-link" href="https://helloworldjapan.com/en/job" target="_blank" rel="noopener"><span class="src-icon">🔗</span>HelloWorld Japan</a>
-          <a class="source-link" href="https://www.linkedin.com/jobs/" target="_blank" rel="noopener"><span class="src-icon">🔗</span>LinkedIn Jobs</a>
-        </div>
+        <div style="color:var(--mu);font-size:13px;margin-bottom:10px">${esc(job.company)} · ${esc(job.location || "")}</div>
+        <p style="font-size:13px;margin:0 0 10px"><strong>${tx("Quick checklist", "チェックリスト")}:</strong></p>
+        <ul style="font-size:13px;line-height:1.6;padding-left:18px;margin:0 0 12px">
+          <li>${hasResume ? "✅" : "⬜"} ${tx("Resume ready", "履歴書")}</li>
+          <li>${profileOk ? "✅" : "⬜"} ${tx("Name & email ready", "氏名・メール")}</li>
+          <li>⬜ ${tx("Submit on employer site", "企業サイトで送信")}</li>
+        </ul>
+        ${hasUrl
+          ? `<a class="btn primary" href="${esc(applyOpenUrl)}" target="_blank" rel="noopener" id="btnOpenApplyQuick" style="display:block;text-align:center;min-height:52px;line-height:52px">${tx("Open original listing", "求人ページを開く")}</a>`
+          : `<p class="muted">${tx("No URL available.", "URLがありません。")}</p>`}
+        <button type="button" class="btn secondary" id="btnMarkOpened" style="width:100%;margin-top:8px">${tx("I opened the page", "ページを開いた")}</button>
+        <button type="button" class="btn primary" id="btnMarkSubmitted" style="width:100%;margin-top:8px">${tx("I submitted the application", "応募を提出した")}</button>
+        <button type="button" class="btn ghost" id="btnApplySwitchAssisted" style="width:100%;margin-top:8px">${tx("Need field copy tools? Prepare Application", "項目コピーが必要 → 応募を準備")}</button>
       </div>
     </div>`;
   }
@@ -4219,10 +4302,95 @@ Rafat Kotaki`;
     document.querySelectorAll("[data-open-apply]").forEach(el => {
       el.addEventListener("click", () => {
         STATE.currentJobId = el.dataset.openApply;
+        STATE.applyUiMode = "choose";
         STATE.view = "apply";
         persist();
         render();
       });
+    });
+    document.getElementById("btnApplyMethodAssisted")?.addEventListener("click", () => {
+      STATE.applyUiMode = "assisted";
+      persist();
+      render();
+    });
+    document.getElementById("btnApplyMethodQuick")?.addEventListener("click", () => {
+      STATE.applyUiMode = "quick";
+      persist();
+      render();
+    });
+    document.getElementById("btnApplyBackChoose")?.addEventListener("click", () => {
+      STATE.applyUiMode = "choose";
+      persist();
+      render();
+    });
+    document.getElementById("btnApplySwitchAssisted")?.addEventListener("click", () => {
+      STATE.applyUiMode = "assisted";
+      persist();
+      render();
+    });
+    function trackApplyEvent(status) {
+      const job = (STATE.jobs || []).find(j => j.id === STATE.currentJobId)
+        || (STATE.savedJobs || []).find(j => j.id === STATE.currentJobId);
+      if (!job) {
+        say(tx("No job selected", "求人が選択されていません"), 2);
+        return;
+      }
+      STATE.tracker = STATE.tracker || {};
+      const cols = ["saved", "preparing", "opened", "applied", "interview", "offer", "rejected", "archived"];
+      // Normalize board keys used in tracker
+      const board = STATE.tracker;
+      // Prefer existing tracker structure: find arrays
+      let bucket = null;
+      for (const k of Object.keys(board)) {
+        if (Array.isArray(board[k])) { bucket = k; break; }
+      }
+      // Common structure from prior versions
+      if (!board.opened) board.opened = board.opened || [];
+      if (!board.applied) board.applied = board.applied || [];
+      if (!board.saved) board.saved = board.saved || [];
+      if (!board.preparing) board.preparing = board.preparing || [];
+      const entry = {
+        id: job.id,
+        title: job.title,
+        company: job.company,
+        url: job.url || "",
+        status,
+        method: STATE.applyUiMode || "unknown",
+        updatedAt: new Date().toISOString()
+      };
+      // Remove from other status arrays by id
+      ["saved", "preparing", "opened", "applied", "interview", "offer", "rejected", "archived", "wishlist"].forEach(k => {
+        if (Array.isArray(board[k])) board[k] = board[k].filter(x => x && x.id !== job.id);
+      });
+      const target = status === "submitted" || status === "applied" ? "applied"
+        : status === "opened" ? "opened"
+        : status === "preparing" ? "preparing"
+        : "saved";
+      if (!Array.isArray(board[target])) board[target] = [];
+      board[target].unshift(entry);
+      persist();
+      if (status === "opened") {
+        say(tx("Tracked as Opened Application — not Submitted", "「応募ページを開いた」として記録（未提出）"), 3);
+      } else if (status === "submitted" || status === "applied") {
+        say(tx("Marked as Submitted — only because you confirmed", "「提出済み」にしました（あなたが確認したため）"), 3);
+      } else {
+        say(tx("Application status updated", "応募ステータスを更新しました"), 2);
+      }
+    }
+    document.getElementById("btnMarkOpened")?.addEventListener("click", () => trackApplyEvent("opened"));
+    document.getElementById("btnMarkSubmitted")?.addEventListener("click", () => {
+      if (!confirm(tx(
+        "Mark as Submitted only if you finished the employer form. Opening a page is not enough.",
+        "企業フォームを送信し終えた場合のみ「提出済み」にしてください。ページを開いただけでは不十分です。"
+      ))) return;
+      trackApplyEvent("applied");
+    });
+    // Opening external links should not auto-submit; optional soft track as opened
+    document.getElementById("btnOpenApplyAssisted")?.addEventListener("click", () => {
+      setTimeout(() => trackApplyEvent("opened"), 50);
+    });
+    document.getElementById("btnOpenApplyQuick")?.addEventListener("click", () => {
+      setTimeout(() => trackApplyEvent("opened"), 50);
     });
     document.querySelectorAll("[data-save-job]").forEach(el => {
       el.addEventListener("click", () => {
@@ -4231,6 +4399,13 @@ Rafat Kotaki`;
       });
     });
 
+    document.getElementById("btnCopyAllApply")?.addEventListener("click", async () => {
+      const p = STATE.profile || {};
+      const note = document.getElementById("applyNoteBox")?.value || STATE.applicationNote || "";
+      const block = ["Name: " + (p.fullName || ""), "Email: " + (p.email || ""), "Phone: " + (p.phone || ""), "Location: " + (p.currentLocation || ""), "", "Note:", note].join("\n");
+      try { await navigator.clipboard.writeText(block); say(tx("All fields copied — paste into employer form", "全項目をコピーしました — 企業フォームに貼り付け")); }
+      catch { say(tx("Copy failed", "コピー失敗")); }
+    });
     document.getElementById("btnCopyAllFields")?.addEventListener("click", async () => {
       const p = STATE.profile || {};
       const note = document.getElementById("applyNoteBox")?.value || STATE.applicationNote || "";

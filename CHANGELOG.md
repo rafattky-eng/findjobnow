@@ -1,11 +1,13 @@
-# FindJob Now v30.0.0-phase3
+# FindJob Now v30.0.0-phase4
 
-## Bugfix
-- Guided search: "Select at least one category" incorrectly blocked **step 1 (difficulty)**. Categories are validated on **step 2** only. Next works after choosing difficulty.
+## Phase 4 — Application redesign
+- Removed "Smart Apply" / "Smart Easy Apply" labels from job cards and apply screen.
+- Job card primary action is **Apply** → method chooser.
+- **Prepare Application** (Assisted): profile package, per-field copy, resume download, note, then open employer page.
+- **Open Original Application** (Quick): checklist + open listing.
+- **Direct Application (API)**: shown as unavailable on this public static site (honest).
+- Opening a URL tracks **Opened Application**, never auto-Submitted.
+- **I submitted the application** requires explicit user confirmation.
 
-## v30.0.0-phase3 (Employer verification)
-- Ownership labels: Japanese Company / Foreign-owned / Multinational / **Employer Type Not Verified**
-- Hiring channel: Direct Employer / Recruitment Agency / Staffing / **Not Verified**
-- Evidence-based only (known domains + explicit 派遣/人材紹介 wording + employer ATS boards)
-- Never guessed from English job text or Tokyo location alone
-- Labels shown on every job card with dashed style when unverified
+## Still later
+- Phase 5 duplicate control, Phase 6 matching quality, Phase 7 tracker polish.

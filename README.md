@@ -1,7 +1,8 @@
-# FindJob Now v30.0.0-phase3
+# FindJob Now v30.0.0-phase4
 
-Phase 1: guided search. Phase 2: Japan-first data. Phase 3: employer ownership + hiring channel labels (evidence only).
+Phase 4: Application redesign — no misleading Smart Apply.
+- Prepare Application (Assisted)
+- Open Original Application (Quick)
+- Direct API apply clearly unavailable on static hosting
 
-**Bugfix:** Guided search Next on difficulty step no longer requires categories (categories are step 2).
-
-SW: `fj-v30.0.0-phase3`
+SW: `fj-v30.0.0-phase4`
