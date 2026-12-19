@@ -1,12 +1,12 @@
 /*!
- * FindJob Now V30.0.0-phase4 — V30 Phase4 Assisted Apply · employer verification · guided search
+ * FindJob Now V30.0.0-phase5 — V30 Phase5 duplicate control · Assisted Apply · guided search
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "30.0.0-phase4";
+  const APP_VERSION = "30.0.0-phase5";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v24-files";
   const CV_DB_VERSION = 1;
@@ -60,6 +60,7 @@ Rafat Kotaki`;
       experiencePreference: "any", // none | training | some | experienced | any
       applicationPreference: "either", // direct | agency | either | simple | resume_required | no_resume
       workAuthNote: "",
+      jobDisplayMode: "group", // group | individual
       categories: [],             // tourism, hotel, ...
       locationFilters: [],        // Tokyo, Yokohama, Osaka, ...
       executiveMode: false,       // only when High selected & user opts in
@@ -1570,11 +1571,58 @@ Rafat Kotaki`;
     return String(name || "unknown")
       .toLowerCase()
       .replace(/[\u3000]/g, " ")
-      .replace(/\b(incorporated|inc\.?|ltd\.?|llc\.?|co\.?|corp\.?|corporation|kabushiki|kaisha|株式会社|有限会社|合同会社)\b/gi, "")
+      .replace(/\b(incorporated|inc\.?|ltd\.?|llc\.?|co\.?|corp\.?|corporation|kabushiki|kaisha|株式会社|有限会社|合同会社|グループ|group)\b/gi, "")
       .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, " ")
       .replace(/\s+/g, " ")
       .trim() || "unknown";
   }
+
+  /** Canonical vacancy identity across feeds (V30 Phase 5). */
+  function vacancyIdentityKey(j) {
+    const url = String(j.url || "").toLowerCase().replace(/[?#].*$/, "").replace(/\/$/, "");
+    if (url && url !== "#" && /^https?:/.test(url)) {
+      // Strip tracking params already; use host+path
+      try {
+        const u = new URL(url.startsWith("http") ? url : "https://" + url);
+        return "url:" + u.host + u.pathname.replace(/\/$/, "");
+      } catch {}
+      return "url:" + url;
+    }
+    if (j.id && String(j.id).length > 4 && !String(j.id).includes("Math.random")) {
+      return "id:" + String(j.source || "") + ":" + String(j.id);
+    }
+    const co = normalizeCompanyName(j.company);
+    const title = String(j.title || "").toLowerCase().replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, " ").trim();
+    const loc = String(j.location || "").toLowerCase().replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, " ").trim();
+    return "sig:" + co + "|" + title + "|" + loc;
+  }
+
+  function dedupeVacancies(list) {
+    const seen = new Map();
+    for (const j of list || []) {
+      const key = vacancyIdentityKey(j);
+      const prev = seen.get(key);
+      if (!prev) {
+        j.vacancyKey = key;
+        seen.set(key, j);
+      } else {
+        // Keep higher matchScore / better Japan score
+        const score = (x) => (x.matchScore || 0) * 10 + (x.japanLocationScore || 0);
+        if (score(j) > score(prev)) {
+          j.vacancyKey = key;
+          // merge sources note
+          if (prev.source && j.source && prev.source !== j.source) {
+            j.source = j.source + " · " + prev.source;
+          }
+          seen.set(key, j);
+        } else if (j.source && prev.source && j.source !== prev.source) {
+          prev.source = prev.source + " · " + j.source;
+        }
+      }
+    }
+    return Array.from(seen.values());
+  }
+
 
   async function fetchAtsFeeds() {
     const out = [];
@@ -2095,34 +2143,53 @@ Rafat Kotaki`;
   }
 
   function dedupeJobs(list) {
-    // V27 company-level grouping: one card per employer, best match + other positions
+    // V30 Phase 5: (1) vacancy-level dedupe (2) optional company grouping
+    const unique = dedupeVacancies(list);
+    const mode = STATE.jobDisplayMode || "group";
+    if (mode === "individual") {
+      return unique.map(j => Object.assign({}, j, {
+        companyKey: normalizeCompanyName(j.company),
+        morePositions: 0,
+        otherPositions: []
+      }));
+    }
+    // Group by company — keep distinct titles under same employer
     const byCo = new Map();
-    for (const j of list) {
+    for (const j of unique) {
       const key = normalizeCompanyName(j.company);
+      // Do not merge unrelated companies that only share a short token
+      if (key.length < 2) {
+        const soloKey = "solo:" + vacancyIdentityKey(j);
+        byCo.set(soloKey, { best: j, others: [] });
+        continue;
+      }
       const entry = byCo.get(key) || { best: null, others: [] };
       if (!entry.best) {
         entry.best = j;
       } else {
         const a = entry.best.matchScore || 0;
         const b = j.matchScore || 0;
+        const t1 = String(entry.best.title || "").toLowerCase();
+        const t2 = String(j.title || "").toLowerCase();
         if (b > a) {
-          entry.others.push(entry.best);
+          if (t1 !== t2) entry.others.push(entry.best);
           entry.best = j;
-        } else {
-          // skip near-identical title
-          const t1 = String(entry.best.title || "").toLowerCase();
-          const t2 = String(j.title || "").toLowerCase();
-          if (t1 !== t2) entry.others.push(j);
+        } else if (t1 !== t2) {
+          entry.others.push(j);
         }
+        // identical title under same company already dropped by vacancyIdentity when location matches
       }
       byCo.set(key, entry);
     }
     return Array.from(byCo.values()).map(({ best, others }) => {
       const uniqueOthers = [];
+      const seenKeys = new Set([vacancyIdentityKey(best)]);
       const seenT = new Set([String(best.title || "").toLowerCase()]);
       for (const o of others) {
+        const vk = vacancyIdentityKey(o);
         const t = String(o.title || "").toLowerCase();
-        if (seenT.has(t)) continue;
+        if (seenKeys.has(vk) || seenT.has(t)) continue;
+        seenKeys.add(vk);
         seenT.add(t);
         uniqueOthers.push(o);
       }
@@ -2133,6 +2200,40 @@ Rafat Kotaki`;
       });
     });
   }
+
+  /** Partition jobs into sections without repeating the same vacancy. */
+  function partitionJobsNoRepeat(jobs) {
+    const used = new Set();
+    const take = (arr, n) => {
+      const out = [];
+      for (const j of arr) {
+        const k = j.vacancyKey || vacancyIdentityKey(j);
+        if (used.has(k)) continue;
+        used.add(k);
+        out.push(j);
+        if (out.length >= n) break;
+      }
+      return out;
+    };
+    const sorted = [...(jobs || [])].sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
+    const tokyoPool = sorted.filter(j =>
+      /tokyo|yokohama|東京|横浜|新宿|渋谷|池袋|練馬/i.test((j.location || "") + " " + (j.title || ""))
+    );
+    const tokyoPriority = take(tokyoPool, 10);
+    const recommended = take(sorted.filter(j => (j.matchScore || 0) >= 80), 12);
+    // Fill recommended if sparse
+    if (recommended.length < 6) {
+      for (const j of take(sorted.filter(j => (j.matchScore || 0) >= 70), 8)) {
+        recommended.push(j);
+      }
+    }
+    const strong = take(sorted.filter(j => (j.matchScore || 0) >= 70 && (j.matchScore || 0) < 80), 8);
+    const possible = take(sorted.filter(j => (j.matchScore || 0) >= 60 && (j.matchScore || 0) < 70), 8);
+    // All remaining jobs (not yet shown) for the full list — still include all unique for "All"
+    const allUnique = sorted; // already vacancy-deduped in pipeline; section chips avoid visual repeat
+    return { tokyoPriority, recommended, strong, possible, allUnique, used };
+  }
+
 
   function sourceHealthHtml() {
     const h = STATE.sourceHealth || {};
@@ -2518,6 +2619,8 @@ Rafat Kotaki`;
       // Boost real Japan locations slightly for ranking (not eligibility)
       j.matchScore = Math.min(95, (j.matchScore || 0) + Math.min(10, Math.floor((j.japanLocationScore || 0) / 3)));
     });
+    filtered = dedupeVacancies(filtered);
+    STATE.jobsFlat = filtered.map(j => ({ ...j })); // preserve pre-group list for display mode toggle
     filtered = dedupeJobs(filtered);
     // Japan on-site first, then score
     filtered.sort((a, b) => {
@@ -3444,17 +3547,15 @@ Rafat Kotaki`;
 
   function renderJobs() {
     const jobs = STATE.jobs || [];
-    const sortedAll = [...jobs].sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
-    // V24.4 Tokyo Priority Jobs — before Recommended
-    const tokyoPriority = sortedAll.filter(j => {
-      const loc = String(j.location || "").toLowerCase();
-      return /tokyo|yokohama|東京|横浜|remote|anywhere japan|anywhere|worldwide/i.test(loc);
-    }).slice(0, 12);
-    let recommended = sortedAll.filter(j => (j.matchScore || 0) >= 80).slice(0, 12);
-    if (!recommended.length) recommended = sortedAll.slice(0, 10); // V24.1 never empty top-10
-    const strong = sortedAll.filter(j => (j.matchScore || 0) >= 70 && (j.matchScore || 0) < 80).slice(0, 8);
-    const possible = sortedAll.filter(j => (j.matchScore || 0) >= 60 && (j.matchScore || 0) < 70).slice(0, 8);
+    const part = partitionJobsNoRepeat(jobs);
+    const tokyoPriority = part.tokyoPriority;
+    let recommended = part.recommended;
+    if (!recommended.length && jobs.length) recommended = part.allUnique.slice(0, 10);
+    const strong = part.strong;
+    const possible = part.possible;
+    const sortedAll = part.allUnique;
     const partTime = (STATE.goals || []).includes("part-time");
+    const displayMode = STATE.jobDisplayMode || "group";
     return `<div class="screen-enter" style="padding:12px 16px 24px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <div><h2 style="margin:0">${tx("Jobs", "求人")} <span style="font-size:13px;color:var(--mu);font-weight:600">${jobs.length}</span></h2>
@@ -3476,6 +3577,10 @@ Rafat Kotaki`;
           </div>
         </div>
       </section>
+      <div class="display-mode-row" style="display:flex;gap:8px;margin:8px 0 12px;flex-wrap:wrap">
+        <button type="button" class="chip ${displayMode === "group" ? "active" : ""}" id="btnDisplayGroup">${displayMode === "group" ? "✅" : "⬜"} ${tx("Group by Company", "企業でまとめる")}</button>
+        <button type="button" class="chip ${displayMode === "individual" ? "active" : ""}" id="btnDisplayIndividual">${displayMode === "individual" ? "✅" : "⬜"} ${tx("Show Individual Jobs", "求人を個別表示")}</button>
+      </div>
       ${sourceHealthHtml() ? `<div class="source-health-block">${sourceHealthHtml()}</div>` : ""}
       ${renderJapanExternalPanel({ emphasize: !jobs.length })}
       ${jobs.length ? `
@@ -4141,6 +4246,20 @@ Rafat Kotaki`;
       requestSearch();
     });
     document.getElementById("btnFindJobsEmpty")?.addEventListener("click", () => requestSearch());
+    document.getElementById("btnDisplayGroup")?.addEventListener("click", () => {
+      STATE.jobDisplayMode = "group";
+      const base = (STATE.jobsFlat && STATE.jobsFlat.length) ? STATE.jobsFlat : (STATE.jobs || []);
+      STATE.jobs = dedupeJobs(dedupeVacancies(base));
+      persist();
+      render();
+    });
+    document.getElementById("btnDisplayIndividual")?.addEventListener("click", () => {
+      STATE.jobDisplayMode = "individual";
+      const base = (STATE.jobsFlat && STATE.jobsFlat.length) ? STATE.jobsFlat : (STATE.jobs || []);
+      STATE.jobs = dedupeJobs(dedupeVacancies(base));
+      persist();
+      render();
+    });
     const _doRefreshJobs = () => requestSearch();
     document.getElementById("btnRefreshJobs")?.addEventListener("click", _doRefreshJobs);
     document.getElementById("btnRefreshJobsIcon")?.addEventListener("click", _doRefreshJobs);

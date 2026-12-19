@@ -1,8 +1,6 @@
-# FindJob Now v30.0.0-phase4
+# FindJob Now v30.0.0-phase5
 
-Phase 4: Application redesign — no misleading Smart Apply.
-- Prepare Application (Assisted)
-- Open Original Application (Quick)
-- Direct API apply clearly unavailable on static hosting
+Phase 5: Duplicate vacancy/company control.
+Note: Application redesign (Assisted Apply) was Phase 4.
 
-SW: `fj-v30.0.0-phase4`
+SW: `fj-v30.0.0-phase5`
