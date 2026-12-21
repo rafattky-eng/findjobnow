@@ -1,17 +1,17 @@
 /*!
- * FindJob Now V31.0.0 — V30 Phase5 duplicate control · Assisted Apply · guided search
+ * FindJob Now V32.0.0 — Dual resume upload (EN + JP) · combined master profile
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "31.0.0";
+  const APP_VERSION = "32.0.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v31-files";
   const CV_DB_VERSION = 2;
   const CV_STORE = "documents";
-  const SCHEMA_VERSION = 31;
+  const SCHEMA_VERSION = 32;
 
   // ─── Storage helpers ───────────────────────────────────────────────
   const L = (k, d) => { try { const v = localStorage.getItem(k); return v != null ? JSON.parse(v) : d; } catch { return d; } };
@@ -115,6 +115,16 @@ Rafat Kotaki`;
     if (Array.isArray(raw.bookmarks)) d.bookmarks = raw.bookmarks;
     if (raw.settings) d.settings = { ...d.settings, ...raw.settings };
     if (raw.lang) d.lang = raw.lang;
+    // V32: carry the bilingual state across reloads (V31 rebuilt from defaults and dropped it)
+    ["resumeEn", "resumeJp", "profileEn", "profileJp", "analysisEn", "analysisJp", "comparison"].forEach(k => {
+      if (raw[k] && typeof raw[k] === "object") d[k] = raw[k];
+    });
+    if (["en", "jp", "combined"].includes(raw.activeProfileLang)) d.activeProfileLang = raw.activeProfileLang;
+    if (raw.resumeMime) d.resumeMime = raw.resumeMime;
+    if (raw.flow) d.flow = raw.flow;
+    if (typeof raw.analysisDone === "boolean") d.analysisDone = raw.analysisDone;
+    // Real stored schema version, so migrations actually run for older data
+    d.schemaVersion = Number(raw.schemaVersion) || 0;
     // If we already have a profile, skip landing
     if (d.profile && (d.profile.fullName || d.profile.email)) {
       d.view = "home";
@@ -148,6 +158,36 @@ Rafat Kotaki`;
     persist();
   }
   migrateToV31();
+
+  function migrateToV32() {
+    if ((STATE.schemaVersion || 0) >= 32) return;
+    ["resumeEn", "resumeJp", "profileEn", "profileJp", "analysisEn", "analysisJp", "comparison"].forEach(k => {
+      if (STATE[k] === undefined) STATE[k] = null;
+    });
+    if (!STATE.activeProfileLang) STATE.activeProfileLang = "en";
+    // Data saved by V31 builds may hold only the legacy single profile/resume: treat it as English
+    if (STATE.profile && !STATE.profileEn && !STATE.profileJp) {
+      STATE.profileEn = normalizeProfile({ ...STATE.profile, _lang: "en" });
+    }
+    if (STATE.resumeHash && !STATE.resumeEn && !STATE.resumeJp) {
+      STATE.resumeEn = {
+        name: STATE.resumeName || "resume",
+        mime: STATE.resumeMime || "",
+        hash: STATE.resumeHash,
+        uploadedAt: null,
+        analyzedAt: STATE.profileEn ? new Date().toISOString() : null,
+        status: STATE.profileEn ? "analyzed" : "uploaded"
+      };
+    }
+    if (STATE.profileEn) STATE.profileEn = normalizeProfile(STATE.profileEn);
+    if (STATE.profileJp) STATE.profileJp = normalizeProfile(STATE.profileJp);
+    STATE.schemaVersion = 32;
+    persist();
+  }
+  migrateToV32();
+  // A page closed mid-analysis must not stay "analyzing" forever
+  [STATE.resumeEn, STATE.resumeJp].forEach(m => { if (m && m.status === "analyzing") m.status = "uploaded"; });
+  rebuildCombinedProfile();
 
   STATE.jobLevels = Array.isArray(STATE.jobLevels) && STATE.jobLevels.length
     ? STATE.jobLevels.filter(x => ["low","medium","high"].includes(x))
@@ -266,14 +306,19 @@ Rafat Kotaki`;
   async function deleteStoredResume(langKey) {
     try {
       const db = await openCVDatabase();
-      const tx = db.transaction(CV_STORE, "readwrite");
-      if (langKey === "jp") tx.objectStore(CV_STORE).delete("resume_jp");
-      else if (langKey === "en") {
-        tx.objectStore(CV_STORE).delete("resume_en");
-        tx.objectStore(CV_STORE).delete("resume");
-      } else {
-        ["resume", "resume_en", "resume_jp"].forEach(k => tx.objectStore(CV_STORE).delete(k));
-      }
+      await new Promise((resolve) => {
+        const tx = db.transaction(CV_STORE, "readwrite");
+        if (langKey === "jp") tx.objectStore(CV_STORE).delete("resume_jp");
+        else if (langKey === "en") {
+          tx.objectStore(CV_STORE).delete("resume_en");
+          tx.objectStore(CV_STORE).delete("resume");
+        } else {
+          ["resume", "resume_en", "resume_jp"].forEach(k => tx.objectStore(CV_STORE).delete(k));
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      });
     } catch {}
   }
 
@@ -773,6 +818,153 @@ Rafat Kotaki`;
     return out;
   }
 
+  // ─── V32: combined master profile (EN + JP → STATE.profile) ────────
+  // NOTE: helpers below use function-local constants only, because rebuildCombinedProfile()
+  // runs at boot, before later top-level consts in this file are initialised.
+  function profileStr(v) { return String(v == null ? "" : v).trim(); }
+
+  function toProfileList(v) {
+    if (Array.isArray(v)) return v.map(profileStr).filter(Boolean);
+    if (typeof v === "string") return v.split(/[,、;；\n]+/).map(s => s.trim()).filter(Boolean);
+    return [];
+  }
+
+  function uniqueCI(list, max) {
+    const seen = new Set();
+    const out = [];
+    (list || []).forEach(x => {
+      const s = profileStr(x);
+      if (!s) return;
+      const k = s.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(s);
+    });
+    return max ? out.slice(0, max) : out;
+  }
+
+  /** Coerce list fields to arrays and years to a number (tolerates V31 comma-string profiles). */
+  function normalizeProfile(p) {
+    if (!p || typeof p !== "object") return p;
+    const out = { ...p };
+    ["languages", "languageProficiency", "skills", "certifications", "preferredRoles", "preferredIndustries"]
+      .forEach(k => { out[k] = toProfileList(p[k]); });
+    out.yearsExperience = parseFloat(p.yearsExperience) || 0;
+    if (!Array.isArray(out.workHistoryEntries)) out.workHistoryEntries = [];
+    return out;
+  }
+
+  function seniorityRank(s) {
+    const t = profileStr(s).toLowerCase();
+    if (t.startsWith("exec")) return 3;
+    if (t.startsWith("manag")) return 2;
+    if (t.startsWith("mid")) return 1;
+    if (t.startsWith("entry")) return 0;
+    return -1;
+  }
+
+  function combineProfiles(en, jp) {
+    const a = en ? normalizeProfile(en) : null;
+    const b = jp ? normalizeProfile(jp) : null;
+    if (!a && !b) return null;
+    const from = [];
+    if (a) from.push("en");
+    if (b) from.push("jp");
+    if (!a || !b) {
+      const only = { ...(a || b) };
+      only._combinedFrom = from;
+      return only;
+    }
+    const out = { ...b, ...a };
+    delete out._userEdited;
+    delete out._lang;
+    const pick = k => (profileStr(a[k]) ? a[k] : (profileStr(b[k]) ? b[k] : ""));
+    ["fullName", "email", "phone", "address", "currentLocation", "visaStatus", "nationality", "linkedin", "website", "portfolio"]
+      .forEach(k => { out[k] = pick(k); });
+
+    out.languages = uniqueCI(a.languages.concat(b.languages));
+    out.languageProficiency = uniqueCI(a.languageProficiency.concat(b.languageProficiency));
+    out.skills = uniqueCI(a.skills.concat(b.skills), 40);
+    out.certifications = uniqueCI(a.certifications.concat(b.certifications));
+    out.preferredRoles = uniqueCI(a.preferredRoles.concat(b.preferredRoles), 30);
+    out.preferredIndustries = uniqueCI(a.preferredIndustries.concat(b.preferredIndustries));
+
+    const ae = profileStr(a.education), be = profileStr(b.education);
+    out.education = ae && be && ae !== be ? a.education + "\n\n" + b.education : (ae ? a.education : (be ? b.education : ""));
+
+    const wh = [];
+    if (profileStr(a.workHistory)) wh.push("[EN]\n" + a.workHistory);
+    if (profileStr(b.workHistory)) wh.push("[JP]\n" + b.workHistory);
+    out.workHistory = wh.join("\n\n");
+
+    const seen = new Set();
+    out.workHistoryEntries = a.workHistoryEntries.concat(b.workHistoryEntries).filter(e => {
+      if (!e || typeof e !== "object") return false;
+      const key = (e.title || e.raw || "") + "|" + (e.company || "") + "|" + (e.dates || "");
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    // Max, never the sum: both resumes describe the same career
+    out.yearsExperience = Math.max(a.yearsExperience || 0, b.yearsExperience || 0);
+
+    const sa = seniorityRank(a.seniority), sb = seniorityRank(b.seniority);
+    out.seniority = sb > sa ? b.seniority : (profileStr(a.seniority) ? a.seniority : (b.seniority || ""));
+
+    ["travelIndustryExperience", "tourismExperience", "hospitalityExperience", "technologyExperience", "executiveLevel", "managementLevel"]
+      .forEach(k => { out[k] = !!(a[k] || b[k]); });
+
+    out.rawTextPreview = (a.rawTextPreview || "").slice(0, 300) + " | JP: " + (b.rawTextPreview || "").slice(0, 300);
+    const fs = {};
+    ["fullName", "email", "phone", "currentLocation", "visaStatus", "languages", "skills", "education", "workHistory", "yearsExperience", "certifications", "linkedin"]
+      .forEach(k => { fs[k] = fieldStatus(out[k]); });
+    if (!out.yearsExperience) fs.yearsExperience = "missing";
+    if (out.workHistoryEntries.length) fs.workHistory = "ok";
+    out.analysisMeta = {
+      extractedAt: nowISO(),
+      workEntryCount: out.workHistoryEntries.length,
+      textLength: (a.rawTextPreview || "").length + (b.rawTextPreview || "").length,
+      fieldStatus: fs
+    };
+    out._combinedFrom = from;
+    return out;
+  }
+
+  function buildComparison(en, jp) {
+    const out = { onlyEn: [], onlyJp: [], conflicts: [] };
+    if (!en || !jp) return out; // nothing to compare against
+    const fields = ["fullName", "email", "phone", "address", "currentLocation", "visaStatus", "nationality",
+      "yearsExperience", "education", "workHistory", "skills", "languages", "languageProficiency", "certifications", "preferredRoles"];
+    const scalars = ["email", "phone", "address", "currentLocation", "visaStatus", "nationality"];
+    const has = v => Array.isArray(v) ? v.length > 0 : (typeof v === "number" ? v > 0 : profileStr(v) !== "");
+    fields.forEach(f => {
+      const ha = has(en[f]), hb = has(jp[f]);
+      if (ha && !hb) out.onlyEn.push(f);
+      else if (hb && !ha) out.onlyJp.push(f);
+      else if (ha && hb && scalars.includes(f) && String(en[f]).trim() !== String(jp[f]).trim()) {
+        out.conflicts.push({ field: f, en: String(en[f]).trim(), jp: String(jp[f]).trim() });
+      }
+    });
+    return out;
+  }
+
+  /** STATE.profile is always derived from profileEn + profileJp. */
+  function rebuildCombinedProfile() {
+    const en = STATE.profileEn ? normalizeProfile(STATE.profileEn) : null;
+    const jp = STATE.profileJp ? normalizeProfile(STATE.profileJp) : null;
+    if (en || jp) {
+      STATE.profile = combineProfiles(en, jp);
+      STATE.comparison = buildComparison(en, jp);
+      STATE.analysisDone = true;
+      STATE.packageReady = true;
+    } else {
+      STATE.profile = null;
+      STATE.comparison = null;
+    }
+    persist();
+  }
+
 
   // ─── Job matching score 0–100 ──────────────────────────────────────
   function scoreJobMatch(job, profile) {
@@ -844,6 +1036,18 @@ Rafat Kotaki`;
     (STATE.categories || []).forEach(c => {
       if (blob.includes(String(c).toLowerCase())) score += 5;
     });
+
+    // V32: Japanese-language requirement vs. combined profile (English or Japanese resume)
+    const jpText = (job.title || "") + " " + (job.description || "");
+    if (/japanese|日本語|JLPT/i.test(jpText)) {
+      const prof = profile || STATE.profile || {};
+      const langs = (prof.languages || []).map(x => String(x).toLowerCase());
+      const profs = (prof.languageProficiency || []).map(x => String(x).toUpperCase());
+      if (langs.includes("japanese") || profs.some(p => /JLPT\s*N[1-3]/.test(p))) {
+        score += 8;
+        reasons.push(tx("Japanese language match", "日本語要件一致"));
+      }
+    }
 
     score = Math.max(5, Math.min(95, Math.round(score)));
     job.matchReasons = reasons.slice(0, 4);
@@ -1061,7 +1265,7 @@ Rafat Kotaki`;
 
     // V29 Phase 2: strict occupation filter (title-first; industry ≠ occupation)
     const cats = STATE.categories || [];
-    const hasResumeProfile = !!(STATE.resumeHash || (STATE.profile && (STATE.profile.fullName || STATE.profile.email)));
+    const hasResumeProfile = !!(hasAnyResume() || (STATE.profile && (STATE.profile.fullName || STATE.profile.email)));
     if (!skipOccupation && hasResumeProfile && cats.length) {
       if (!occupationPassesCategories(job, cats)) return false;
     }
@@ -2446,7 +2650,7 @@ Rafat Kotaki`;
     if (pref.onsite) work.push(tx("Onsite", "出社"));
     if (!work.length) work.push(tx("Any work arrangement", "働き方: 指定なし"));
     const modes = (STATE.discoveryModes || []).slice();
-    const hasResume = !!(STATE.resumeHash || (STATE.profile && (STATE.profile.fullName || STATE.profile.email)));
+    const hasResume = !!(hasAnyResume() || (STATE.profile && (STATE.profile.fullName || STATE.profile.email)));
     const entry = STATE.searchEntryMode === "experience"
       ? tx("Search by experience", "経験から検索")
       : (STATE.searchEntryMode === "easy" ? tx("Find easy jobs", "簡単な仕事") : "");
@@ -2758,9 +2962,14 @@ Rafat Kotaki`;
   }
 
   // ─── Full ZIP profile package export / import ──────────────────────
+  function resumeMetaOnly(m) {
+    if (!m) return null;
+    return { name: m.name, mime: m.mime, hash: m.hash, uploadedAt: m.uploadedAt, analyzedAt: m.analyzedAt, status: m.status };
+  }
+
   async function exportPackage() {
     // V24.2: single FindJobNow.fjn JSON (iPhone-friendly) — replaces multi-file ZIP as primary
-    const resume = await readStoredResume();
+    const resume = await readPrimaryStoredResume();
     let resumeB64 = null;
     if (resume && resume.blob) {
       try {
@@ -2780,7 +2989,15 @@ Rafat Kotaki`;
       format: "FindJobNow.fjn",
       version: APP_VERSION,
       exportedAt: new Date().toISOString(),
+      schemaVersion: SCHEMA_VERSION,
       profile: STATE.profile,
+      // V32 bilingual: profiles + file metadata only (never the resume blobs)
+      profileEn: STATE.profileEn,
+      profileJp: STATE.profileJp,
+      comparison: STATE.comparison,
+      resumeEn: resumeMetaOnly(STATE.resumeEn),
+      resumeJp: resumeMetaOnly(STATE.resumeJp),
+      activeProfileLang: STATE.activeProfileLang,
       applicationNote: STATE.applicationNote,
       goals: STATE.goals,
       preferences: STATE.preferences,
@@ -2873,6 +3090,31 @@ Rafat Kotaki`;
           STATE.resumeMime = resumeFile.type;
         } catch (e) { console.warn("resume restore", e); }
       }
+      // V32: restore bilingual profiles + file metadata (blobs are not in packages → status stays "uploaded")
+      const hasBilingual = ["profileEn", "profileJp", "resumeEn", "resumeJp"].some(k => k in pkg);
+      if (hasBilingual) {
+        STATE.profileEn = pkg.profileEn ? normalizeProfile(pkg.profileEn) : null;
+        STATE.profileJp = pkg.profileJp ? normalizeProfile(pkg.profileJp) : null;
+        STATE.resumeEn = pkg.resumeEn ? { ...resumeMetaOnly(pkg.resumeEn), status: "uploaded" } : null;
+        STATE.resumeJp = pkg.resumeJp ? { ...resumeMetaOnly(pkg.resumeJp), status: "uploaded" } : null;
+      } else if (pkg.profile) {
+        // Package from V24–V31: its single profile is the English profile
+        STATE.profileEn = normalizeProfile({ ...pkg.profile, _lang: "en" });
+        STATE.profileJp = null;
+        STATE.resumeJp = null;
+        if (STATE.resumeHash && !STATE.resumeEn) {
+          STATE.resumeEn = { name: STATE.resumeName || "resume", mime: STATE.resumeMime || "", hash: STATE.resumeHash, uploadedAt: null, analyzedAt: null, status: "uploaded" };
+        }
+      }
+      if (hasBilingual && STATE.resumeEn && STATE.resumeEn.hash) {
+        STATE.resumeHash = STATE.resumeEn.hash;
+        STATE.resumeName = STATE.resumeEn.name || STATE.resumeName;
+        STATE.resumeMime = STATE.resumeEn.mime || STATE.resumeMime;
+      }
+      if (["en", "jp", "combined"].includes(pkg.activeProfileLang)) STATE.activeProfileLang = pkg.activeProfileLang;
+      STATE.analysisEn = null;
+      STATE.analysisJp = null;
+      rebuildCombinedProfile();
       STATE.packageReady = !!STATE.profile;
       STATE.analysisDone = !!STATE.profile;
       STATE.view = "home";
@@ -3721,7 +3963,7 @@ Rafat Kotaki`;
   }
 
   function applicationReadiness() {
-    const hasResume = !!STATE.resumeHash;
+    const hasResume = hasAnyResume();
     const p = STATE.profile;
     const profileOk = !!(p && p.fullName && (p.email || "").includes("@"));
     const noteOk = !!(STATE.applicationNote && STATE.applicationNote.trim().length > 20);
@@ -4101,119 +4343,15 @@ Rafat Kotaki`;
   // ─── Event binding ─────────────────────────────────────────────────
   function bindEvents() {
 
-    // V31 dual resume / profile
-    document.querySelectorAll("[data-upload-lang]").forEach(el => {
-      el.addEventListener("click", () => {
-        const lang = el.dataset.uploadLang;
-        document.getElementById("resumeInput_" + lang)?.click();
-      });
-    });
-    document.querySelectorAll("[data-replace-lang]").forEach(el => {
-      el.addEventListener("click", () => {
-        const lang = el.dataset.replaceLang;
-        document.getElementById("resumeInput_" + lang)?.click();
-      });
-    });
-    ["en", "jp"].forEach(lang => {
-      document.getElementById("resumeInput_" + lang)?.addEventListener("change", async (e) => {
-        const file = e.target.files?.[0];
-        if (file) await handleResumeUploadLang(file, lang);
-        e.target.value = "";
-      });
-    });
-    document.querySelectorAll("[data-analyze-lang]").forEach(el => {
-      el.addEventListener("click", () => analyzeResumeLang(el.dataset.analyzeLang));
-    });
-    document.querySelectorAll("[data-del-resume-lang]").forEach(el => {
-      el.addEventListener("click", async () => {
-        const lang = el.dataset.delResumeLang;
-        if (!confirm(tx("Delete this resume file?", "この履歴書を削除しますか？"))) return;
-        await deleteStoredResume(lang);
-        if (lang === "jp") { STATE.resumeJp = null; STATE.analysisJp = null; }
-        else { STATE.resumeEn = null; STATE.analysisEn = null; STATE.resumeHash = null; }
-        persist();
-        render();
-      });
-    });
-    document.querySelectorAll("[data-dl-resume-lang]").forEach(el => {
-      el.addEventListener("click", async () => {
-        const lang = el.dataset.dlResumeLang;
-        const stored = await readStoredResume(lang);
-        if (stored?.blob) {
-          const a = document.createElement("a");
-          a.href = URL.createObjectURL(stored.blob);
-          a.download = stored.name || "resume.pdf";
-          a.click();
-          URL.revokeObjectURL(a.href);
-        } else say(tx("No file stored", "ファイルがありません"), 3);
-      });
-    });
-    document.querySelectorAll("[data-switch-prof]").forEach(el => {
-      el.addEventListener("click", () => {
-        const lang = el.dataset.switchProf;
-        STATE.activeProfileLang = lang;
-        STATE.view = lang === "jp" ? "profile_jp" : "profile_en";
-        persist();
-        render();
-      });
-    });
-    document.querySelectorAll("[data-go-compare]").forEach(el => {
-      el.addEventListener("click", () => {
-        STATE.view = "compare";
-        persist();
-        render();
-      });
-    });
-    document.querySelectorAll("[data-copy-field]").forEach(el => {
-      el.addEventListener("click", async () => {
-        const [lang, key] = (el.dataset.copyField || "").split(":");
-        const p = lang === "jp" ? STATE.profileJp : STATE.profileEn;
-        const val = p ? (p[key] ?? "") : "";
-        try {
-          await navigator.clipboard.writeText(String(val));
-          say(tx("Copied successfully.", "コピーしました。"));
-        } catch {
-          say(tx("Copy failed — select manually", "コピー失敗 — 手動で選択"), 3);
-        }
-      });
-    });
-    document.getElementById("btnSaveProfileLang")?.addEventListener("click", () => {
-      const lang = document.getElementById("btnSaveProfileLang")?.dataset.saveLang || STATE.activeProfileLang || "en";
-      const target = lang === "jp" ? (STATE.profileJp = STATE.profileJp || {}) : (STATE.profileEn = STATE.profileEn || {});
-      target._userEdited = target._userEdited || {};
-      document.querySelectorAll(`[data-prof-lang="${lang}"]`).forEach(inp => {
-        const key = inp.dataset.profKey;
-        target[key] = inp.value;
-        target._userEdited[key] = true;
-      });
-      target.updatedAt = new Date().toISOString();
-      if (lang === "en") STATE.profile = { ...STATE.profile, ...target };
-      persist();
-      say(tx("Profile saved", "プロフィールを保存しました"));
-    });
-    document.getElementById("btnCopyProfileLang")?.addEventListener("click", async () => {
-      const lang = document.getElementById("btnCopyProfileLang")?.dataset.copyLang || "en";
-      const p = lang === "jp" ? STATE.profileJp : STATE.profileEn;
-      if (!p) return;
-      const text = Object.keys(p).filter(k => !k.startsWith("_")).map(k => k + ": " + (p[k] ?? "")).join("\n");
-      try {
-        await navigator.clipboard.writeText(text);
-        say(tx("Copied successfully.", "コピーしました。"));
-      } catch { say(tx("Copy failed", "コピー失敗"), 3); }
-    });
-    document.getElementById("btnDlJsonLang")?.addEventListener("click", () => {
-      const lang = document.getElementById("btnDlJsonLang")?.dataset.dljsonLang || "en";
-      const p = lang === "jp" ? STATE.profileJp : STATE.profileEn;
-      downloadJson(lang === "jp" ? "Japanese_Profile.json" : "English_Profile.json", p || {});
-    });
-    document.getElementById("btnDlTxtLang")?.addEventListener("click", () => {
-      const lang = document.getElementById("btnDlTxtLang")?.dataset.dltxtLang || "en";
-      downloadTextProfile(lang);
-    });
+    // V32 dual resume slots + profile tabs
+    bindResumeSlotEvents();
+    bindProfileEvents();
 
     // Landing
     document.getElementById("btnUploadResume")?.addEventListener("click", () => {
-      document.getElementById("resumeInput")?.click();
+      STATE.view = "resumes";
+      persist();
+      render();
     });
     document.getElementById("resumeInput")?.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
@@ -4222,7 +4360,7 @@ Rafat Kotaki`;
     });
     function startGuidedSearch(mode) {
       STATE.searchEntryMode = mode; // "easy" | "experience"
-      STATE.flow = mode === "experience" && (STATE.profile || STATE.resumeHash) ? "resume" : "noresume";
+      STATE.flow = mode === "experience" && (STATE.profile || hasAnyResume()) ? "resume" : "noresume";
       STATE.guidedStep = 1;
       STATE.noResumeStep = 1;
       if (mode === "easy") {
@@ -4418,36 +4556,12 @@ Rafat Kotaki`;
     });
 
     
-    document.getElementById("btnAnalyzeAgain")?.addEventListener("click", async () => {
-      try {
-        const stored = await readStoredResume();
-        if (!stored || !stored.blob) {
-          say(tx("No resume on device — upload again", "端末に履歴書がありません — 再アップロード"), 3);
-          return;
-        }
-        const file = stored.blob instanceof File ? stored.blob : new File([stored.blob], stored.name || "resume.pdf", { type: stored.mime || "application/pdf" });
-        say(tx("Re-analyzing resume…", "履歴書を再分析中…"), 2);
-        const text = await extractTextFromFile(file);
-        let profile = analyseResume(text);
-        profile = mergeProfilePreserveEdits(STATE.profile, profile);
-        STATE.profile = profile;
-        persist();
-        render();
-        say(tx("Analysis updated — your manual edits were kept", "再分析完了 — 手編集は保持しました"));
-      } catch (err) {
-        say(tx("Re-analysis failed: ", "再分析失敗: ") + (err?.message || ""), 5);
-      }
-    });
+    // Legacy buttons (V24–V30 profile form) now route through the V32 dual-resume flow
+    document.getElementById("btnAnalyzeAgain")?.addEventListener("click", () => reanalyzeAllResumes());
     document.getElementById("btnUploadAnother")?.addEventListener("click", () => {
-      const inp = document.getElementById("resumeInput");
-      if (inp) { inp.value = ""; inp.click(); }
-      else {
-        const i = document.createElement("input");
-        i.type = "file";
-        i.accept = ".pdf,.docx,.txt,application/pdf";
-        i.onchange = () => { if (i.files?.[0]) handleResumeUpload(i.files[0]); };
-        i.click();
-      }
+      STATE.view = "resumes";
+      persist();
+      render();
     });
 
     document.getElementById("btnSaveProfile")?.addEventListener("click", () => {
@@ -4625,7 +4739,7 @@ Rafat Kotaki`;
     document.querySelectorAll("[data-step-go]").forEach(el => {
       el.addEventListener("click", () => {
         const id = el.dataset.stepGo;
-        if (id === "upload") navigate(STATE.profile ? "profile" : "landing");
+        if (id === "upload") navigate("resumes");
         else if (id === "profile") navigate(STATE.profile ? "profile" : "landing");
         else if (id === "preferences") navigate("preferences");
         else if (id === "jobs") navigate("jobs");
@@ -4789,7 +4903,7 @@ Rafat Kotaki`;
     });
 
     document.getElementById("btnDownloadResume")?.addEventListener("click", async () => {
-      const stored = await readStoredResume();
+      const stored = await readPrimaryStoredResume();
       if (stored?.blob) {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(stored.blob);
@@ -4849,8 +4963,27 @@ Rafat Kotaki`;
 
 
   // ═══════════════════════════════════════════════════════════════════
-  // V31 — Bilingual resume intelligence (local, no invented facts)
+  // V32 — Dual resume upload (EN + JP) → profileEn / profileJp → combined profile
+  // Everything runs locally (localStorage + IndexedDB). No new network calls.
   // ═══════════════════════════════════════════════════════════════════
+
+  // Transient UI state (never persisted): analysis spinner + last upload error per slot
+  const RESUME_UI = { en: { busy: false, error: "" }, jp: { busy: false, error: "" } };
+
+  function langOf(k) { return k === "jp" ? "jp" : "en"; }
+  function resumeMeta(lang) { return lang === "jp" ? STATE.resumeJp : STATE.resumeEn; }
+  function profileOf(lang) { return lang === "jp" ? STATE.profileJp : STATE.profileEn; }
+  function hasAnyResume() { return !!(STATE.resumeHash || STATE.resumeEn || STATE.resumeJp); }
+  function nowISO() { return new Date().toISOString(); }
+  function valueToText(v) {
+    if (Array.isArray(v)) return v.join(", ");
+    return v == null ? "" : String(v);
+  }
+
+  /** Stored file used for Apply attachment / export: English first, Japanese as fallback. */
+  async function readPrimaryStoredResume() {
+    return (await readStoredResume("en")) || (await readStoredResume("jp")) || null;
+  }
 
   function detectResumeLanguage(text) {
     const s = String(text || "");
@@ -4861,204 +4994,290 @@ Rafat Kotaki`;
     return "en";
   }
 
+  /** Legacy (V31) string-shaped profile builder. Unused since V32; kept for compatibility. */
   function profileFromAnalysis(analysis, lang) {
     const p = analysis || {};
+    const j = v => Array.isArray(v) ? v.join(", ") : (v || "");
     return {
       _lang: lang,
-      fullName: p.fullName || "",
-      nameReading: p.nameReading || "",
-      email: p.email || "",
-      phone: p.phone || "",
-      currentLocation: p.currentLocation || "",
-      address: p.address || "",
-      headline: p.seniority || "",
-      summary: (p.workHistory || "").slice(0, 600),
-      careerObjective: "",
-      workHistory: p.workHistory || "",
-      education: p.education || "",
-      skills: Array.isArray(p.skills) ? p.skills.join(", ") : (p.skills || ""),
-      languages: Array.isArray(p.languages) ? p.languages.join(", ") : (p.languages || ""),
-      languageProficiency: Array.isArray(p.languageProficiency) ? p.languageProficiency.join(", ") : (p.languageProficiency || ""),
-      certifications: Array.isArray(p.certifications) ? p.certifications.join(", ") : (p.certifications || ""),
-      yearsExperience: p.yearsExperience || 0,
-      preferredRoles: Array.isArray(p.preferredRoles) ? p.preferredRoles.join(", ") : (p.preferredRoles || ""),
-      preferredIndustries: Array.isArray(p.preferredIndustries) ? p.preferredIndustries.join(", ") : (p.preferredIndustries || ""),
-      visaStatus: p.visaStatus || "",
-      linkedin: p.linkedin || "",
-      website: p.website || "",
-      selfPR: "",
-      motivation: "",
-      updatedAt: new Date().toISOString()
+      fullName: p.fullName || "", nameReading: p.nameReading || "", email: p.email || "", phone: p.phone || "",
+      currentLocation: p.currentLocation || "", address: p.address || "", headline: p.seniority || "",
+      summary: (p.workHistory || "").slice(0, 600), careerObjective: "",
+      workHistory: p.workHistory || "", education: p.education || "",
+      skills: j(p.skills), languages: j(p.languages), languageProficiency: j(p.languageProficiency),
+      certifications: j(p.certifications), yearsExperience: p.yearsExperience || 0,
+      preferredRoles: j(p.preferredRoles), preferredIndustries: j(p.preferredIndustries),
+      visaStatus: p.visaStatus || "", linkedin: p.linkedin || "", website: p.website || "",
+      selfPR: "", motivation: "", updatedAt: nowISO()
     };
   }
 
-  function buildComparison(en, jp) {
-    const fields = ["fullName", "email", "phone", "currentLocation", "yearsExperience", "education", "skills", "languages"];
-    const rows = fields.map(f => {
-      const a = en ? en[f] : "";
-      const b = jp ? jp[f] : "";
-      const aS = Array.isArray(a) ? a.join(", ") : String(a || "");
-      const bS = Array.isArray(b) ? b.join(", ") : String(b || "");
-      let status = "missing";
-      if (aS && bS) status = aS.toLowerCase() === bS.toLowerCase() ? "match" : "conflict";
-      else if (aS) status = "en_only";
-      else if (bS) status = "jp_only";
-      return { field: f, en: aS, jp: bS, status };
-    });
-    return { rows, createdAt: new Date().toISOString() };
+  // ── Analysis commit (shared by upload, re-analyze and boot restore) ──
+  function commitAnalysis(lang, text) {
+    const raw = analyseResume(text);
+    // Soft name assist only when the text clearly contains the tokens (not invented)
+    if (!raw.fullName && /rafat/i.test(text) && /kotaki/i.test(text)) raw.fullName = "Rafat Kotaki";
+    const at = nowISO();
+    const analysis = { ...raw, detectedLang: detectResumeLanguage(text), sourceLang: lang, analyzedAt: at };
+    const prev = profileOf(lang);
+    const fresh = normalizeProfile(JSON.parse(JSON.stringify(raw)));
+    const merged = mergeProfilePreserveEdits(prev ? normalizeProfile(prev) : null, fresh);
+    merged._lang = lang;
+    if (lang === "jp") { STATE.analysisJp = analysis; STATE.profileJp = merged; }
+    else { STATE.analysisEn = analysis; STATE.profileEn = merged; }
+    const meta = resumeMeta(lang);
+    if (meta) { meta.analyzedAt = at; meta.status = "analyzed"; delete meta.error; }
+    return raw;
   }
 
-  async function handleResumeUploadLang(file, lang) {
+  function applyResumeSideEffects(text, raw) {
+    // V25/V26 behaviour: resume seniority only enables Executive mode when "High" is selected
+    const detectedExec = !!(raw.executiveLevel || raw.seniority === "Executive" ||
+      /managing director|general manager|director|executive|founder|owner|president|vp\b|country manager|business development/i.test(text));
+    if (detectedExec && (STATE.jobLevels || []).includes("high")) {
+      STATE.executiveMode = true;
+      STATE.preferences = STATE.preferences || {};
+      STATE.preferences.executive = true;
+      STATE.preferences.management = true;
+    } else {
+      syncExecutiveModeFromLevels();
+    }
+    if (!STATE.applicationNote || !String(STATE.applicationNote).trim()) STATE.applicationNote = DEFAULT_NOTE;
+    STATE.flow = "resume";
+  }
+
+  function refreshResumeSlots() {
+    const box = document.getElementById("resumeSlots");
+    if (!box || STATE.view !== "resumes") return;
+    box.innerHTML = renderResumeCard("en") + renderResumeCard("jp");
+    bindResumeSlotEvents();
+  }
+
+  // ── Upload / remove / re-analyze ─────────────────────────────────
+  async function uploadResumeForLang(file, langKey) {
+    const lang = langOf(langKey);
+    const ui = RESUME_UI[lang];
+    if (!file || ui.busy) return;
+    ui.busy = true;
+    ui.error = "";
+    refreshResumeSlots();
     try {
-      const buf = await file.arrayBuffer();
-      const hash = await sha256(buf);
+      // a) validate type — extractTextFromFile throws for anything except PDF / DOCX / TXT
+      const text = await extractTextFromFile(file);
+      if (!String(text || "").trim()) {
+        throw new Error(tx("No readable text found in this file", "読み取れるテキストがありません"));
+      }
+      // b) hash + store under this language's own IndexedDB key (EN also mirrors legacy "resume")
+      const hash = await sha256(await file.arrayBuffer());
       await storeResumeFile(file, hash, lang);
-      const meta = {
-        name: file.name,
-        mime: file.type,
-        hash,
-        uploadedAt: new Date().toISOString(),
-        analyzedAt: null,
-        status: "uploaded"
-      };
-      if (lang === "jp") STATE.resumeJp = meta;
-      else STATE.resumeEn = meta;
-      // legacy mirrors for English
+      // c) per-language metadata — never touches the other language
+      const meta = { name: file.name, mime: file.type || "", hash, uploadedAt: nowISO(), analyzedAt: null, status: "uploaded" };
+      if (lang === "jp") STATE.resumeJp = meta; else STATE.resumeEn = meta;
       if (lang === "en") {
         STATE.resumeHash = hash;
         STATE.resumeName = file.name;
-        STATE.resumeMime = file.type;
-        STATE.flow = "resume";
+        STATE.resumeMime = file.type || "";
       }
       persist();
-      say(tx(lang === "jp" ? "Japanese resume uploaded" : "English resume uploaded",
-            lang === "jp" ? "日本語履歴書をアップロードしました" : "英語履歴書をアップロードしました"));
-      STATE.view = "resumes";
-      render();
-      // Auto-analyze
-      await analyzeResumeLang(lang);
+      // d–f) analyse locally; keep user edits for this language only
+      try {
+        const raw = commitAnalysis(lang, text);
+        applyResumeSideEffects(text, raw);
+        say(tx(lang === "jp" ? "Japanese resume analyzed" : "English resume analyzed",
+               lang === "jp" ? "日本語履歴書を分析しました" : "英語履歴書を分析しました"));
+      } catch (e) {
+        meta.status = "failed";
+        meta.error = (e && e.message) || "Analysis failed";
+        say(tx("Resume parsing failed: ", "履歴書の解析に失敗しました: ") + meta.error, 6);
+      }
+      // Land on the tab of the language that was just added when the other one is empty
+      if (!profileOf(lang === "jp" ? "en" : "jp")) STATE.activeProfileLang = lang;
+      persist();
     } catch (err) {
-      say(tx("Upload failed: ", "アップロード失敗: ") + (err?.message || ""), 5);
+      ui.error = (err && err.message) || "Upload failed";
+      say(tx("Upload failed: ", "アップロード失敗: ") + ui.error, 6);
+    } finally {
+      ui.busy = false;
+    }
+    // g) combined profile + render
+    rebuildCombinedProfile();
+    render();
+  }
+  const handleResumeUploadLang = uploadResumeForLang; // V31 name kept
+
+  async function removeResumeForLang(langKey) {
+    const lang = langOf(langKey);
+    if (!confirm(tx("Remove this resume and its profile? The other language is not affected.",
+                    "この履歴書とプロフィールを削除しますか？もう一方の言語には影響しません。"))) return;
+    await deleteStoredResume(lang);
+    if (lang === "jp") { STATE.resumeJp = null; STATE.profileJp = null; STATE.analysisJp = null; }
+    else {
+      STATE.resumeEn = null; STATE.profileEn = null; STATE.analysisEn = null;
+      STATE.resumeHash = null; STATE.resumeName = null; STATE.resumeMime = null;
+    }
+    RESUME_UI[lang].error = "";
+    // Keep the profile tab pointing at something that exists
+    if (STATE.activeProfileLang === lang) {
+      const other = lang === "jp" ? "en" : "jp";
+      STATE.activeProfileLang = profileOf(other) ? other : "en";
+    }
+    rebuildCombinedProfile();
+    if (!STATE.profile) { STATE.analysisDone = false; STATE.packageReady = false; }
+    persist();
+    render();
+  }
+
+  /** Re-read the stored blob for one language and re-run analysis. silent = boot restore (no status change on failure). */
+  async function analyzeStoredResume(lang, opts = {}) {
+    const meta = resumeMeta(lang);
+    if (!meta) return false;
+    try {
+      const stored = await readStoredResume(lang);
+      if (!stored || !stored.blob) {
+        throw new Error(tx("No file stored on this device — please upload again", "端末にファイルがありません — 再アップロードしてください"));
+      }
+      const file = stored.blob instanceof File ? stored.blob
+        : new File([stored.blob], stored.name || meta.name || "resume", { type: stored.mime || meta.mime || "" });
+      const text = await extractTextFromFile(file);
+      if (!String(text || "").trim()) throw new Error(tx("No readable text found in this file", "読み取れるテキストがありません"));
+      commitAnalysis(lang, text);
+      return true;
+    } catch (err) {
+      if (!opts.silent) { meta.status = "failed"; meta.error = (err && err.message) || "Analysis failed"; }
+      return false;
     }
   }
 
   async function analyzeResumeLang(lang) {
-    try {
-      const stored = await readStoredResume(lang);
-      if (!stored || !stored.blob) {
-        say(tx("No file for this language", "この言語のファイルがありません"), 3);
-        return;
-      }
-      const file = stored.blob instanceof File ? stored.blob
-        : new File([stored.blob], stored.name || "resume.pdf", { type: stored.mime || "application/pdf" });
-      say(tx("Analyzing…", "分析中…"), 2);
-      const text = await extractTextFromFile(file);
-      const detected = detectResumeLanguage(text);
-      const profile = analyseResume(text);
-      // Soft name assist only with evidence
-      if (!profile.fullName && /rafat/i.test(text) && /kotaki/i.test(text)) profile.fullName = "Rafat Kotaki";
-      const analysis = {
-        ...profile,
-        detectedLang: detected,
-        textLength: text.length,
-        analyzedAt: new Date().toISOString(),
-        sourceLang: lang
-      };
-      const editable = profileFromAnalysis(analysis, lang);
-      if (lang === "jp") {
-        STATE.analysisJp = analysis;
-        STATE.profileJp = mergeProfilePreserveEdits(STATE.profileJp, editable);
-        if (STATE.resumeJp) {
-          STATE.resumeJp.analyzedAt = analysis.analyzedAt;
-          STATE.resumeJp.status = "analyzed";
-        }
-      } else {
-        STATE.analysisEn = analysis;
-        STATE.profileEn = mergeProfilePreserveEdits(STATE.profileEn, editable);
-        // Keep legacy profile in sync with EN unless user locked jp-only
-        STATE.profile = mergeProfilePreserveEdits(STATE.profile, { ...editable, _lang: "en" });
-        if (STATE.resumeEn) {
-          STATE.resumeEn.analyzedAt = analysis.analyzedAt;
-          STATE.resumeEn.status = "analyzed";
-        }
-        STATE.analysisDone = true;
-        STATE.packageReady = true;
-      }
-      if (STATE.profileEn && STATE.profileJp) {
-        STATE.comparison = buildComparison(STATE.profileEn, STATE.profileJp);
-      }
-      persist();
-      say(tx("Analysis complete — review profile", "分析完了 — プロフィールを確認"), 3);
-      STATE.view = "profiles";
-      STATE.activeProfileLang = lang;
-      render();
-    } catch (err) {
-      console.error(err);
-      say(tx("Resume parsing failed: ", "履歴書の解析に失敗しました: ") + (err?.message || ""), 6);
+    lang = langOf(lang);
+    const ui = RESUME_UI[lang];
+    if (ui.busy || !resumeMeta(lang)) return;
+    ui.busy = true; ui.error = "";
+    refreshResumeSlots();
+    const ok = await analyzeStoredResume(lang);
+    ui.busy = false;
+    rebuildCombinedProfile();
+    render();
+    say(ok ? tx("Analysis complete — your manual edits were kept", "分析完了 — 手編集は保持しました")
+           : tx("Re-analysis failed: ", "再分析失敗: ") + (resumeMeta(lang)?.error || ""), ok ? 3 : 5);
+  }
+
+  async function reanalyzeAllResumes() {
+    const langs = ["en", "jp"].filter(l => resumeMeta(l));
+    if (!langs.length) return;
+    say(tx("Re-analyzing resumes…", "履歴書を再分析中…"), 2);
+    let okCount = 0;
+    for (const l of langs) { if (await analyzeStoredResume(l)) okCount++; }
+    rebuildCombinedProfile();
+    render();
+    say(okCount === langs.length
+      ? tx("Both resumes re-analyzed — your manual edits were kept", "再分析完了 — 手編集は保持しました")
+      : tx("Some resumes could not be re-analyzed", "一部の履歴書を再分析できませんでした"), 4);
+  }
+
+  /** Boot: if a resume has a hash but no profile, silently rebuild it from IndexedDB. Never blocks the UI. */
+  async function restoreResumesOnBoot() {
+    let changed = false;
+    for (const lang of ["en", "jp"]) {
+      const meta = resumeMeta(lang);
+      if (!meta || !meta.hash || profileOf(lang)) continue;
+      const ok = await analyzeStoredResume(lang, { silent: true });
+      if (ok) changed = true;
     }
+    if (changed) {
+      rebuildCombinedProfile();
+      if (["resumes", "profile", "profiles", "profile_en", "profile_jp", "compare"].includes(STATE.view)) render();
+    }
+  }
+
+  async function downloadStoredResume(lang) {
+    const stored = await readStoredResume(lang);
+    if (stored && stored.blob) downloadBlob(stored.blob, stored.name || "resume.pdf");
+    else say(tx("No file stored", "ファイルがありません"), 3);
   }
 
   function downloadJson(filename, obj) {
-    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    downloadBlob(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }), filename);
+  }
+
+  /** Keys that make sense in a plain-text export: scalars and string lists only. */
+  function profileTextKeys(p) {
+    return Object.keys(p).filter(k => !k.startsWith("_") &&
+      (p[k] === null || typeof p[k] !== "object" || (Array.isArray(p[k]) && p[k].every(x => typeof x !== "object"))));
+  }
+
+  function profileForLang(lang) {
+    return lang === "combined" ? STATE.profile : profileOf(langOf(lang));
   }
 
   function downloadTextProfile(lang) {
-    const p = lang === "jp" ? STATE.profileJp : STATE.profileEn;
-    if (!p) {
-      say(tx("No profile to download", "ダウンロードするプロフィールがありません"), 3);
-      return;
+    const p = profileForLang(lang);
+    if (!p) { say(tx("No profile to download", "ダウンロードするプロフィールがありません"), 3); return; }
+    const lines = profileTextKeys(p).map(k => k + ": " + valueToText(p[k]));
+    const name = lang === "combined" ? "Combined_Profile.txt" : (lang === "jp" ? "Japanese_Profile.txt" : "English_Profile.txt");
+    downloadBlob(new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" }), name);
+  }
+
+  // ── Resumes screen: two independent slots ────────────────────────
+  function resumeStatusChip(lang) {
+    const meta = resumeMeta(lang);
+    const ui = RESUME_UI[lang];
+    const wrap = "white-space:normal;text-align:left";
+    if (ui.busy) return `<span class="badge needs" style="${wrap}">${tx("Analyzing…", "分析中…")}</span>`;
+    if (!meta) {
+      if (ui.error) return `<span class="badge risk" style="${wrap}">${tx("Failed", "失敗")}: ${esc(ui.error)}</span>`;
+      return `<span class="badge" style="color:var(--mu);${wrap}">${tx("Not uploaded", "未アップロード")}</span>`;
     }
-    const lines = Object.keys(p).filter(k => !k.startsWith("_")).map(k => k + ": " + (p[k] ?? ""));
-    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = lang === "jp" ? "Japanese_Profile.txt" : "English_Profile.txt";
-    a.click();
-    URL.revokeObjectURL(a.href);
+    if (meta.status === "analyzed") return `<span class="badge ready" style="${wrap}">✓ ${tx("Analyzed", "分析済み")}</span>`;
+    if (meta.status === "failed") return `<span class="badge risk" style="${wrap}">${tx("Failed", "失敗")}: ${esc(meta.error || "")}</span>`;
+    return `<span class="badge needs" style="${wrap}">${tx("Uploaded — not analyzed", "アップロード済み — 未分析")}</span>`;
   }
 
   function renderResumeCard(lang) {
-    const meta = lang === "jp" ? STATE.resumeJp : STATE.resumeEn;
     const isJp = lang === "jp";
-    const title = isJp ? tx("Japanese Resume", "日本語履歴書") : tx("English Resume", "English Resume");
-    const has = !!meta;
-    return `<div class="profile-section resume-card" data-resume-lang="${lang}">
-      <h3 style="margin:0 0 8px">${isJp ? "🇯🇵" : "🇬🇧"} ${title}</h3>
-      ${has ? `
-        <p style="font-size:13px;margin:0 0 4px"><strong>${esc(meta.name || "")}</strong></p>
-        <p style="font-size:12px;color:var(--mu);margin:0 0 8px">
-          ${esc(meta.mime || "")} · ${meta.status || "uploaded"}
-          ${meta.uploadedAt ? " · " + esc(String(meta.uploadedAt).slice(0, 10)) : ""}
-          ${meta.analyzedAt ? " · " + tx("Analyzed", "分析済") : ""}
-        </p>
+    const meta = resumeMeta(lang);
+    const ui = RESUME_UI[lang];
+    const title = isJp ? tx("Japanese Resume", "日本語履歴書") : tx("English Resume", "英語履歴書");
+    const sub = isJp ? tx("Optional — improves Japan job matching", "任意 — 日本の求人マッチングが向上します")
+                     : tx("Required", "必須");
+    const dis = ui.busy ? "disabled" : "";
+    const body = meta ? `
+        <p style="font-size:13px;margin:8px 0 2px;word-break:break-all"><strong>${esc(meta.name || "")}</strong></p>
+        <p style="font-size:12px;color:var(--mu);margin:0 0 10px">${esc(meta.mime || "")}${meta.uploadedAt ? " · " + esc(String(meta.uploadedAt).slice(0, 10)) : ""}</p>
+        ${ui.error ? `<p style="font-size:12px;color:var(--er);margin:0 0 10px">${tx("Failed", "失敗")}: ${esc(ui.error)}</p>` : ""}
         <div style="display:flex;flex-wrap:wrap;gap:8px">
-          <button type="button" class="btn secondary sm" data-analyze-lang="${lang}">${tx("Analyze", "分析")}</button>
-          <button type="button" class="btn secondary sm" data-replace-lang="${lang}">${tx("Replace", "変更")}</button>
-          <button type="button" class="btn secondary sm" data-dl-resume-lang="${lang}">${tx("Download original", "原本DL")}</button>
-          <button type="button" class="btn secondary sm" data-del-resume-lang="${lang}">${tx("Delete", "削除")}</button>
-        </div>
-      ` : `
-        <p style="font-size:13px;color:var(--mu);margin:0 0 10px">${tx("Not uploaded yet", "未アップロード")}</p>
-        <button type="button" class="btn primary sm" data-upload-lang="${lang}">${isJp ? tx("Upload Japanese Resume", "日本語履歴書をアップロード") : tx("Upload English Resume", "Upload English Resume")}</button>
-      `}
-      <input type="file" class="hidden" id="resumeInput_${lang}" accept=".pdf,.docx,.doc,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain">
+          ${meta.status !== "analyzed" ? `<button type="button" class="btn secondary sm" data-analyze-lang="${lang}" ${dis}>${tx("Re-analyze", "再分析")}</button>` : ""}
+          <button type="button" class="btn secondary sm" data-replace-lang="${lang}" ${dis}>${tx("Replace", "変更")}</button>
+          <button type="button" class="btn secondary sm" data-dl-resume-lang="${lang}">${tx("Download", "ダウンロード")}</button>
+          <button type="button" class="btn secondary sm" data-remove-lang="${lang}" ${dis}>${tx("Remove", "削除")}</button>
+        </div>`
+      : `
+        <div class="upload-zone" role="button" tabindex="0" data-upload-lang="${lang}" aria-label="${esc(title)}">
+          <div class="ico">📄</div>
+          <p><strong>${tx("Tap to upload", "タップしてアップロード")}</strong></p>
+          <p>PDF · DOCX · TXT</p>
+        </div>`;
+    return `<div class="profile-section resume-card" data-resume-lang="${lang}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <h3 style="margin:0">${isJp ? "🇯🇵" : "🇬🇧"} ${title}</h3>
+        ${resumeStatusChip(lang)}
+      </div>
+      <p style="font-size:12px;color:var(--mu);margin:6px 0 0">${sub}</p>
+      ${body}
+      <input type="file" class="hidden" id="resumeInput_${lang}" accept=".pdf,.docx,.txt">
     </div>`;
   }
 
   function renderResumes() {
+    const anyProfile = !!(STATE.profileEn || STATE.profileJp);
     return `<div class="screen-enter" style="padding:12px 16px 24px">
       <h2 style="margin:0 0 4px">${tx("Resumes", "履歴書")}</h2>
       <p style="font-size:13px;color:var(--mu);margin:0 0 14px">${tx(
-        "English and Japanese resumes are stored separately. Uploading one never overwrites the other.",
-        "英語と日本語の履歴書は別々に保存されます。一方をアップロードしても他方は消えません。"
+        "Upload an English and/or Japanese resume. Each is analyzed on its own; uploading one never overwrites the other.",
+        "英語・日本語の履歴書をアップロードできます。それぞれ個別に分析され、一方が他方を上書きすることはありません。"
       )}</p>
-      ${renderResumeCard("en")}
-      ${renderResumeCard("jp")}
+      <div id="resumeSlots">${renderResumeCard("en")}${renderResumeCard("jp")}</div>
+      ${anyProfile ? `<button type="button" class="btn primary" id="btnReviewProfiles" style="width:100%">${tx("Review profiles", "プロフィールを確認")}</button>` : ""}
       <p style="font-size:12px;color:var(--mu);margin-top:12px">${tx(
         "Analysis runs on this device only. We do not invent skills or JLPT levels.",
         "分析はこの端末のみで実行します。スキルやJLPTは推測しません。"
@@ -5066,70 +5285,114 @@ Rafat Kotaki`;
     </div>`;
   }
 
+  function bindResumeSlotEvents() {
+    const pick = lang => document.getElementById("resumeInput_" + lang)?.click();
+    document.querySelectorAll("[data-upload-lang]").forEach(el => {
+      const lang = el.dataset.uploadLang;
+      el.addEventListener("click", () => pick(lang));
+      el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(lang); } });
+      el.addEventListener("dragover", e => { e.preventDefault(); el.classList.add("drag"); });
+      el.addEventListener("dragleave", () => el.classList.remove("drag"));
+      el.addEventListener("drop", e => {
+        e.preventDefault(); el.classList.remove("drag");
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) uploadResumeForLang(f, lang);
+      });
+    });
+    document.querySelectorAll("[data-replace-lang]").forEach(el => {
+      el.addEventListener("click", () => pick(el.dataset.replaceLang));
+    });
+    ["en", "jp"].forEach(lang => {
+      document.getElementById("resumeInput_" + lang)?.addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = "";
+        if (file) await uploadResumeForLang(file, lang);
+      });
+    });
+    document.querySelectorAll("[data-analyze-lang]").forEach(el => {
+      el.addEventListener("click", () => analyzeResumeLang(el.dataset.analyzeLang));
+    });
+    document.querySelectorAll("[data-remove-lang]").forEach(el => {
+      el.addEventListener("click", () => removeResumeForLang(el.dataset.removeLang));
+    });
+    document.querySelectorAll("[data-dl-resume-lang]").forEach(el => {
+      el.addEventListener("click", () => downloadStoredResume(el.dataset.dlResumeLang));
+    });
+  }
+
+  // ── Profiles screen: English | Japanese | Combined ───────────────
+  function profileFieldDefs(lang) {
+    const defs = [
+      ["fullName", tx("Full name", "氏名"), "text"],
+      ["email", tx("Email", "メール"), "text"],
+      ["phone", tx("Phone", "電話"), "text"],
+      ["address", tx("Address", "住所"), "text"],
+      ["currentLocation", tx("Current location", "現在地"), "text"],
+      ["nationality", tx("Nationality", "国籍"), "text"],
+      ["visaStatus", tx("Visa status", "在留資格"), "text"],
+      ["yearsExperience", tx("Years of experience", "経験年数"), "number"],
+      ["seniority", tx("Seniority", "職位レベル"), "text"],
+      ["skills", tx("Skills (comma-separated)", "スキル（カンマ区切り）"), "list"],
+      ["languages", tx("Languages", "言語"), "list"],
+      ["languageProficiency", tx("Language certificates (e.g. JLPT)", "語学資格（JLPT等）"), "list"],
+      ["certifications", tx("Certifications", "資格・認定"), "list"],
+      ["education", tx("Education", "学歴"), "area"],
+      ["workHistory", tx("Work history", "職歴"), "area"],
+      ["preferredRoles", tx("Preferred roles", "希望職種"), "list"],
+      ["preferredIndustries", tx("Preferred industries", "希望業界"), "list"],
+      ["linkedin", "LinkedIn", "text"],
+      ["website", tx("Website", "ウェブサイト"), "text"]
+    ];
+    if (lang === "jp") {
+      defs.splice(1, 0, ["nameReading", tx("Name reading (furigana)", "フリガナ"), "text"]);
+      defs.push(["selfPR", tx("Self PR", "自己PR"), "area"], ["motivation", tx("Motivation", "志望動機"), "area"]);
+    }
+    return defs;
+  }
+
+  function profileRowHtml(def, p, lang, readonly) {
+    const [key, label, type] = def;
+    const val = valueToText(p[key]);
+    const attrs = readonly ? "readonly" : `data-prof-lang="${lang}" data-prof-key="${key}" data-prof-type="${type}"`;
+    const control = type === "area"
+      ? `<textarea class="textarea" rows="4" ${attrs}>${esc(val)}</textarea>`
+      : `<input class="input" type="${type === "number" ? "number" : "text"}" ${type === "number" ? 'inputmode="numeric" min="0"' : ""} ${attrs} value="${esc(val)}">`;
+    const copy = readonly ? "" : `<button type="button" class="btn secondary sm field-copy" data-copy-field="${lang}:${key}">${tx("Copy", "コピー")}</button>`;
+    return `<div class="field-row profile-field" data-field-key="${key}"><label>${esc(label)}</label>${control}${copy}</div>`;
+  }
+
+  function renderProfileTabs(active) {
+    const tabs = [["en", tx("English", "英語")], ["jp", tx("Japanese", "日本語")], ["combined", tx("Combined", "統合")]];
+    return `<div class="tabs scroll" role="tablist">${tabs.map(([k, l]) =>
+      `<button type="button" class="tab ${active === k ? "on" : ""}" role="tab" aria-selected="${active === k}" data-prof-tab="${k}">${l}</button>`
+    ).join("")}</div>`;
+  }
+
   function renderProfileLangForm(lang) {
-    const p = (lang === "jp" ? STATE.profileJp : STATE.profileEn) || {};
-    const fields = lang === "jp"
-      ? [
-          ["fullName", "氏名"],
-          ["nameReading", "フリガナ"],
-          ["email", "メール"],
-          ["phone", "電話"],
-          ["currentLocation", "現在地"],
-          ["summary", "職務要約"],
-          ["workHistory", "職務経歴"],
-          ["education", "学歴"],
-          ["skills", "スキル"],
-          ["languages", "語学力"],
-          ["languageProficiency", "語学資格"],
-          ["certifications", "資格"],
-          ["preferredRoles", "希望職種"],
-          ["selfPR", "自己PR"],
-          ["motivation", "志望動機"],
-          ["visaStatus", "就労資格"]
-        ]
-      : [
-          ["fullName", "Full Name"],
-          ["email", "Email"],
-          ["phone", "Phone"],
-          ["currentLocation", "Location"],
-          ["headline", "Headline"],
-          ["summary", "Professional Summary"],
-          ["workHistory", "Work Experience"],
-          ["education", "Education"],
-          ["skills", "Skills"],
-          ["languages", "Languages"],
-          ["languageProficiency", "Language certificates"],
-          ["certifications", "Certifications"],
-          ["preferredRoles", "Preferred roles"],
-          ["preferredIndustries", "Preferred industries"],
-          ["visaStatus", "Work authorization"],
-          ["linkedin", "LinkedIn"]
-        ];
-    const rows = fields.map(([key, label]) => {
-      const val = p[key] ?? "";
-      const isLong = /summary|workHistory|education|selfPR|motivation/.test(key);
-      return `<div class="field-row profile-field" data-field-key="${key}">
-        <label>${esc(label)}</label>
-        ${isLong
-          ? `<textarea data-prof-lang="${lang}" data-prof-key="${key}" rows="4">${esc(val)}</textarea>`
-          : `<input type="text" data-prof-lang="${lang}" data-prof-key="${key}" value="${esc(val)}">`}
-        <button type="button" class="btn secondary sm field-copy" data-copy-field="${lang}:${key}">${tx("Copy", "コピー")}</button>
+    lang = langOf(lang);
+    const p = profileOf(lang);
+    const isJp = lang === "jp";
+    const head = `<div class="screen-enter" style="padding:12px 16px 24px">${renderProfileTabs(lang)}`;
+    if (!p) {
+      return `${head}
+        <div class="profile-section" style="text-align:center">
+          <p style="font-size:14px;color:var(--mu);margin:0 0 12px">${isJp
+            ? tx("No Japanese profile yet. Upload a Japanese resume to create one.", "日本語プロフィールはまだありません。日本語履歴書をアップロードしてください。")
+            : tx("No English profile yet. Upload an English resume to create one.", "英語プロフィールはまだありません。英語履歴書をアップロードしてください。")}</p>
+          <button type="button" class="btn primary sm" data-go="resumes">${tx("Go to Resumes", "履歴書へ")}</button>
+        </div>
       </div>`;
-    }).join("");
-    return `<div class="screen-enter" style="padding:12px 16px 24px">
-      <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-        <button type="button" class="chip ${lang==="en"?"active":""}" data-switch-prof="en">🇬🇧 English</button>
-        <button type="button" class="chip ${lang==="jp"?"active":""}" data-switch-prof="jp">🇯🇵 日本語</button>
-        <button type="button" class="chip" data-go-compare="1">${tx("Compare", "比較")}</button>
-      </div>
-      <h2 style="margin:0 0 8px">${lang === "jp" ? tx("Japanese Profile", "日本語プロフィール") : tx("English Profile", "English Profile")}</h2>
+    }
+    const norm = normalizeProfile(p);
+    const rows = profileFieldDefs(lang).map(d => profileRowHtml(d, norm, lang, false)).join("");
+    return `${head}
+      <h2 style="margin:0 0 8px">${isJp ? tx("Japanese Profile", "日本語プロフィール") : tx("English Profile", "英語プロフィール")}</h2>
       <p style="font-size:12px;color:var(--mu);margin:0 0 12px">${tx(
-        "Independent from the other language. Empty means not found — nothing invented.",
-        "他言語とは独立。空欄は未記載です（推測しません）。"
+        "Independent from the other language. Empty means not found — nothing invented. Changes save automatically.",
+        "他言語とは独立。空欄は未記載です（推測しません）。変更は自動保存されます。"
       )}</p>
       ${rows}
       <div style="display:grid;gap:8px;margin-top:14px">
-        <button type="button" class="btn primary" id="btnSaveProfileLang" data-save-lang="${lang}">${tx("Save Profile", "プロフィールを保存")}</button>
         <button type="button" class="btn secondary" id="btnCopyProfileLang" data-copy-lang="${lang}">${tx("Copy entire profile", "全文コピー")}</button>
         <button type="button" class="btn secondary" id="btnDlJsonLang" data-dljson-lang="${lang}">${tx("Download JSON", "JSONダウンロード")}</button>
         <button type="button" class="btn secondary" id="btnDlTxtLang" data-dltxt-lang="${lang}">${tx("Download text", "テキストDL")}</button>
@@ -5137,127 +5400,143 @@ Rafat Kotaki`;
     </div>`;
   }
 
-  function renderProfilesHub() {
-    const enOk = !!(STATE.profileEn && (STATE.profileEn.fullName || STATE.profileEn.email));
-    const jpOk = !!(STATE.profileJp && (STATE.profileJp.fullName || STATE.profileJp.email));
-    return `<div class="screen-enter" style="padding:12px 16px 24px">
-      <h2 style="margin:0 0 12px">${tx("Profiles", "プロフィール")}</h2>
-      <div class="profile-section">
-        <h3>🇬🇧 ${tx("English Profile", "English Profile")}</h3>
-        <p style="font-size:13px;color:var(--mu)">${enOk ? tx("Ready / editable", "準備完了・編集可") : tx("Needs resume analysis", "履歴書分析が必要")}</p>
-        <button type="button" class="btn primary sm" data-switch-prof="en">${tx("Open", "開く")}</button>
+  /** Combined tab: read-only master profile that job matching uses. */
+  function renderComparison() {
+    const p = STATE.profile;
+    const head = `<div class="screen-enter" style="padding:12px 16px 24px">${renderProfileTabs("combined")}`;
+    if (!p) {
+      return `${head}<div class="profile-section" style="text-align:center">
+        <p style="font-size:14px;color:var(--mu);margin:0 0 12px">${tx("No combined profile yet. Upload a resume first.", "統合プロフィールはまだありません。先に履歴書をアップロードしてください。")}</p>
+        <button type="button" class="btn primary sm" data-go="resumes">${tx("Go to Resumes", "履歴書へ")}</button>
+      </div></div>`;
+    }
+    const src = [STATE.profileEn ? "EN ✓" : "", STATE.profileJp ? "JP ✓" : ""].filter(Boolean).join(" ");
+    const labels = {};
+    profileFieldDefs("en").forEach(d => { labels[d[0]] = d[1]; });
+    const conflicts = (STATE.comparison && STATE.comparison.conflicts) || [];
+    const conflictHtml = conflicts.length ? `<div class="profile-section">
+        <h3>⚠️ ${tx("Conflict", "矛盾")}</h3>
+        ${conflicts.map(c => `<p style="font-size:12px;margin:0 0 8px"><strong>${esc(labels[c.field] || c.field)}</strong><br>EN: ${esc(c.en)} · JP: ${esc(c.jp)}</p>`).join("")}
+      </div>` : "";
+    const rows = profileFieldDefs("combined").map(d => profileRowHtml(d, p, "combined", true)).join("");
+    return `${head}
+      <h2 style="margin:0 0 6px">${tx("Combined profile", "統合プロフィール")}</h2>
+      <p style="font-size:13px;color:var(--ac);margin:0 0 12px">${tx("Used for job matching", "求人マッチングに使用")} · ${tx("Built from", "作成元")}: ${esc(src)}</p>
+      ${conflictHtml}
+      ${rows}
+      <div style="display:grid;gap:8px;margin-top:14px">
+        <button type="button" class="btn secondary" id="btnReanalyzeBoth">${tx("Re-analyze both resumes", "両方の履歴書を再分析")}</button>
+        <button type="button" class="btn primary" id="btnProfilesToPrefs">${tx("Continue to Job Preferences", "希望条件へ進む")}</button>
+        <button type="button" class="btn secondary" id="btnDlJsonLang" data-dljson-lang="combined">${tx("Download JSON", "JSONダウンロード")}</button>
       </div>
-      <div class="profile-section">
-        <h3>🇯🇵 ${tx("Japanese Profile", "日本語プロフィール")}</h3>
-        <p style="font-size:13px;color:var(--mu)">${jpOk ? tx("Ready / editable", "準備完了・編集可") : tx("Needs Japanese resume analysis", "日本語履歴書の分析が必要")}</p>
-        <button type="button" class="btn primary sm" data-switch-prof="jp">${tx("Open", "開く")}</button>
-      </div>
-      <button type="button" class="btn secondary" data-go-compare="1" style="width:100%;margin-top:8px">${tx("Compare Both Profiles", "プロフィール比較")}</button>
     </div>`;
   }
 
-  function renderComparison() {
-    const c = STATE.comparison || buildComparison(STATE.profileEn, STATE.profileJp);
-    STATE.comparison = c;
-    const rows = (c.rows || []).map(r => {
-      const st = ({ match: "✅", conflict: "⚠️", en_only: "EN", jp_only: "JP", missing: "⬜" })[r.status] || r.status;
-      return `<div class="fj-confirm-row"><span class="k">${esc(r.field)} ${st}</span>
-        <span class="v"><strong>EN:</strong> ${esc(r.en || "—")}<br><strong>JP:</strong> ${esc(r.jp || "—")}</span></div>`;
-    }).join("");
-    return `<div class="screen-enter" style="padding:12px 16px 24px">
-      <h2 style="margin:0 0 8px">${tx("Resume / Profile Comparison", "履歴書・プロフィール比較")}</h2>
-      <p style="font-size:12px;color:var(--mu)">${tx(
-        "Conflicts are not auto-merged. Edit each profile separately, then optionally synchronize verified facts later.",
-        "矛盾は自動統合しません。各プロフィールを個別に編集してください。"
-      )}</p>
-      <div class="fj-confirm-grid">${rows || "<p>—</p>"}</div>
-      <button type="button" class="btn secondary" data-switch-prof="en" style="width:100%;margin-top:12px">${tx("Edit English", "英語を編集")}</button>
-      <button type="button" class="btn secondary" data-switch-prof="jp" style="width:100%;margin-top:8px">${tx("Edit Japanese", "日本語を編集")}</button>
+  function renderProfilesHub() {
+    return `<div class="screen-enter empty-state" style="padding:40px 16px">
+      <div class="ico">👤</div>
+      <p>${tx("No profiles yet. Upload an English and/or Japanese resume to build your profile.", "プロフィールはまだありません。英語・日本語の履歴書をアップロードしてください。")}</p>
+      <button type="button" class="btn primary" data-go="resumes">${tx("Go to Resumes", "履歴書へ")}</button>
     </div>`;
   }
 
   function renderProfilesView() {
-    if (STATE.view === "compare") return renderComparison();
-    if (STATE.view === "profile_en") return renderProfileLangForm("en");
-    if (STATE.view === "profile_jp") return renderProfileLangForm("jp");
-    if (STATE.activeProfileLang === "en" && STATE.profileEn) return renderProfileLangForm("en");
-    if (STATE.activeProfileLang === "jp" && STATE.profileJp) return renderProfileLangForm("jp");
-    return renderProfilesHub();
+    if (!STATE.profileEn && !STATE.profileJp && !STATE.profile) return renderProfilesHub();
+    let tab = STATE.view === "profile_en" ? "en" : STATE.view === "profile_jp" ? "jp" : STATE.view === "compare" ? "combined" : STATE.activeProfileLang;
+    if (!["en", "jp", "combined"].includes(tab)) tab = "en";
+    if (tab === "combined") return renderComparison();
+    return renderProfileLangForm(tab);
   }
 
+  /** Persist one edited field on EN or JP, flag it as user-edited, rebuild the combined profile. */
+  function saveProfileField(lang, key, rawVal, type) {
+    lang = langOf(lang);
+    const target = profileOf(lang);
+    if (!target) return;
+    let val;
+    if (type === "list") val = toProfileList(rawVal);
+    else if (type === "number") val = parseInt(rawVal, 10) || 0;
+    else val = String(rawVal == null ? "" : rawVal);
+    const prev = target[key];
+    const same = Array.isArray(val) ? valueToText(prev) === val.join(", ") : String(prev == null ? "" : prev) === String(val);
+    if (same) return;
+    target[key] = val;
+    target._userEdited = target._userEdited || {};
+    target._userEdited[key] = true;
+    persist();
+    rebuildCombinedProfile();
+  }
 
-  async function handleResumeUpload(file) {
-    try {
-      const buf = await file.arrayBuffer();
-      const hash = await sha256(buf);
-
-      // Resume memory: same file → load previous profile
-      if (STATE.resumeHash === hash && STATE.profile) {
-        say(tx("✅ Existing Profile Loaded", "✅ 既存プロフィールを読み込みました"));
-        STATE.packageReady = true;
-        STATE.view = "profile";
+  function bindProfileEvents() {
+    document.querySelectorAll("[data-prof-tab]").forEach(el => {
+      el.addEventListener("click", () => {
+        STATE.activeProfileLang = el.dataset.profTab;
+        STATE.view = "profiles";
         persist();
         render();
-        return;
-      }
-
-      STATE.resumeHash = hash;
-      STATE.resumeName = file.name;
-      STATE.resumeMime = file.type;
-      STATE.flow = "resume";
-      await storeResumeFile(file, hash, "en");
-      STATE.resumeEn = { name: file.name, mime: file.type, hash, uploadedAt: new Date().toISOString(), status: "uploaded" };
-
-      STATE.view = "upload";
+      });
+    });
+    document.querySelectorAll("[data-prof-key]").forEach(el => {
+      el.addEventListener("change", () => {
+        saveProfileField(el.dataset.profLang, el.dataset.profKey, el.value, el.dataset.profType);
+        say(tx("Saved", "保存しました"), 1.2);
+      });
+    });
+    document.querySelectorAll("[data-copy-field]").forEach(el => {
+      el.addEventListener("click", async () => {
+        const [lang, key] = (el.dataset.copyField || "").split(":");
+        const p = profileForLang(lang);
+        try {
+          await navigator.clipboard.writeText(p ? valueToText(p[key]) : "");
+          say(tx("Copied successfully.", "コピーしました。"));
+        } catch { say(tx("Copy failed — select manually", "コピー失敗 — 手動で選択"), 3); }
+      });
+    });
+    document.getElementById("btnCopyProfileLang")?.addEventListener("click", async () => {
+      const lang = document.getElementById("btnCopyProfileLang").dataset.copyLang || "en";
+      const p = profileForLang(lang);
+      if (!p) return;
+      const text = profileTextKeys(p).map(k => k + ": " + valueToText(p[k])).join("\n");
+      try { await navigator.clipboard.writeText(text); say(tx("Copied successfully.", "コピーしました。")); }
+      catch { say(tx("Copy failed", "コピー失敗"), 3); }
+    });
+    document.getElementById("btnDlJsonLang")?.addEventListener("click", () => {
+      const lang = document.getElementById("btnDlJsonLang").dataset.dljsonLang || "en";
+      const name = lang === "combined" ? "Combined_Profile.json" : (lang === "jp" ? "Japanese_Profile.json" : "English_Profile.json");
+      downloadJson(name, profileForLang(lang) || {});
+    });
+    document.getElementById("btnDlTxtLang")?.addEventListener("click", () => {
+      downloadTextProfile(document.getElementById("btnDlTxtLang").dataset.dltxtLang || "en");
+    });
+    document.getElementById("btnReanalyzeBoth")?.addEventListener("click", reanalyzeAllResumes);
+    document.getElementById("btnProfilesToPrefs")?.addEventListener("click", () => {
+      STATE.packageReady = true;
+      STATE.view = "preferences";
       persist();
       render();
-
-      // Analyze
-      const text = await extractTextFromFile(file);
-      let profile = analyseResume(text);
-      // Soft name assist only when text clearly contains the tokens (not invented)
-      if (!profile.fullName && /rafat/i.test(text) && /kotaki/i.test(text)) profile.fullName = "Rafat Kotaki";
-      profile = mergeProfilePreserveEdits(STATE.profile, profile);
-      STATE.profile = profile;
-      STATE._lastResumeText = text.slice(0, 200000);
-      // V25.0 Travel Executive Mode auto-enable
-      // V26: resume seniority is informational only — never force High / Executive
-      // against explicit Low/Medium job level selection
-      const detectedExec = !!(profile.executiveLevel || profile.seniority === "Executive" ||
-        /managing director|general manager|director|executive|founder|owner|president|vp\b|country manager|business development/i.test(text));
-      if (detectedExec && (STATE.jobLevels || []).includes("high")) {
-        STATE.executiveMode = true;
-        STATE.preferences = STATE.preferences || {};
-        STATE.preferences.executive = true;
-        STATE.preferences.management = true;
-      } else {
-        STATE.executiveMode = false;
-        // do not flip preferences.executive when user chose low/medium
-      }
-      STATE.applicationNote = DEFAULT_NOTE;
-      STATE.analysisDone = true;
-      STATE.packageReady = true;
+    });
+    document.getElementById("btnReviewProfiles")?.addEventListener("click", () => {
+      STATE.activeProfileLang = STATE.profileEn && STATE.profileJp ? "combined" : (STATE.profileJp ? "jp" : "en");
+      STATE.view = "profiles";
       persist();
+      render();
+    });
+  }
 
-      // Brief pause then show profile
-      setTimeout(() => {
-        STATE.view = "profile";
-        persist();
-        render();
-        say(tx("Profile generated — review and edit", "プロフィールを生成しました — 確認・編集してください"));
-      }, 600);
-    } catch (err) {
-      console.error(err);
-      say(tx("Resume parsing failed: " + (err?.message || "Unknown error"), "履歴書の解析に失敗しました: " + (err?.message || "不明なエラー")), 6);
-    }
+  /** Legacy entry point (landing hidden input / old buttons) → English slot. */
+  async function handleResumeUpload(file) {
+    STATE.view = "resumes";
+    await uploadResumeForLang(file, "en");
   }
 
   // ─── Header actions ────────────────────────────────────────────────
-  function startOver() {
-    if (!confirm(tx("Clear session data and start over? (Resume file in storage is kept until you clear site data.)", "セッションをクリアして最初から始めますか？"))) return;
+  async function startOver() {
+    if (!confirm(tx("Clear all data and start over? Your stored resumes (English and Japanese) and profiles will be deleted from this device.", "すべてのデータを削除して最初から始めますか？保存済みの履歴書（英語・日本語）とプロフィールもこの端末から削除されます。"))) return;
     const keepToken = STATE.settings?.apifyToken;
-    STATE = defaultState();
+    await deleteStoredResume(); // no lang → resume, resume_en, resume_jp
+    STATE = defaultState();     // resumeEn/Jp, profileEn/Jp, analysisEn/Jp, comparison → null
     if (keepToken) STATE.settings.apifyToken = keepToken;
+    RESUME_UI.en.error = RESUME_UI.jp.error = "";
     persist();
     render();
   }
@@ -5313,6 +5592,8 @@ Rafat Kotaki`;
     setLang(STATE.lang);
 
     render();
+    // V32: silently rebuild any profile whose resume is still in IndexedDB (never blocks the UI)
+    restoreResumesOnBoot().catch(() => {});
   }
 
   document.addEventListener("DOMContentLoaded", init);
