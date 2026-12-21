@@ -1,21 +1,16 @@
-# FindJob Now v30.0.0-phase5
+# Changelog — FindJob Now V31.0.0
 
-## Phase 5 — Duplicate control
-- Vacancy identity key (URL path, source id, or company+title+location)
-- Cross-feed vacancy dedupe before company grouping
-- **Group by Company** vs **Show Individual Jobs** toggle
-- `jobsFlat` preserves pre-group list so individual mode does not lose positions
-- Tokyo / Recommended / Strong / Possible sections do not repeat the same vacancy
-- Distinct titles under one employer remain under “other positions”
+## V31.0.0 — Bilingual upgrade
+- Independent English and Japanese resume storage (IndexedDB keys resume_en / resume_jp)
+- Dual analysis and dual editable profiles
+- Field-level copy; profile JSON + text download
+- Comparison view (match / conflict / language-only)
+- Navigation: Home · Resumes · Profiles · Jobs · Apply
+- Migration from V30 single profile → English profile
+- Preserved job search, Assisted Apply, filters, external Japan links
 
-## Phase 4 (already shipped)
-- Assisted Apply / no misleading Smart Apply
-
-## Clarification
-User request “Phase 5 application redesign” maps to Phase 4 in JFV30; this build is JFV30 Phase 5 (duplicates).
-
-## V30.1.0
-- Unified interactive selection controls on `.chk-item`.
-- Improved non-resume/unknown-occupation visibility and related-match fallback.
-- Added Apify Townwork scraper integration when part-time/hospitality selected.
-- Updated service-worker network-first cache behavior for same-origin and CDN requests.
+## Limitations (honest)
+- PDF/DOCX styled export for Japanese still limited (JSON + TXT provided; print-friendly text)
+- No OCR for scanned-only PDFs in this build
+- No fabricated JLPT/skills; empty = not found
+- Japan domestic vacancy APIs still external-link based on static hosting

@@ -1760,3 +1760,8 @@ a.jp-ext-link:active, button.jp-ext-link:active {
 /* V30.1 unified interactive selection controls */
 .chk-item { display:inline-flex; align-items:center; gap:8px; cursor:pointer; border:1px solid var(--bd); border-radius:12px; padding:9px 12px; background:var(--card); color:var(--tx); }
 .chk-item.on { border-color:var(--accent,var(--ac)); background:rgba(59,130,246,.14); font-weight:800; }
+
+.profile-field { position: relative; }
+.profile-field .field-copy { margin-top: 6px; }
+.resume-card h3 { color: var(--ac, #D4B36A); }
+.nav-bottom .nav-label { font-size: 10px; }
