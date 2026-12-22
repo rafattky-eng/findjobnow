@@ -4554,16 +4554,130 @@ Rafat Kotaki`;
     bindResumeSlotEvents();
     bindProfileEvents();
 
-    // Landing
-    document.getElementById("btnUploadResume")?.addEventListener("click", () => {
+    // Landing + V33 home upload / navigation
+    const goResumesAndPickEn = () => {
+      // Same user gesture required on iOS Safari for input.click()
+      const live =
+        document.getElementById("resumeInputGlobal") ||
+        document.getElementById("resumeInput") ||
+        document.getElementById("resumeInput_en");
+      if (live) {
+        live.click();
+        return;
+      }
       STATE.view = "resumes";
       persist();
       render();
-    });
-    document.getElementById("resumeInput")?.addEventListener("change", async (e) => {
+    };
+    document.getElementById("btnUploadResume")?.addEventListener("click", goResumesAndPickEn);
+    document.getElementById("btnUploadResumePrimary")?.addEventListener("click", goResumesAndPickEn);
+    document.getElementById("btnGoResumes")?.addEventListener("click", goResumesAndPickEn);
+    const onResumeFile = async (e) => {
       const file = e.target.files?.[0];
+      e.target.value = "";
       if (!file) return;
       await handleResumeUpload(file);
+    };
+    document.getElementById("resumeInput")?.addEventListener("change", onResumeFile);
+    document.getElementById("resumeInputGlobal")?.addEventListener("change", onResumeFile);
+    document.getElementById("btnOpenSettings")?.addEventListener("click", () => {
+      STATE.view = "settings";
+      persist();
+      render();
+    });
+    document.getElementById("btnOpenSettingsHome")?.addEventListener("click", () => {
+      STATE.view = "settings";
+      persist();
+      render();
+    });
+    document.getElementById("btnGoProfiles")?.addEventListener("click", () => {
+      STATE.view = "profiles";
+      persist();
+      render();
+    });
+    document.getElementById("btnGoJobs")?.addEventListener("click", () => {
+      STATE.view = "jobs";
+      persist();
+      render();
+    });
+    document.getElementById("btnGoApply")?.addEventListener("click", () => {
+      STATE.view = "apply";
+      persist();
+      render();
+    });
+    document.getElementById("btnSmartApply")?.addEventListener("click", () => {
+      STATE.searchChoice = "smart";
+      STATE.searchEntryMode = "experience";
+      STATE.flow = "resume";
+      if (!hasAnyResume() && !(STATE.profile && (STATE.profile.fullName || STATE.profile.email))) {
+        goResumesAndPickEn();
+        return;
+      }
+      STATE.view = "goals";
+      STATE.guidedStep = 1;
+      persist();
+      render();
+    });
+    document.getElementById("btnEasyApply")?.addEventListener("click", () => {
+      STATE.searchChoice = "easy";
+      startGuidedSearch("easy");
+    });
+    document.getElementById("btnSearchJobsChoice")?.addEventListener("click", () => {
+      STATE.searchChoice = "search";
+      STATE.view = "websites";
+      persist();
+      render();
+    });
+    // Settings panel controls
+    document.querySelectorAll("[data-set-theme]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        STATE.settings = STATE.settings || {};
+        STATE.settings.theme = btn.getAttribute("data-set-theme");
+        applyThemeAndAccessibility();
+        persist();
+        render();
+      });
+    });
+    document.querySelectorAll("[data-set-text]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        STATE.settings = STATE.settings || {};
+        STATE.settings.textSize = btn.getAttribute("data-set-text");
+        applyThemeAndAccessibility();
+        persist();
+        render();
+      });
+    });
+    document.getElementById("chkSeniorMode")?.addEventListener("change", (e) => {
+      STATE.settings = STATE.settings || {};
+      STATE.settings.seniorMode = !!e.target.checked;
+      applyThemeAndAccessibility();
+      persist();
+      render();
+    });
+    document.getElementById("chkExcludeSales")?.addEventListener("change", (e) => {
+      STATE.settings = STATE.settings || {};
+      STATE.settings.excludeSales = !!e.target.checked;
+      persist();
+    });
+    document.getElementById("chkExcludeCoding")?.addEventListener("change", (e) => {
+      STATE.settings = STATE.settings || {};
+      STATE.settings.excludeCoding = !!e.target.checked;
+      persist();
+    });
+    document.getElementById("chkAccommodation")?.addEventListener("change", (e) => {
+      STATE.settings = STATE.settings || {};
+      STATE.settings.accommodationFilter = !!e.target.checked;
+      persist();
+    });
+    document.getElementById("chkOverseas")?.addEventListener("change", (e) => {
+      STATE.settings = STATE.settings || {};
+      STATE.settings.overseasAssignment = !!e.target.checked;
+      persist();
+    });
+    document.getElementById("btnSettingsDone")?.addEventListener("click", () => {
+      STATE.view = STATE.profile ? "home" : "landing";
+      persist();
+      render();
     });
     function startGuidedSearch(mode) {
       STATE.searchEntryMode = mode; // "easy" | "experience"
@@ -5444,9 +5558,9 @@ Rafat Kotaki`;
     const isJp = lang === "jp";
     const meta = resumeMeta(lang);
     const ui = RESUME_UI[lang];
-    const title = isJp ? tx("Japanese Resume", "日本語履歴書") : tx("English Resume", "英語履歴書");
+    const title = isJp ? tx("Japanese Resume (optional)", "日本語履歴書（任意）") : tx("English Resume (primary)", "英文履歴書（メイン）");
     const sub = isJp ? tx("Optional — improves Japan job matching", "任意 — 日本の求人マッチングが向上します")
-                     : tx("Required", "必須");
+                     : tx("Tap to upload PDF, DOCX, or TXT", "タップして PDF / DOCX / TXT をアップロード");
     const dis = ui.busy ? "disabled" : "";
     const body = meta ? `
         <p style="font-size:13px;margin:8px 0 2px;word-break:break-all"><strong>${esc(meta.name || "")}</strong></p>
