@@ -1,27 +1,17 @@
 # Changelog — FindJob Now V33.0.0
 
-## V33.0.0 — Senior-friendly Smart Apply for Tokyo
-- Primary English resume upload flow with clear STEP 1–5 home workflow
-- Three large search choices: Smart Apply, Easy Apply, Search Jobs
-- Job results partitioned into Average / Middle / High level sections (target up to 10 each)
-- Global employer deduplication across sections
-- Default exclusions: sales jobs and hands-on coding jobs (toggleable in Settings)
-- Accommodation and overseas-assignment preference switches
-- Light / Dark / System theme with persistence
-- Text size: Normal / Large / Extra Large
-- Senior-friendly mode (見やすい表示モード)
-- Settings panel for theme, text, senior mode, exclusions
-- Schema 33 + migrateToV33(); cache `fj-v33.0.0`
-- Preserves V32 bilingual profiles, resumes (IndexedDB), tracker, bookmarks, notes
-- Accessibility: removed maximum-scale lock; larger tap targets; clearer labels
+## V33.0.0
+- English-primary upload path with working same-gesture file picker (iOS Safari)
+- Home workflow STEP 1–5 + Smart / Easy / Search Jobs cards
+- Job results: Average / Middle / High with honest counts and company dedupe
+- Default exclusions: sales ON, coding ON (Settings toggles)
+- Accommodation, overseas assignment, international employer filters
+- Match bands: Strong / Potential / Additional / Insufficient (not hiring probability)
+- Theme: Light / Dark / Follow device; Senior Mode; text sizes 16/19/22
+- Schema 33 migration; preserves V32 bilingual data, tracker, bookmarks
+- Cache `fj-v33.0.0`; zoom enabled
 
-## V32.0.0 — Dual resume upload + combined master profile
-- Independent English / Japanese resume slots and profiles
-- Combined master profile for matching
-- Japanese language scoring bonus
-
-## Limitations (honest)
-- Live Japan vacancy feeds depend on public APIs; when sparse, use Search Jobs external boards
-- No OCR for scanned-only PDFs in this build
-- Automatic Japanese translation of profile is heuristic / structured mapping — not a full NMT service
-- Never invents vacancies to fill count targets
+## Honest limits
+- Does not invent vacancies to fill 10-per-level targets
+- Japan domestic volume depends on live public feeds + external Search Jobs links
+- Japanese profile remains structured mapping, not full NMT
