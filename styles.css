@@ -1765,3 +1765,125 @@ a.jp-ext-link:active, button.jp-ext-link:active {
 .profile-field .field-copy { margin-top: 6px; }
 .resume-card h3 { color: var(--ac, #D4B36A); }
 .nav-bottom .nav-label { font-size: 10px; }
+
+/* ─── V33.0.0 — Senior-friendly, theme, workflow ───────────────────── */
+html.theme-light {
+  --bg: #F3EFE6;
+  --card: #FFFFFF;
+  --card2: #F8F5ED;
+  --tx: #0E1218;
+  --mu: #4A5568;
+  --ac: #B8860B;
+  --ok: #15803D;
+  --warn: #A16207;
+  --er: #B91C1C;
+  --bd: rgba(14,18,24,0.12);
+  --glass: rgba(255,255,255,0.9);
+  --input: #FFFFFF;
+  --shadow: 0 8px 24px rgba(11,26,46,0.12);
+}
+html.theme-light body {
+  background: var(--bg);
+  color: var(--tx);
+}
+html.theme-light body::before {
+  background: radial-gradient(900px 400px at 50% -10%, rgba(212,179,106,0.18), transparent);
+}
+html.theme-light .btn.primary {
+  color: #0B1A2E;
+}
+
+html.text-large body { font-size: 19px; }
+html.text-xlarge body { font-size: 22px; }
+html.text-large .btn, html.text-xlarge .btn { min-height: 52px; }
+html.text-xlarge .btn { min-height: 56px; font-size: 1.05em; }
+
+html.senior-mode body { font-size: 19px; }
+html.senior-mode .btn {
+  min-height: 56px;
+  padding: 14px 20px;
+  font-size: 1.05em;
+}
+html.senior-mode .choice-card { padding: 20px 16px; }
+html.senior-mode .card { padding: 18px; }
+html.senior-mode .nav-bottom .nav-label { font-size: 12px; }
+html.senior-mode * { animation: none !important; transition: none !important; }
+
+.v33-home .workflow-steps-list {
+  text-align: left;
+  max-width: 420px;
+  margin: 16px auto;
+  padding: 12px 20px;
+  background: var(--card);
+  border-radius: var(--radius);
+  border: 1px solid var(--bd);
+  line-height: 1.7;
+}
+.v33-home .workflow-steps-list li { margin: 4px 0; }
+.large-btn { min-height: 52px; font-size: 1.05em; width: 100%; max-width: 360px; }
+.search-choice-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.choice-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  padding: 16px;
+  background: var(--card2);
+  border: 2px solid var(--bd);
+  border-radius: var(--radius);
+  color: var(--tx);
+  cursor: pointer;
+  min-height: 88px;
+  width: 100%;
+  font: inherit;
+}
+.choice-card:hover, .choice-card:focus-visible {
+  border-color: var(--ac);
+  outline: none;
+}
+.choice-title {
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--ac);
+  font-size: 1.05em;
+}
+.choice-desc { font-size: 0.95em; color: var(--mu); line-height: 1.4; }
+.step-card { margin: 14px 0; }
+.step-card h2 { margin: 0 0 8px; font-size: 1.1em; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.hint-line { font-size: 0.9em; color: var(--mu); margin-top: 12px; }
+.home-welcome h1 { margin: 0 0 6px; }
+.settings-panel .card { margin: 12px 0; padding: 14px; }
+.settings-panel h3 { margin: 0 0 10px; font-size: 1em; }
+.switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 10px 0;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.switch-row input {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.job-level-section h3 { color: var(--ac); }
+.chip.active {
+  background: var(--ac);
+  color: #0B1A2E;
+  border-color: var(--ac);
+}
+
+/* Ensure tap targets */
+.btn, .choice-card, .chip, .icon-btn, .nav-bottom button {
+  min-height: 48px;
+}
+@media (max-width: 480px) {
+  .search-choice-grid { grid-template-columns: 1fr; }
+}

@@ -1,17 +1,17 @@
 /*!
- * FindJob Now V32.0.0 — Dual resume upload (EN + JP) · combined master profile
+ * FindJob Now V33.0.0 — Senior-friendly bilingual Smart Apply for Tokyo
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "32.0.0";
+  const APP_VERSION = "33.0.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v31-files";
   const CV_DB_VERSION = 2;
   const CV_STORE = "documents";
-  const SCHEMA_VERSION = 32;
+  const SCHEMA_VERSION = 33;
 
   // ─── Storage helpers ───────────────────────────────────────────────
   const L = (k, d) => { try { const v = localStorage.getItem(k); return v != null ? JSON.parse(v) : d; } catch { return d; } };
@@ -59,7 +59,7 @@ Rafat Kotaki`;
         freelance: false, remote: false, hybrid: false, onsite: false,
         executive: false, management: false, entryLevel: false, any: true
       },
-      jobLevels: ["low", "medium"], // V26: low | medium | high (multi-select)
+      jobLevels: ["low", "medium", "high"], // V33: all three selected by default
       languageRequirement: "", // language preference for search
       noResumeStep: 1,
       searchEntryMode: null, // "easy" | "experience" — V30 guided search
@@ -86,12 +86,22 @@ Rafat Kotaki`;
       sourceHealth: {},           // V27: per-source result counts / status
       history: [],
       viewHistory: [],            // back-stack for persistent back arrow
-      settings: { apifyToken: L("fj_apify_token", "") || "" },
+      settings: {
+        apifyToken: L("fj_apify_token", "") || "",
+        theme: L("fj_theme", "system") || "system", // light | dark | system
+        textSize: L("fj_text_size", "normal") || "normal", // normal | large | xlarge
+        seniorMode: L("fj_senior_mode", "0") === "1",
+        excludeSales: L("fj_exclude_sales", "1") !== "0",
+        excludeCoding: L("fj_exclude_coding", "1") !== "0",
+        accommodationFilter: false,
+        overseasAssignment: false
+      },
       lastFetch: 0,
       currentJobId: null,
       analysisDone: false,
       packageReady: false,
-      searchMode: "opportunities" // "opportunities" | "websites"
+      searchMode: "opportunities", // "opportunities" | "websites"
+      searchChoice: null // "smart" | "easy" | "search"
     };
   }
 
@@ -185,6 +195,23 @@ Rafat Kotaki`;
     persist();
   }
   migrateToV32();
+  function migrateToV33() {
+    if ((STATE.schemaVersion || 0) >= 33) return;
+    STATE.settings = STATE.settings || {};
+    if (STATE.settings.theme == null) STATE.settings.theme = L("fj_theme", "system") || "system";
+    if (STATE.settings.textSize == null) STATE.settings.textSize = L("fj_text_size", "normal") || "normal";
+    if (STATE.settings.seniorMode == null) STATE.settings.seniorMode = L("fj_senior_mode", "0") === "1";
+    if (STATE.settings.excludeSales == null) STATE.settings.excludeSales = L("fj_exclude_sales", "1") !== "0";
+    if (STATE.settings.excludeCoding == null) STATE.settings.excludeCoding = L("fj_exclude_coding", "1") !== "0";
+    if (STATE.settings.accommodationFilter == null) STATE.settings.accommodationFilter = false;
+    if (STATE.settings.overseasAssignment == null) STATE.settings.overseasAssignment = false;
+    // V33 prioritizes all job levels by default if user never customized
+    if (!Array.isArray(STATE.jobLevels) || !STATE.jobLevels.length) {
+      STATE.jobLevels = ["low", "medium", "high"];
+    }
+    STATE.schemaVersion = 33;
+  }
+  migrateToV33();
   // A page closed mid-analysis must not stay "analyzing" forever
   [STATE.resumeEn, STATE.resumeJp].forEach(m => { if (m && m.status === "analyzing") m.status = "uploaded"; });
   rebuildCombinedProfile();
@@ -229,7 +256,90 @@ Rafat Kotaki`;
 
 
   // ─── i18n ──────────────────────────────────────────────────────────
+
   function tx(en, jp) { return STATE.lang === "jp" ? (jp || en) : en; }
+
+  function applyThemeAndAccessibility() {
+    const s = STATE.settings || {};
+    const theme = s.theme || "system";
+    const root = document.documentElement;
+    root.classList.remove("theme-light", "theme-dark", "senior-mode", "text-normal", "text-large", "text-xlarge");
+    let resolved = theme;
+    if (theme === "system") {
+      resolved = (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
+    }
+    root.classList.add(resolved === "light" ? "theme-light" : "theme-dark");
+    root.classList.add("text-" + (s.textSize || "normal"));
+    if (s.seniorMode) root.classList.add("senior-mode");
+    try {
+      localStorage.setItem("fj_theme", theme);
+      localStorage.setItem("fj_text_size", s.textSize || "normal");
+      localStorage.setItem("fj_senior_mode", s.seniorMode ? "1" : "0");
+      localStorage.setItem("fj_exclude_sales", s.excludeSales === false ? "0" : "1");
+      localStorage.setItem("fj_exclude_coding", s.excludeCoding === false ? "0" : "1");
+    } catch (_) {}
+  }
+
+  function renderSettingsPanel() {
+    const s = STATE.settings || {};
+    const theme = s.theme || "system";
+    const textSize = s.textSize || "normal";
+    const senior = !!s.seniorMode;
+    const exSales = s.excludeSales !== false;
+    const exCoding = s.excludeCoding !== false;
+    return `<div class="screen-enter settings-panel">
+      <h2>${tx("Settings", "設定")}</h2>
+      <section class="card">
+        <h3>${tx("Theme", "テーマ")}</h3>
+        <div class="btn-row">
+          <button type="button" class="chip ${theme==="light"?"active":""}" data-set-theme="light">${tx("Light", "ライト")}</button>
+          <button type="button" class="chip ${theme==="dark"?"active":""}" data-set-theme="dark">${tx("Dark", "ダーク")}</button>
+          <button type="button" class="chip ${theme==="system"?"active":""}" data-set-theme="system">${tx("Follow Device", "端末に合わせる")}</button>
+        </div>
+      </section>
+      <section class="card">
+        <h3>${tx("Text size", "文字サイズ")}</h3>
+        <div class="btn-row">
+          <button type="button" class="chip ${textSize==="normal"?"active":""}" data-set-text="normal">${tx("Normal", "標準")}</button>
+          <button type="button" class="chip ${textSize==="large"?"active":""}" data-set-text="large">${tx("Large", "大")}</button>
+          <button type="button" class="chip ${textSize==="xlarge"?"active":""}" data-set-text="xlarge">${tx("Extra Large", "特大")}</button>
+        </div>
+      </section>
+      <section class="card">
+        <h3>${tx("Senior-friendly mode", "見やすい表示モード")}</h3>
+        <label class="switch-row">
+          <input type="checkbox" id="chkSeniorMode" ${senior ? "checked" : ""}>
+          <span>${tx("Larger text, buttons, spacing, simpler navigation", "文字・ボタン・余白を大きく、操作をシンプルに")}</span>
+        </label>
+      </section>
+      <section class="card">
+        <h3>${tx("Job exclusions", "求人の除外")}</h3>
+        <label class="switch-row">
+          <input type="checkbox" id="chkExcludeSales" ${exSales ? "checked" : ""}>
+          <span>${tx("Exclude Sales Jobs", "営業職を除外")}</span>
+        </label>
+        <label class="switch-row">
+          <input type="checkbox" id="chkExcludeCoding" ${exCoding ? "checked" : ""}>
+          <span>${tx("Exclude Coding Jobs", "プログラミング職を除外")}</span>
+        </label>
+      </section>
+      <section class="card">
+        <h3>${tx("Extra filters", "追加フィルター")}</h3>
+        <label class="switch-row">
+          <input type="checkbox" id="chkAccommodation" ${s.accommodationFilter ? "checked" : ""}>
+          <span>${tx("Accommodation provided / housing allowance", "社宅・寮・住宅手当あり")}</span>
+        </label>
+        <label class="switch-row">
+          <input type="checkbox" id="chkOverseas" ${s.overseasAssignment ? "checked" : ""}>
+          <span>${tx("Japan-based / overseas assignment interest", "日本拠点・海外赴任に関心")}</span>
+        </label>
+      </section>
+      <div class="btn-row">
+        <button type="button" class="btn primary" id="btnSettingsDone">${tx("Done", "完了")}</button>
+      </div>
+    </div>`;
+  }
+
   function setLang(lang) {
     STATE.lang = lang === "jp" ? "jp" : "en";
     document.getElementById("btnEn")?.classList.toggle("active", STATE.lang === "en");
@@ -1214,6 +1324,45 @@ Rafat Kotaki`;
     const levels = selectedJobLevels();
     const level = job.jobLevel || classifyJobLevel(job);
     job.jobLevel = level;
+    const settings = STATE.settings || {};
+
+    // V33: Strict sales exclusion (default ON)
+    if (settings.excludeSales !== false) {
+      const salesTitle = /\b(sales representative|sales rep|account executive|business development representative|bdr|sdr|telemarketing|cold.?call|door.?to.?door|commission.?only|sales quota|inside sales|outside sales|field sales|sales associate|販売員|営業職|テレアポ)\b/i.test(title);
+      const salesDuty = /\b(cold calling|telemarketing|door.?to.?door selling|commission.?only|sales quotas?|personal sales targets?)\b/i.test(desc);
+      // Allow partnerships / BD coordination if not pure personal selling
+      const partnershipsOk = /\b(partnership|alliances?|channel|collaboration)\b/i.test(title + " " + desc)
+        && !/\b(sales quota|cold call|commission.?only)\b/i.test(blob);
+      if ((salesTitle || salesDuty) && !partnershipsOk) {
+        job._excludeReason = "sales";
+        return false;
+      }
+    }
+
+    // V33: Strict coding exclusion (default ON) — allow PM / product roles without hands-on coding
+    if (settings.excludeCoding !== false) {
+      const codingTitle = /\b(software engineer|full.?stack|front.?end developer|back.?end developer|web developer|programmer|software developer|mobile developer|ios developer|android developer|devops engineer|sre\b|エンジニア|プログラマー)\b/i.test(title);
+      const codingCore = /\b(write production code|daily (software )?programming|coding assessment|leetcode|hackerrank|pair programming|production code)\b/i.test(desc);
+      const pmAllowed = /\b(product manager|project manager|program manager|product owner|technical program manager|digital transformation|pwa product|ai product)\b/i.test(title)
+        && !/\b(write (production )?code|hands.?on coding|daily programming)\b/i.test(desc);
+      if ((codingTitle || codingCore) && !pmAllowed) {
+        job._excludeReason = "coding";
+        return false;
+      }
+    }
+
+    // V33: Accommodation filter
+    if (settings.accommodationFilter) {
+      const hasAccom = /社宅|寮完備|住居提供|住宅手当|家賃補助|転居支援|company housing|staff accommodation|housing allowance|relocation assistance|furnished accommodation|employer.?provided residence/i.test(blob);
+      if (!hasAccom) return false;
+    }
+
+    // V33: Overseas assignment preference (soft preference via flag; filter when set)
+    if (settings.overseasAssignment) {
+      const overseas = /overseas assignment|海外赴任|海外駐在|international assignment|global remote|work from japan|japan.?based.*overseas|国際業務/i.test(blob);
+      // Do not hard-exclude; mark for ranking boost later
+      job._overseasSignal = overseas;
+    }
 
     // V27 hard-filter: HIGH title when user only selected low/medium
     if (!levels.includes("high") && levels.length && level === "high") {
@@ -2492,32 +2641,46 @@ Rafat Kotaki`;
     const take = (arr, n) => {
       const out = [];
       for (const j of arr) {
-        const k = j.vacancyKey || vacancyIdentityKey(j);
-        if (used.has(k)) continue;
+        const k = j.vacancyKey || vacancyIdentityKey(j) || (j.company + "|" + j.title);
+        const companyKey = normalizeCompanyKey(j.company || j.employer || "");
+        if (used.has(k) || (companyKey && used.has("co:" + companyKey))) continue;
         used.add(k);
+        if (companyKey) used.add("co:" + companyKey);
         out.push(j);
         if (out.length >= n) break;
       }
       return out;
     };
     const sorted = [...(jobs || [])].sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
-    const tokyoPool = sorted.filter(j =>
-      /tokyo|yokohama|東京|横浜|新宿|渋谷|池袋|練馬/i.test((j.location || "") + " " + (j.title || ""))
-    );
-    const tokyoPriority = take(tokyoPool, 10);
-    const recommended = take(sorted.filter(j => (j.matchScore || 0) >= 80), 12);
-    // Fill recommended if sparse
-    if (recommended.length < 6) {
-      for (const j of take(sorted.filter(j => (j.matchScore || 0) >= 70), 8)) {
-        recommended.push(j);
-      }
-    }
-    const strong = take(sorted.filter(j => (j.matchScore || 0) >= 70 && (j.matchScore || 0) < 80), 8);
-    const possible = take(sorted.filter(j => (j.matchScore || 0) >= 60 && (j.matchScore || 0) < 70), 8);
-    // All remaining jobs (not yet shown) for the full list — still include all unique for "All"
-    const allUnique = sorted; // already vacancy-deduped in pipeline; section chips avoid visual repeat
-    return { tokyoPriority, recommended, strong, possible, allUnique, used };
+    // V33: three seniority buckets — Average / Middle / High (map low/medium/high)
+    const byLevel = (lvl) => sorted.filter(j => {
+      const level = j.jobLevel || classifyJobLevel(j);
+      j.jobLevel = level;
+      return level === lvl;
+    });
+    const average = take(byLevel("low"), 10);
+    const middle = take(byLevel("medium"), 10);
+    const high = take(byLevel("high"), 10);
+    // Legacy aliases for older render paths
+    const tokyoPriority = take(sorted.filter(j =>
+      /tokyo|yokohama|東京|横浜|新宿|渋谷|池袋/i.test((j.location || "") + " " + (j.title || ""))
+    ), 10);
+    const recommended = take(sorted.filter(j => (j.matchScore || 0) >= 75), 12);
+    const strong = middle.slice();
+    const possible = average.slice();
+    const allUnique = sorted;
+    return { average, middle, high, tokyoPriority, recommended, strong, possible, allUnique, used };
   }
+
+  function normalizeCompanyKey(name) {
+    return String(name || "")
+      .toLowerCase()
+      .replace(/[.,\u3000]/g, " ")
+      .replace(/\b(inc|ltd|llc|co|corp|corporation|company|株式会社|有限会社|合同会社)\b/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
 
 
   function sourceHealthHtml() {
@@ -3420,24 +3583,29 @@ Rafat Kotaki`;
   }
 
   function renderLanding() {
-    return `<div class="screen-enter landing-hero">
+    return `<div class="screen-enter landing-hero v33-home">
       <h1>FindJob <span style="color:var(--ac)">Now</span></h1>
       <p class="sub">${tx(
-        "Find real jobs in Japan you can actually apply for. Private — everything stays on this device.",
-        "本当に応募できる日本の求人を。プライベート — すべてこの端末に保存。"
+        "Find real jobs in Japan that match your experience and preferences. Private — everything stays on this device.",
+        "あなたの経験と希望に合う日本の求人を。プライベート — すべてこの端末に保存。"
       )}</p>
+      <ol class="workflow-steps-list" aria-label="${tx("Main steps", "主な手順")}">
+        <li><strong>${tx("STEP 1", "ステップ1")}</strong> — ${tx("Upload English resume", "英文履歴書をアップロード")}</li>
+        <li><strong>${tx("STEP 2", "ステップ2")}</strong> — ${tx("Analyze & create profile", "分析してプロフィール作成")}</li>
+        <li><strong>${tx("STEP 3", "ステップ3")}</strong> — ${tx("Choose how to search", "検索方法を選ぶ")}</li>
+        <li><strong>${tx("STEP 4", "ステップ4")}</strong> — ${tx("Review matching jobs", "マッチした求人を確認")}</li>
+        <li><strong>${tx("STEP 5", "ステップ5")}</strong> — ${tx("Prepare application", "応募準備")}</li>
+      </ol>
       <div class="landing-actions">
-        <button type="button" class="btn primary pulse" id="btnSearchEasy">✨ ${tx("Find Easy Jobs", "簡単な仕事を探す")}</button>
-        <button type="button" class="btn secondary" id="btnSearchExperience">📋 ${tx("Search by My Experience", "経験・経歴から探す")}</button>
-        <button type="button" class="btn ghost" id="btnUploadResume">📄 ${tx("Upload Resume first", "先に履歴書をアップロード")}</button>
+        <button type="button" class="btn primary pulse large-btn" id="btnUploadResumePrimary">📄 ${tx("UPLOAD MY ENGLISH RESUME", "英文履歴書をアップロード")}</button>
+        <button type="button" class="btn secondary large-btn" id="btnSearchEasy">✨ ${tx("Easy Apply (no resume)", "かんたん応募（履歴書なし）")}</button>
         <button type="button" class="btn ghost" id="btnLoadProfile">${tx("Load Saved Profile", "保存済みプロフィールを読込")}</button>
+        <button type="button" class="btn ghost" id="btnOpenSettings">${tx("Settings", "設定")}</button>
       </div>
-      <p style="margin-top:20px;font-size:12px;color:var(--mu)">${tx("Both search modes work with or without a resume. You always confirm before searching.", "どちらの検索も履歴書あり・なしで利用可。検索前に必ず確認します。")}</p>
-      <input type="file" id="resumeInput" accept=".pdf,.docx,.doc,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="hidden">
-      <input type="file" id="packageInput" accept=".fjn,.json,.zip,application/json,application/zip" class="hidden">
+      <p class="hint-line">${tx("English resume is the primary path. Japanese profile is generated after analysis. You always confirm before searching.", "英文履歴書が主な経路です。分析後に日本語プロフィールを作成します。検索前に必ず確認します。")}</p>
+      <input type="file" id="resumeInput" accept=".pdf,.docx,.doc,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="hidden" aria-hidden="true">
     </div>`;
   }
-
   function renderUploadDone() {
     return `<div class="screen-enter" style="padding:20px 16px">
       <div style="text-align:center;padding:24px 0">
@@ -3797,40 +3965,59 @@ Rafat Kotaki`;
 
   function renderHome() {
     const p = STATE.profile;
-    const sortedJobs = [...(STATE.jobs || [])].sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
-    const topRec = sortedJobs.filter(j => (j.matchScore || 0) >= 80).slice(0, 10);
-    const topFallback = topRec.length ? topRec : sortedJobs.slice(0, 10);
-    const tokyoJobs = sortedJobs.filter(j => /tokyo|yokohama|東京|横浜/i.test((j.location||"")+" "+(j.title||"")+" "+(j.company||"")) || /remote|anywhere japan/i.test(j.location||"")).slice(0, 10);
-    const travelJobs = sortedJobs.filter(j => /travel|tourism|tour|ota|airline|inbound|destination/i.test((j.title||"")+" "+(j.company||"")+" "+(j.description||""))).slice(0, 10);
-    const execJobs = sortedJobs.filter(j => /director|manager|executive|head of|country manager|general manager|vp\b|president|managing director/i.test(j.title||"")).slice(0, 10);
-    const firstName = (p?.fullName || "You").split(" ")[0];
-    const execBadge = STATE.executiveMode ? `<span style="display:inline-block;background:var(--gold,#D4B36A);color:#0B1A2E;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px">Travel Executive</span>` : "";
-    return `<div class="screen-enter" style="padding:16px">
-      <h2 style="margin:0 0 4px">${tx("Home", "ホーム")}${execBadge}</h2>
-      <p style="color:var(--mu);font-size:14px;margin:0 0 16px">
-        ${p?.fullName ? tx(`Welcome back, ${p.fullName.split(" ")[0]}`, `おかえりなさい、${p.fullName.split(" ")[0]}さん`) : tx("Ready to find real jobs", "実際の求人を探す準備ができました")}
-      </p>
-      ${topFallback.length ? `
-      <section class="profile-section" style="margin-bottom:14px">
-        <h3 style="margin:0 0 8px">⭐ ${tx("Recommended Jobs", "おすすめ求人")} ${esc(firstName)} (${topFallback.length})</h3>
-        ${topFallback.map((j,i)=>jobCard(j,i)).join("")}
-      </section>` : `<section class="profile-section"><p style="font-size:13px;color:var(--mu)">${tx("Tap Find Real Opportunities to load jobs matched to your profile.", "「実際の求人を探す」でプロフィールに合う求人を読み込みます。")}</p></section>`}
-      ${tokyoJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>🗼 ${tx("Top Tokyo Jobs", "東京トップ求人")} (${tokyoJobs.length})</h3>${tokyoJobs.map((j,i)=>jobCard(j,i)).join("")}</section>` : ""}
-      ${travelJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>🧳 ${tx("Top Travel Jobs", "旅行トップ求人")} (${travelJobs.length})</h3>${travelJobs.map((j,i)=>jobCard(j,i)).join("")}</section>` : ""}
-      ${execJobs.length ? `<section class="profile-section" style="margin-bottom:14px"><h3>👔 ${tx("Top Executive Jobs", "幹部トップ求人")} (${execJobs.length})</h3>${execJobs.map((j,i)=>jobCard(j,i)).join("")}</section>` : ""}
-      <button type="button" class="btn primary pulse" id="btnFindJobsHome" style="width:100%;min-height:58px;margin-bottom:10px;font-size:16px;font-weight:700">
-        🔍 ${tx("Find Real Opportunities", "実際の求人を探す")}
-      </button>
-      <button type="button" class="btn secondary" id="btnOpenWebsitesHome" style="width:100%;min-height:54px;margin-bottom:10px;font-size:15px;font-weight:600">
-        🌐 ${tx("Open Job Websites", "求人サイトを開く")}
-      </button>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
-        <button type="button" class="btn secondary" id="btnPrefsHomeQuick" style="min-height:48px">⚙️ ${tx("Preferences", "希望条件")}</button>
-        <button type="button" class="btn secondary" id="btnSourcesHome" style="min-height:48px">🌐 ${tx("Sources", "ソース")}</button>
+    const hasProfile = !!(p && (p.fullName || p.email));
+    const hasResume = !!(STATE.resumeEn && STATE.resumeEn.status);
+    const firstName = (p?.fullName || tx("there", "ゲスト")).split(" ")[0];
+    const settings = STATE.settings || {};
+    const excludeSales = settings.excludeSales !== false;
+    const excludeCoding = settings.excludeCoding !== false;
+
+    return `<div class="screen-enter v33-home">
+      <div class="home-welcome">
+        <h1>${tx("Welcome", "ようこそ")}, ${esc(firstName)}</h1>
+        <p class="sub">${tx("Find real jobs in Japan that match your experience and preferences.", "経験と希望に合う日本の求人を見つけましょう。")}</p>
       </div>
+
+      <section class="card step-card" aria-labelledby="step-resume">
+        <h2 id="step-resume">${tx("STEP 1 — English Resume", "ステップ1 — 英文履歴書")}</h2>
+        <p>${hasResume
+          ? tx("Resume uploaded. You can replace it anytime.", "履歴書はアップロード済みです。いつでも差し替えできます。")
+          : tx("Upload your English resume (PDF, DOCX, or TXT). Japanese resume is optional.", "英文履歴書（PDF / DOCX / TXT）をアップロード。日本語履歴書は任意です。")}</p>
+        <div class="btn-row">
+          <button type="button" class="btn primary large-btn" id="btnGoResumes">${hasResume ? tx("Manage Resume", "履歴書を管理") : tx("UPLOAD MY ENGLISH RESUME", "英文履歴書をアップロード")}</button>
+          <button type="button" class="btn secondary" id="btnGoProfiles">${tx("View / Edit Profile", "プロフィールを見る・編集")}</button>
+        </div>
+      </section>
+
+      <section class="card step-card" aria-labelledby="step-search">
+        <h2 id="step-search">${tx("STEP 3 — Choose Your Search", "ステップ3 — 検索方法を選ぶ")}</h2>
+        <div class="search-choice-grid">
+          <button type="button" class="choice-card" id="btnSmartApply" data-choice="smart">
+            <span class="choice-title">${tx("SMART APPLY", "スマート応募")}</span>
+            <span class="choice-desc">${tx("Find jobs matching your uploaded resume and professional experience.", "アップロードした履歴書と経験に合う求人を探します。")}</span>
+          </button>
+          <button type="button" class="choice-card" id="btnEasyApply" data-choice="easy">
+            <span class="choice-title">${tx("EASY APPLY", "かんたん応募")}</span>
+            <span class="choice-desc">${tx("Search using selected interests, work preferences and goals (resume optional).", "興味・希望・目標から検索（履歴書は任意）。")}</span>
+          </button>
+          <button type="button" class="choice-card" id="btnSearchJobsChoice" data-choice="search">
+            <span class="choice-title">${tx("SEARCH JOBS", "求人サイトを探す")}</span>
+            <span class="choice-desc">${tx("Browse Japanese job websites and employer career pages.", "日本の求人サイトと企業採用ページを一覧表示。")}</span>
+          </button>
+        </div>
+        <p class="hint-line">${tx("Exclusions active:", "除外設定:")} ${excludeSales ? tx("Sales OFF", "営業職除外") : tx("Sales ON", "営業職含む")} · ${excludeCoding ? tx("Coding OFF", "プログラミング職除外") : tx("Coding ON", "プログラミング職含む")}</p>
+      </section>
+
+      <section class="card step-card" aria-labelledby="step-next">
+        <h2 id="step-next">${tx("Next steps", "次のステップ")}</h2>
+        <div class="btn-row">
+          <button type="button" class="btn secondary" id="btnGoJobs">${tx("Review Matching Jobs", "マッチした求人を確認")}</button>
+          <button type="button" class="btn secondary" id="btnGoApply">${tx("Prepare Application", "応募準備")}</button>
+          <button type="button" class="btn ghost" id="btnOpenSettingsHome">${tx("Settings", "設定")}</button>
+        </div>
+      </section>
     </div>`;
   }
-
   function renderSources() {
     const realJobs = [
       ["HelloWorld Japan", "https://helloworldjapan.com/en/job"],
@@ -3900,9 +4087,23 @@ Rafat Kotaki`;
     if (!recommended.length && jobs.length) recommended = part.allUnique.slice(0, 10);
     const strong = part.strong;
     const possible = part.possible;
+    const average = part.average || [];
+    const middle = part.middle || [];
+    const high = part.high || [];
     const sortedAll = part.allUnique;
     const partTime = (STATE.goals || []).includes("part-time");
     const displayMode = STATE.jobDisplayMode || "group";
+    const levelSection = (titleEn, titleJp, list, target) => {
+      const n = list.length;
+      const note = n < target
+        ? tx(`${n} verified positions found. ${target - n} additional positions unavailable.`, `${n}件の確認済み求人。追加 ${target - n} 件は見つかりませんでした。`)
+        : tx(`${n} positions`, `${n}件`);
+      if (!n && !jobs.length) return "";
+      return `<section class="job-level-section card" style="margin:12px 0;padding:12px">
+        <h3 style="margin:0 0 6px">${tx(titleEn, titleJp)} <span style="font-size:12px;color:var(--mu);font-weight:600">${note}</span></h3>
+        <div class="job-list">${list.length ? list.map((j, i) => jobCard(j, i)).join("") : `<p class="hint-line">${tx("No verified positions in this category yet. Try widening filters or external search.", "この区分の確認済み求人はまだありません。条件を広げるか外部検索を試してください。")}</p>`}</div>
+      </section>`;
+    };
     return `<div class="screen-enter" style="padding:12px 16px 24px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <div><h2 style="margin:0">${tx("Jobs", "求人")} <span style="font-size:13px;color:var(--mu);font-weight:600">${jobs.length}</span></h2>
@@ -3924,6 +4125,9 @@ Rafat Kotaki`;
           </div>
         </div>
       </section>
+      ${levelSection("AVERAGE-LEVEL POSITIONS", "平均レベルの求人", average, 10)}
+      ${levelSection("MIDDLE-LEVEL POSITIONS", "中級レベルの求人", middle, 10)}
+      ${levelSection("HIGH-LEVEL POSITIONS", "上級レベルの求人", high, 10)}
       <div class="display-mode-row" style="display:flex;gap:8px;margin:8px 0 12px;flex-wrap:wrap">
         <button type="button" class="chip ${displayMode === "group" ? "active" : ""}" id="btnDisplayGroup">${displayMode === "group" ? "✅" : "⬜"} ${tx("Group by Company", "企業でまとめる")}</button>
         <button type="button" class="chip ${displayMode === "individual" ? "active" : ""}" id="btnDisplayIndividual">${displayMode === "individual" ? "✅" : "⬜"} ${tx("Show Individual Jobs", "求人を個別表示")}</button>
@@ -4250,6 +4454,9 @@ Rafat Kotaki`;
     if (!main) return;
     let html = "";
     switch (STATE.view) {
+      case "settings":
+        html = renderSettingsPanel();
+        break;
       case "landing":
         setProgress(false);
         html = renderLanding();
@@ -5543,6 +5750,7 @@ Rafat Kotaki`;
 
   // ─── Init ──────────────────────────────────────────────────────────
   function init() {
+    applyThemeAndAccessibility();
     // v29 phase1: expose real header + workflow height so sticky filter bar never overlaps content
     const _hdr = () => {
       const h = document.querySelector("header");

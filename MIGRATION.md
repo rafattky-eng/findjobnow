@@ -1,12 +1,12 @@
-# Migration to V31
+# Migration to V33.0.0
 
-## Automatic
-On load, if `schemaVersion < 31`:
-- Existing `profile` → `profileEn`
-- Existing `resumeHash` / name → `resumeEn` metadata
-- Legacy IndexedDB key `resume` remains readable as English
+## From V32 / V31
+- `schemaVersion` advances to 33 via `migrateToV33()`
+- Existing `resumeEn` / `resumeJp` / `profileEn` / `profileJp` / tracker / bookmarks retained
+- IndexedDB name unchanged (`findjobnow-v31-files`) so stored resume blobs remain available
+- New settings defaults: exclude sales ON, exclude coding ON, theme = system, all job levels selected
+- localStorage key remains `fj24_state` (no wipe)
 
-Japanese profile starts empty until a Japanese resume is uploaded.
-
-## Manual
-Use Backup / Import to export a full package before upgrading when possible.
+## Notes
+- Start over still clears resumes and profile by user action only
+- Service worker cache name changes to `fj-v33.0.0` (old caches deleted on activate)
