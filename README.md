@@ -1,13 +1,7 @@
-# FindJob Now V34.0.0 — Smart Career Tokyo
+# FindJob Now V34.4.0 — Search Recovery
 
-Senior-friendly bilingual job discovery for Tokyo. Built on V33 Smart Apply.
+Fixes zero-result searches with staged location matching (Strict → Expanded → Broad), bilingual keywords, source diagnostics, and compact expandable preference rows.
 
-## V34 highlights
-- Full preference checkmarks: desired jobs, companies/conditions, unwanted roles
-- Expanded exclusions (default ON): Sales, Coding, Technical Support, Customer Support, Routine Service
-- Career interest scoring aligned to selected occupations
-- Preserves V32/V33 bilingual resumes, profiles, tracker, bookmarks
-- Theme, Senior Mode, Smart / Easy / Search Jobs retained
+Unwanted-job exclusions remain ON by default and are never silently disabled.
 
-## Deploy
-Upload to https://rafattky-eng.github.io/findjobnow/ — hard refresh for `fj-v34.0.0`.
+Deploy to https://rafattky-eng.github.io/findjobnow/ and hard-refresh for `fj-v34.4.0`.
