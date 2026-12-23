@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "34.4.0";
+  const APP_VERSION = "34.5.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v31-files";
   const CV_DB_VERSION = 2;
@@ -75,7 +75,7 @@ Rafat Kotaki`;
       categories: [],             // tourism, hotel, ...
       locationFilters: [],        // Tokyo, Yokohama, Osaka, ...
       executiveMode: false,       // only when High selected & user opts in
-      discoveryModes: ["travel"], // Multi-select: travel | foreign | embassy | government
+      discoveryModes: ["travel", "foreign", "embassy", "government"], // Multi-select: travel | foreign | embassy | government
       jobs: [],
       bookmarks: [],
       tracker: {
@@ -83,6 +83,7 @@ Rafat Kotaki`;
         AwaitingConfirmation: [], Applied: [], Interview: [], Offer: [], Rejected: [], Archived: []
       },
       lastSearchSignature: "",    // invalidate stale results when filters change
+      rawJobs: [],
       sourceHealth: {},           // V27: per-source result counts / status
       history: [],
       viewHistory: [],            // back-stack for persistent back arrow
@@ -91,11 +92,11 @@ Rafat Kotaki`;
         theme: L("fj_theme", "system") || "system",
         textSize: L("fj_text_size", "normal") || "normal",
         seniorMode: L("fj_senior_mode", "0") === "1",
-        excludeSales: L("fj_exclude_sales", "1") !== "0",
-        excludeCoding: L("fj_exclude_coding", "1") !== "0",
-        excludeTechSupport: L("fj_exclude_tech_support", "1") !== "0",
-        excludeCustomerSupport: L("fj_exclude_customer_support", "1") !== "0",
-        excludeRoutineService: L("fj_exclude_routine_service", "1") !== "0",
+        excludeSales: String(L("fj_exclude_sales", "0")) === "1",
+        excludeCoding: String(L("fj_exclude_coding", "0")) === "1",
+        excludeTechSupport: String(L("fj_exclude_tech_support", "0")) === "1",
+        excludeCustomerSupport: String(L("fj_exclude_customer_support", "0")) === "1",
+        excludeRoutineService: String(L("fj_exclude_routine_service", "0")) === "1",
         accommodationFilter: false,
         overseasAssignment: false,
         internationalOnly: false
@@ -215,8 +216,8 @@ Rafat Kotaki`;
     if (s.theme == null) s.theme = L("fj_theme", "system") || "system";
     if (s.textSize == null) s.textSize = L("fj_text_size", "normal") || "normal";
     if (s.seniorMode == null) s.seniorMode = L("fj_senior_mode", "0") === "1";
-    if (s.excludeSales == null) s.excludeSales = L("fj_exclude_sales", "1") !== "0";
-    if (s.excludeCoding == null) s.excludeCoding = L("fj_exclude_coding", "1") !== "0";
+    if (s.excludeSales == null) s.excludeSales = String(L("fj_exclude_sales", "0")) === "1";
+    if (s.excludeCoding == null) s.excludeCoding = String(L("fj_exclude_coding", "0")) === "1";
     if (s.accommodationFilter == null) s.accommodationFilter = false;
     if (s.overseasAssignment == null) s.overseasAssignment = false;
     if (s.internationalOnly == null) s.internationalOnly = false;
@@ -228,9 +229,9 @@ Rafat Kotaki`;
     if ((STATE.schemaVersion || 0) >= 34) return;
     STATE.settings = STATE.settings || {};
     const s = STATE.settings;
-    if (s.excludeTechSupport == null) s.excludeTechSupport = true;
-    if (s.excludeCustomerSupport == null) s.excludeCustomerSupport = true;
-    if (s.excludeRoutineService == null) s.excludeRoutineService = true;
+    if (s.excludeTechSupport == null) s.excludeTechSupport = false;
+    if (s.excludeCustomerSupport == null) s.excludeCustomerSupport = false;
+    if (s.excludeRoutineService == null) s.excludeRoutineService = false;
     if (!Array.isArray(STATE.careerInterests) || !STATE.careerInterests.length) {
       STATE.careerInterests = [
         "travel_tourism", "inbound_tourism", "private_tours",
@@ -257,7 +258,9 @@ Rafat Kotaki`;
     if (!levels.includes("high") && levels.length) STATE.executiveMode = false;
   }
   syncExecutiveModeFromLevels();
-  function persist() { W(STORAGE_KEY, STATE); }
+  function persist() { // trimmed copy keeps browser storage within quota
+    W(STORAGE_KEY, { ...STATE, rawJobs: (STATE.rawJobs || []).slice(0, 500).map(j => ({ ...j, description: String(j.description || "").slice(0, 500) })) });
+  }
   function navigate(view, opts = {}) {
     if (!opts.replace && STATE.view && STATE.view !== view) {
       STATE.viewHistory = STATE.viewHistory || [];
@@ -1130,6 +1133,7 @@ Rafat Kotaki`;
       score -= 20;
     }
 
+    job._why = "locationFilters";
     // Location
     const locs = STATE.locationFilters || [];
     if (locs.length) {
@@ -1144,6 +1148,7 @@ Rafat Kotaki`;
       else if (loc.trim() && !/not specified|unknown/i.test(loc)) score -= 15;
     }
 
+    job._why = "preferences";
     // Employment
     if (pref.partTime) {
       if (/part.?time|アルバイト|パート|時給|hourly/i.test(blob)) { score += 8; reasons.push(tx("Part-time", "パート")); }
@@ -1377,6 +1382,7 @@ Rafat Kotaki`;
     job.jobLevel = level;
     const settings = STATE.settings || {};
 
+    job._why = "exclusion flags";
     // V33 hard exclusions before scoring
     if (settings.excludeSales !== false) {
       const salesTitle = /\b(sales representative|sales rep|account executive|business development representative|\bbdr\b|\bsdr\b|telemarketing|cold.?call|door.?to.?door|commission.?only|sales quota|inside sales|outside sales|field sales|sales associate|販売員|営業職|テレアポ)\b/i.test(title);
@@ -1410,6 +1416,7 @@ Rafat Kotaki`;
         job._excludeReason = "routine_service"; return false;
       }
     }
+    job._why = "preferences";
     const cprefs = STATE.companyPrefs || [];
     const wantAccom = settings.accommodationFilter || cprefs.includes("accommodation") || cprefs.includes("housing_allowance");
     if (wantAccom) {
@@ -1422,6 +1429,7 @@ Rafat Kotaki`;
       job._overseasSignal = /overseas assignment|海外赴任|海外駐在|international assignment|global remote|japan.?based/i.test(blob);
     }
 
+    job._why = "jobLevels";
     // V27 hard-filter: HIGH title when user only selected low/medium
     if (!levels.includes("high") && levels.length && level === "high") {
       return false;
@@ -1471,6 +1479,7 @@ Rafat Kotaki`;
       if (!locHit) return false;
     }
 
+    job._why = "categories";
     // V29 Phase 2: strict occupation filter (title-first; industry ≠ occupation)
     const cats = STATE.categories || [];
     const hasResumeProfile = !!(hasAnyResume() || (STATE.profile && (STATE.profile.fullName || STATE.profile.email)));
@@ -2007,68 +2016,10 @@ Rafat Kotaki`;
     ]
   };
 
-  const ATS_SLUGS = [
-    // Japan-active / travel / hospitality / tech (V27 expanded)
-    { ats: "greenhouse", slug: "rakuten" },
-    { ats: "greenhouse", slug: "mercari" },
-    { ats: "greenhouse", slug: "smartnews" },
-    { ats: "greenhouse", slug: "klook" },
-    { ats: "greenhouse", slug: "getyourguide" },
-    { ats: "greenhouse", slug: "airbnb" },
-    { ats: "greenhouse", slug: "paypay" },
-    { ats: "greenhouse", slug: "wise" },
-    { ats: "greenhouse", slug: "duolingo" },
-    { ats: "greenhouse", slug: "tripadvisor" },
-    { ats: "greenhouse", slug: "bookingcom" },
-    { ats: "greenhouse", slug: "expedia" },
-    { ats: "greenhouse", slug: "agoda" },
-    { ats: "greenhouse", slug: "skyscanner" },
-    { ats: "greenhouse", slug: "kayak" },
-    { ats: "greenhouse", slug: "hoshinoresorts" },
-    { ats: "greenhouse", slug: "hilton" },
-    { ats: "greenhouse", slug: "marriott" },
-    { ats: "greenhouse", slug: "hyatt" },
-    { ats: "greenhouse", slug: "accor" },
-    { ats: "greenhouse", slug: "ihg" },
-    { ats: "greenhouse", slug: "fourseasons" },
-    { ats: "greenhouse", slug: "softbank" },
-    { ats: "greenhouse", slug: "linecorp" },
-    { ats: "greenhouse", slug: "cyberagent" },
-    { ats: "greenhouse", slug: "recruit" },
-    { ats: "greenhouse", slug: "stripe" },
-    { ats: "greenhouse", slug: "shopify" },
-    { ats: "greenhouse", slug: "cloudflare" },
-    { ats: "greenhouse", slug: "datadog" },
-    { ats: "greenhouse", slug: "gitlab" },
-    { ats: "greenhouse", slug: "hashicorp" },
-    { ats: "greenhouse", slug: "twilio" },
-    { ats: "greenhouse", slug: "zendesk" },
-    { ats: "greenhouse", slug: "intercom" },
-    { ats: "greenhouse", slug: "hubspot" },
-    { ats: "greenhouse", slug: "salesforce" },
-    { ats: "greenhouse", slug: "asana" },
-    { ats: "greenhouse", slug: "canva" },
-    { ats: "greenhouse", slug: "figma" },
-    { ats: "greenhouse", slug: "openai" },
-    { ats: "greenhouse", slug: "anthropic" },
-    { ats: "lever", slug: "line" },
-    { ats: "lever", slug: "indeed" },
-    { ats: "lever", slug: "gogoro" },
-    { ats: "lever", slug: "netflix" },
-    { ats: "lever", slug: "spotify" },
-    { ats: "lever", slug: "shopify" },
-    { ats: "lever", slug: "palantir" },
-    { ats: "lever", slug: "flexport" },
-    { ats: "lever", slug: "tripadvisor" },
-    { ats: "lever", slug: "nubank" },
-    { ats: "ashby", slug: "notion" },
-    { ats: "ashby", slug: "linear" },
-    { ats: "ashby", slug: "ramp" },
-    { ats: "ashby", slug: "vercel" },
-    { ats: "ashby", slug: "anthropic" },
-    { ats: "ashby", slug: "openai" },
-    { ats: "ashby", slug: "rippling" },
-    { ats: "ashby", slug: "airtable" }
+  const ATS_SLUGS = [ // tokens seen on public board pages or documented examples (Dec 2026)
+    ...["airbnb","stripe","moon","thenewyorktimes"].map(slug => ({ ats: "greenhouse", slug })),
+    ...["spotify","palantir"].map(slug => ({ ats: "lever", slug })),
+    { ats: "ashby", slug: "openai" }
   ];
 
   const PRIORITY_COMPANIES = /booking|expedia|agoda|airbnb|klook|hilton|marriott|hyatt|accor|ihg|rakuten|mercari|ana|jal|jtb|his|hoshino|softbank|line|recruit/i;
@@ -2846,20 +2797,13 @@ Rafat Kotaki`;
 
 
   function searchSignature() {
-    return JSON.stringify({
-      levels: selectedJobLevels().slice().sort(),
-      pref: STATE.preferences || {},
-      locs: STATE.locationFilters || [],
-      cats: STATE.categories || [],
-      modes: STATE.discoveryModes || []
-    });
+    const t = STATE.settings || {};
+    return JSON.stringify({ prefs: STATE.preferences, levels: STATE.jobLevels, modes: STATE.discoveryModes, locs: STATE.locationFilters, cats: STATE.categories,
+      excl: { sales: t.excludeSales, coding: t.excludeCoding, tech: t.excludeTechSupport, cust: t.excludeCustomerSupport, routine: t.excludeRoutineService },
+      extra: { accom: t.accommodationFilter, overseas: t.overseasAssignment, intl: t.internationalOnly },
+      salaryH: STATE.salaryMinHourly, salaryM: STATE.salaryMinMonthly, exp: STATE.experiencePreference, app: STATE.applicationPreference, lang: STATE.languageRequirement });
   }
 
-  let SEARCH_SEQ = 0;
-  let SEARCH_ABORT = null;
-  let SEARCH_IN_FLIGHT = false;
-
-  /** Build a readable criteria list for the confirmation panel (EN/JP). */
   function criteriaDetailsList() {
     const levels = selectedJobLevels().map(l => ({low:"Low",medium:"Medium",high:"High"}[l] || l));
     const locs = (STATE.locationFilters || []).slice();
@@ -3039,7 +2983,8 @@ Rafat Kotaki`;
     const aborted = () => signal && signal.aborted;
     if (aborted()) return STATE.jobs;
 
-    const [ats, remote, htmlPack] = await Promise.all([
+    const reuse = sig === STATE.lastSearchSignature && (STATE.rawJobs || []).length && Date.now() - (STATE.lastFetch || 0) < 1800000;
+    const [ats, remote, htmlPack] = reuse ? [STATE.rawJobs, [], {}] : await Promise.all([
       fetchAtsFeeds().then(jobs => {
         health.GreenhouseLeverAshby = { count: jobs.length, status: jobs.length ? "ok" : "empty" };
         return jobs;
@@ -3115,6 +3060,27 @@ Rafat Kotaki`;
     const wantsDomestic = (STATE.categories || []).some(c =>
       /restaurant|hotel|retail|warehouse|cafe|kitchen|hall|cleaning|コンビニ|飲食|ホテル|販売|倉庫/i.test(c)
     ) || (STATE.searchEntryMode === "easy");
+    const seen = new Set();
+    all = all.filter(j => { const k = j.url || j.id || j; return !seen.has(k) && seen.add(k); });
+    if (!reuse) {
+      const h = {}, names = { "remotive.com": "Remotive", "jobicy.com": "Jobicy" };
+      DIAG.req.forEach(r => {
+        const m = r.src.match(/(greenhouse)\.io\/v1\/boards\/([^/]+)|(lever)\.co\/v0\/postings\/([^/]+)|(ashby)hq\.com\/posting-api\/job-board\/([^/]+)/);
+        const src = m ? (m[1] ? "Greenhouse" : m[3] ? "Lever" : "Ashby") : names[r.src.split("/")[0]];
+        if (!src) return;
+        const slug = m && (m[2] || m[4] || m[6]);
+        const name = slug ? src + ":" + slug : src;
+        const count = all.filter(j => j.source === src && (!slug || j.company === slug)).length;
+        const failed = r.status !== "ok" && !count;
+        h[name] = { count, status: failed ? "error" : count ? "ok" : "empty", message: r.status === "ok" ? "" : r.status };
+      });
+      h.SmartRecruiters = { count: 0, status: "no_token", message: "No verified company token" };
+      Object.keys(health).filter(k => !/GreenhouseLeverAshby|RemotiveJobicy/.test(k)).forEach(k => h[k] = health[k]);
+      if (!token) h.Apify = { count: 0, status: "no_token" };
+      Object.entries(h).forEach(([k, v]) => console.log(`[FJ] ${k}: ${v.count} jobs, status ${v.status}`));
+      STATE.sourceHealth = h;
+    }
+    STATE.rawJobs = all;
     const japanRelevant = all.filter(j => {
       if (j.verificationStatus === "unverified" && (!j.title || j.title === "Untitled")) return false;
       const place = String(j.location || "");
@@ -3156,7 +3122,7 @@ Rafat Kotaki`;
       j.matchScore = Math.min(95, (j.matchScore || 0) + Math.min(10, Math.floor((j.japanLocationScore || 0) / 3)));
     });
     const why = {};
-    japanRelevant.filter(j => !filtered.includes(j)).forEach(j => { const k = j._excludeReason || "location_level_or_other"; why[k] = (why[k] || 0) + 1; });
+    japanRelevant.filter(j => !filtered.includes(j)).forEach(j => { const k = j._why || "other"; why[k] = (why[k] || 0) + 1; });
     const passed = filtered.length;
     filtered = dedupeVacancies(filtered);
     STATE.jobsFlat = filtered.map(j => ({ ...j })); // preserve pre-group list for display mode toggle
@@ -3171,13 +3137,13 @@ Rafat Kotaki`;
     if ((signal && signal.aborted) || mySeq !== SEARCH_SEQ) return STATE.jobs; // aborted or superseded
     STATE.lastSearchSignature = sig;
     STATE.jobs = filtered.slice(0, 200);
-    STATE.sourceHealth = health;
+    
     STATE.searchDiag = { at: new Date().toISOString(), attempted: DIAG.req.length,
       ok: DIAG.req.filter(r => r.status === "ok").length, retrieved: all.length,
       outsideJapan: all.length - japanRelevant.length, excluded: why,
       duplicates: passed - filtered.length, displayed: STATE.jobs.length,
       failed: DIAG.req.filter(r => r.status !== "ok") };
-    STATE.lastFetch = Date.now();
+    if (!reuse) STATE.lastFetch = Date.now();
     persist();
 
     const filteredOut = before - filtered.length;
@@ -4887,11 +4853,11 @@ Rafat Kotaki`;
       STATE.companyPrefs = ["foreign_owned","international","foreign_friendly","english_speaking"];
       STATE.jobLevels = ["low","medium","high"];
       STATE.settings = STATE.settings || {};
-      STATE.settings.excludeSales = true;
-      STATE.settings.excludeCoding = true;
-      STATE.settings.excludeTechSupport = true;
-      STATE.settings.excludeCustomerSupport = true;
-      STATE.settings.excludeRoutineService = true;
+      STATE.settings.excludeSales = false;
+      STATE.settings.excludeCoding = false;
+      STATE.settings.excludeTechSupport = false;
+      STATE.settings.excludeCustomerSupport = false;
+      STATE.settings.excludeRoutineService = false;
       persist(); render();
       say(tx("Defaults restored", "初期値に戻しました"), 2);
     });
@@ -6246,19 +6212,44 @@ Rafat Kotaki`;
       sec.replaceWith(d);
       update();
     });
-    const g = STATE.searchDiag;
-    if (g && !main.querySelector("#diag") && document.querySelector('#bottomNav [data-view="jobs"].active')) {
-      const d = document.createElement("details");
-      d.id = "diag"; d.className = "card fold";
-      const rows = [["Sources connected", g.ok + " / " + g.attempted], ["Jobs retrieved", g.retrieved],
-        ["Outside Japan / unknown", g.outsideJapan], ...Object.entries(g.excluded).map(([k, v]) => ["Filtered: " + k, v]),
-        ["Duplicates removed", g.duplicates], ["Jobs displayed", g.displayed],
-        ...g.failed.map(f => [f.src, f.status])];
-      d.innerHTML = "<summary></summary>";
-      d.firstChild.textContent = "Search Diagnostics (" + g.failed.length + " source errors)";
-      rows.forEach(r => { const p = document.createElement("div"); p.textContent = r[0] + ": " + r[1]; d.appendChild(p); });
-      main.appendChild(d);
+    const onJobs = document.querySelector('#bottomNav [data-view="jobs"].active');
+    if (main.querySelector("#diag") || !(onJobs || chk)) return;
+    const box = document.createElement("div");
+    box.id = "diag"; box.className = "card";
+    const add = (parent, tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; parent.appendChild(e); return e; };
+    const button = (label, fn) => { const b = add(box, "button", label, "btn"); b.type = "button"; b.onclick = fn; };
+    const raw = STATE.rawJobs || [], g = STATE.searchDiag;
+    if (onJobs && g && !raw.length) add(box, "p", "No jobs were fetched from any source. Check Source status below. Try more discovery modes, add an Apify token, or check your network.", "hint-line");
+    else if (onJobs && g && !(STATE.jobs || []).length) {
+      add(box, "p", "0 jobs match your filters. " + raw.length + " raw jobs were fetched.", "hint-line");
+      button("Clear filters", resetFilters);
+      button("Show all raw jobs", () => { STATE.jobs = raw.slice(0, 200); STATE.jobsFlat = STATE.jobs.slice(); persist(); render(); });
     }
+    button("Reset filters", resetFilters);
+    if (onJobs) {
+      const d = add(box, "details", "", "more");
+      d.open = !!g && !raw.length;
+      add(d, "summary", "Source status & filter diagnostics");
+      Object.entries(STATE.sourceHealth || {}).forEach(([k, v]) => add(d, "div", k + ": " + v.count + " | " + v.status + (v.message ? " | " + v.message : ""), "muted"));
+      add(d, "div", "Total raw jobs: " + raw.length);
+      if (g) {
+        add(d, "div", "Removed, outside Japan or unknown location: " + g.outsideJapan);
+        ["preferences","jobLevels","locationFilters","categories","exclusion flags","salary"].forEach(k => add(d, "div", "Removed by " + k + ": " + (g.excluded[k] || 0)));
+        add(d, "div", "Duplicates removed: " + g.duplicates);
+      }
+      button("Clear all filters and show all raw jobs", async () => { await resetFilters(); STATE.jobs = (STATE.rawJobs || []).slice(0, 200); STATE.jobsFlat = STATE.jobs.slice(); persist(); render(); });
+    }
+    main.prepend(box);
+  }
+  async function resetFilters() {
+    const off = { fullTime:false, partTime:false, contract:false, temporary:false, freelance:false, remote:false, hybrid:false, onsite:false, executive:false, management:false, entryLevel:false, any:true };
+    Object.assign(STATE, { preferences: off, jobLevels: ["low","medium","high"], discoveryModes: ["travel","foreign","embassy","government"], locationFilters: [], categories: [], companyPrefs: [],
+      salaryMinHourly: 0, salaryMinMonthly: 0, experiencePreference: "any", applicationPreference: "either", languageRequirement: "", lastSearchSignature: "" });
+    ["Sales","Coding","TechSupport","CustomerSupport","RoutineService"].forEach(k => STATE.settings["exclude" + k] = false);
+    ["sales","coding","tech_support","customer_support","routine_service"].forEach(k => localStorage.setItem("fj_exclude_" + k, "0"));
+    Object.assign(STATE.settings, { accommodationFilter: false, overseasAssignment: false, internationalOnly: false });
+    persist();
+    await runConfirmedSearch();
   }
   new MutationObserver(compactUI).observe(document.getElementById("main"), { childList: true });
 })();

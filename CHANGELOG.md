@@ -1,3 +1,9 @@
+# V34.5.0
+- Exclusions off by default; all discovery modes on
+- Verified ATS board list; per-source status and console logs
+- Raw jobs kept, filter diagnostics, Reset filters
+- Full search signature; results reused for 30 minutes
+
 # V34.4.0
 - Source errors are classified (no longer shown as empty), one retry
 - Greenhouse descriptions fetched; longer Lever/Ashby text
