@@ -1,3 +1,8 @@
+# V34.6.0
+- Added Greenhouse, Lever, Ashby and SmartRecruiters boards; removed moon, spotify, openai
+- Apify Japan jobs feed (englishOk off) and token field
+- Cross-source deduplication
+
 # V34.5.1
 - Fixed search crash introduced in 34.5.0 (SEARCH_IN_FLIGHT not defined)
 - Fixed sideways overflow and doubled checkboxes on phones

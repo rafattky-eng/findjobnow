@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "34.5.1";
+  const APP_VERSION = "34.6.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v31-files";
   const CV_DB_VERSION = 2;
@@ -2016,10 +2016,11 @@ Rafat Kotaki`;
     ]
   };
 
-  const ATS_SLUGS = [ // tokens seen on public board pages or documented examples (Dec 2026)
-    ...["airbnb","stripe","moon","thenewyorktimes"].map(slug => ({ ats: "greenhouse", slug })),
-    ...["spotify","palantir"].map(slug => ({ ats: "lever", slug })),
-    { ats: "ashby", slug: "openai" }
+  const ATS_SLUGS = [
+    ...["airbnb","stripe","thenewyorktimes","appier","alpaca","asm","aift","nice","zeals","databricks","hennge"].map(slug => ({ ats: "greenhouse", slug })),
+    ...["palantir","matchgroup","arcteryx"].map(slug => ({ ats: "lever", slug })),
+    ...["notion","deepl","bjak"].map(slug => ({ ats: "ashby", slug })),
+    ...["sap","keywordsstudios"].map(slug => ({ ats: "smartrecruiters", slug }))
   ];
 
   const PRIORITY_COMPANIES = /booking|expedia|agoda|airbnb|klook|hilton|marriott|hyatt|accor|ihg|rakuten|mercari|ana|jal|jtb|his|hoshino|softbank|line|recruit/i;
@@ -2097,6 +2098,12 @@ Rafat Kotaki`;
             id: j.id, title: j.text, company: slug, location: (j.categories && j.categories.location) || "Location not specified",
             url: j.hostedUrl || j.applyUrl, description: (j.descriptionPlain || "").slice(0, 6000), posted: j.createdAt
           }, "Lever")));
+        } else if (ats === "smartrecruiters") {
+          const d = await jget(`https://api.smartrecruiters.com/v1/companies/${slug}/postings?country=jp&city=Tokyo&limit=100`, 15000);
+          ((d && d.content) || []).forEach(j => out.push(normalizeJob({
+            id: j.id, title: j.name, company: slug, location: ((j.location && j.location.city) || "Tokyo") + ", Japan",
+            url: `https://jobs.smartrecruiters.com/${slug}/${j.id}`, description: "", posted: j.releasedDate
+          }, "SmartRecruiters")));
         } else if (ats === "ashby") {
           const d = await jget(`https://api.ashbyhq.com/posting-api/job-board/${slug}`, 8000);
           ((d && d.jobs) || []).forEach(j => out.push(normalizeJob({
@@ -2170,6 +2177,29 @@ Rafat Kotaki`;
       jobs.forEach(j => all.push(j));
     }));
     return { jobs: all, health };
+  }
+
+  async function fetchApifyJapan(token, health) {
+    if (!token) { health["Apify Japan"] = { count: 0, status: "no_token", message: "Add your Apify token" }; return []; }
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 240000);
+    try {
+      const res = await fetch("https://api.apify.com/v2/acts/getascraper~japan-jobs-feed/run-sync-get-dataset-items?token=" + encodeURIComponent(token), {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal,
+        body: JSON.stringify({ sources: ["japan-dev","tokyo-dev","mynavi","kyujinbox","green-japan","rikunabi-graduate"], locations: ["Tokyo"],
+          englishOk: false, visaSponsorshipOnly: false, maxTotalRows: 200, maxItemsPerSource: 50 }) });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const jobs = (await res.json()).filter(i => i.title && (i.listingUrl || i.url)).map(i => normalizeJob({
+        id: i.listingKey || i.listingUrl || i.url, title: i.title, company: i.company || "Company not shown",
+        location: [i.prefectureEn, i.locationRaw || i.location].filter(Boolean).join(" ") || "Tokyo, Japan",
+        url: i.listingUrl || i.url, salary: i.salaryRaw || i.salary, description: i.description || "", workType: i.employmentType || ""
+      }, "apify_japan"));
+      health["Apify Japan"] = { count: jobs.length, status: jobs.length ? "ok" : "empty" };
+      return jobs;
+    } catch (err) {
+      health["Apify Japan"] = { count: 0, status: "error", message: err.message };
+      return [];
+    } finally { clearTimeout(t); }
   }
 
   async function fetchRemoteFeeds(keywords) {
@@ -2799,6 +2829,7 @@ Rafat Kotaki`;
   function searchSignature() {
     const t = STATE.settings || {};
     return JSON.stringify({ prefs: STATE.preferences, levels: STATE.jobLevels, modes: STATE.discoveryModes, locs: STATE.locationFilters, cats: STATE.categories,
+      hasToken: !!(t.apifyToken || L("fj_apify_token", "")),
       excl: { sales: t.excludeSales, coding: t.excludeCoding, tech: t.excludeTechSupport, cust: t.excludeCustomerSupport, routine: t.excludeRoutineService },
       extra: { accom: t.accommodationFilter, overseas: t.overseasAssignment, intl: t.internationalOnly },
       salaryH: STATE.salaryMinHourly, salaryM: STATE.salaryMinMonthly, exp: STATE.experiencePreference, app: STATE.applicationPreference, lang: STATE.languageRequirement });
@@ -3005,7 +3036,8 @@ Rafat Kotaki`;
     if (aborted() || mySeq !== SEARCH_SEQ) return STATE.jobs;
     Object.assign(health, htmlPack.health || {});
 
-    let all = [...ats, ...remote, ...(htmlPack.jobs || [])];
+    const japanBoards = reuse ? [] : await fetchApifyJapan(token, health);
+    let all = [...japanBoards, ...ats, ...remote, ...(htmlPack.jobs || [])];
 
     // Townwork Japan part-time feed via user-supplied Apify token.
     const wantsTownwork = (STATE.preferences?.partTime || (STATE.categories || []).some(c =>
@@ -3065,22 +3097,25 @@ Rafat Kotaki`;
       /restaurant|hotel|retail|warehouse|cafe|kitchen|hall|cleaning|コンビニ|飲食|ホテル|販売|倉庫/i.test(c)
     ) || (STATE.searchEntryMode === "easy");
     const seen = new Set();
-    all = all.filter(j => { const k = j.url || j.id || j; return !seen.has(k) && seen.add(k); });
+    all = all.filter(j => { const u = String(j.url || "").toLowerCase().replace(/[?#]utm[^#]*|\/+$/g, "");
+      const n = [j.title, j.company, j.location].join("|").toLowerCase().replace(/\s+/g, " ");
+      if ((u && seen.has(u)) || seen.has(n)) return false;
+      seen.add(u).add(n); return true; });
     if (!reuse) {
       const h = {}, names = { "remotive.com": "Remotive", "jobicy.com": "Jobicy" };
       DIAG.req.forEach(r => {
-        const m = r.src.match(/(greenhouse)\.io\/v1\/boards\/([^/]+)|(lever)\.co\/v0\/postings\/([^/]+)|(ashby)hq\.com\/posting-api\/job-board\/([^/]+)/);
-        const src = m ? (m[1] ? "Greenhouse" : m[3] ? "Lever" : "Ashby") : names[r.src.split("/")[0]];
+        const m = r.src.match(/(greenhouse)\.io\/v1\/boards\/([^/]+)|(lever)\.co\/v0\/postings\/([^/]+)|(ashby)hq\.com\/posting-api\/job-board\/([^/]+)|(smartrecruiters)\.com\/v1\/companies\/([^/]+)/);
+        const src = m ? (m[1] ? "Greenhouse" : m[3] ? "Lever" : m[5] ? "Ashby" : "SmartRecruiters") : names[r.src.split("/")[0]];
         if (!src) return;
-        const slug = m && (m[2] || m[4] || m[6]);
+        const slug = m && (m[2] || m[4] || m[6] || m[8]);
         const name = slug ? src + ":" + slug : src;
         const count = all.filter(j => j.source === src && (!slug || j.company === slug)).length;
         const failed = r.status !== "ok" && !count;
         h[name] = { count, status: failed ? "error" : count ? "ok" : "empty", message: r.status === "ok" ? "" : r.status };
       });
-      h.SmartRecruiters = { count: 0, status: "no_token", message: "No verified company token" };
+      
       Object.keys(health).filter(k => !/GreenhouseLeverAshby|RemotiveJobicy/.test(k)).forEach(k => h[k] = health[k]);
-      if (!token) h.Apify = { count: 0, status: "no_token" };
+      delete h.Apify;
       Object.entries(h).forEach(([k, v]) => console.log(`[FJ] ${k}: ${v.count} jobs, status ${v.status}`));
       STATE.sourceHealth = h;
     }
@@ -6223,7 +6258,7 @@ Rafat Kotaki`;
     const add = (parent, tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; parent.appendChild(e); return e; };
     const button = (label, fn) => { const b = add(box, "button", label, "btn"); b.type = "button"; b.onclick = fn; };
     const raw = STATE.rawJobs || [], g = STATE.searchDiag;
-    if (onJobs && g && !raw.length) add(box, "p", "No jobs were fetched from any source. Check Source status below. Try more discovery modes, add an Apify token, or check your network.", "hint-line");
+    if (onJobs && g && !raw.length) add(box, "p", "No jobs were fetched from any source. Check Source status below. Add an Apify token below for Japan job boards.", "hint-line");
     else if (onJobs && g && !(STATE.jobs || []).length) {
       add(box, "p", "0 jobs match your filters. " + raw.length + " raw jobs were fetched.", "hint-line");
       button("Clear filters", resetFilters);
@@ -6243,6 +6278,17 @@ Rafat Kotaki`;
       }
       button("Clear all filters and show all raw jobs", async () => { await resetFilters(); STATE.jobs = (STATE.rawJobs || []).slice(0, 200); STATE.jobsFlat = STATE.jobs.slice(); persist(); render(); });
     }
+    add(box, "label", "Apify API Token (optional, for Japan job boards)");
+    const inp = add(box, "input", ""); inp.type = "password"; inp.id = "inputApifyToken"; inp.placeholder = "apify_api_..."; inp.autocomplete = "off";
+    inp.style.width = "100%"; inp.value = STATE.settings?.apifyToken || "";
+    add(box, "p", "Enables Mynavi, Kyujin Box, Green, TokyoDev, Japan Dev and Rikunabi Graduate via Apify. Apify may charge per job returned.", "hint-line");
+    button("Save token", () => {
+      const v = inp.value.trim();
+      STATE.settings.apifyToken = v;
+      try { v ? localStorage.setItem("fj_apify_token", v) : localStorage.removeItem("fj_apify_token"); } catch (_) {}
+      persist(); say(tx("Saved. Tap Re-search.", "保存しました。再検索してください。"), 3);
+    });
+    if (onJobs) add(box, "div", "Jobs after filters: " + (STATE.jobs || []).length, "muted");
     main.prepend(box);
   }
   async function resetFilters() {
