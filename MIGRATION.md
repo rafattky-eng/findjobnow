@@ -1,4 +1,10 @@
-# Migration to V34.4
+# Migration V33 → V34
 
-No schema bump required from 34.x. Profiles, resumes, tracker, and preferences preserved.
-Service worker cache: fj-v34.4.0
+- schemaVersion → 34 via migrateToV34()
+- New exclusion flags default ON if missing
+- careerInterests / companyPrefs seeded with sensible defaults
+- IndexedDB and bilingual profiles unchanged
+- localStorage key remains fj24_state
+
+## V34.4.0
+Storage schema unchanged. Export a backup (💾) first; do not clear browser data.

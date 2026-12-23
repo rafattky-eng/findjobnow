@@ -1,10 +1,20 @@
-# Changelog — V34.4.0 Search Recovery
+# V34.4.0
+- Source errors are classified (no longer shown as empty), one retry
+- Greenhouse descriptions fetched; longer Lever/Ashby text
+- Tokyo/Japanese location aliases
+- Search Diagnostics panel; collapsible settings rows
+- Not yet done: new sources, Strict/Expanded/Broad modes, match re-weighting, presets, 10/10/10 layout
 
-- Staged Japan location gate: strict → expanded → broad when results are thin
-- Bilingual career-interest search keywords
-- Search diagnostics panel (sources, retrieved, filtered, mode)
-- Informative zero-result messages (source failure vs filter exclusion)
-- Softened over-broad JP title exclusions (営業/エンジニア with manager context)
-- Attempt Japan HTML board fetch (report CORS honestly)
-- Compact expandable preference rows + Recommended / International / Flexible presets
-- Unwanted exclusions never auto-disabled
+# Changelog — FindJob Now V34.1.0
+
+## V34.1.0 — UI polish
+- Profile fields: **Copy · Clear · Paste · Undo** on every editable field
+- Header / bottom nav: stronger navy + gold chrome (readable in light & dark)
+- Workflow step bar: solid navy strip (no washed-out blank band on light theme)
+- Light theme cards and inputs: clearer borders and contrast
+- Service worker `fj-v34.1.0` · script `app.js?v=34.1.0`
+
+## V34.0.0 — Smart Career Tokyo
+- Preference checkmarks (desired jobs, companies, unwanted roles)
+- Expanded exclusions (tech support, customer support, routine service)
+- Career interest scoring · schema 34 migration

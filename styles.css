@@ -1992,36 +1992,6 @@ html.theme-light .v33-home .workflow-steps-list {
   color: #0E1218;
 }
 
-/* ─── V34.4 compact expandable preference rows ───────────────────── */
-.pref-row {
-  border: 1px solid var(--bd);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  margin: 8px 0;
-  overflow: hidden;
-}
-.pref-row-summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  min-height: 52px;
-  cursor: pointer;
-  list-style: none;
-  font-weight: 700;
-}
-.pref-row-summary::-webkit-details-marker { display: none; }
-.pref-row-title { flex: 1; }
-.pref-row-count {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--mu);
-  background: var(--card2);
-  padding: 4px 10px;
-  border-radius: 999px;
-}
-.pref-row-chevron { color: var(--ac); transition: transform .15s ease; }
-.pref-row[open] .pref-row-chevron { transform: rotate(180deg); }
-.pref-row-body { padding: 0 12px 14px; border-top: 1px solid var(--bd); }
-.search-diag { border-left: 3px solid var(--ac); }
-.preset-row { margin: 10px 0 14px; flex-wrap: wrap; }
+.fold{padding:0 14px}.fold>summary{min-height:52px;padding:14px 0;cursor:pointer;font-weight:700}
+.fold>summary small{display:block;font-weight:400;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fold[open]{padding-bottom:12px}.fold .chk-grid{grid-template-columns:1fr}#diag div{overflow-wrap:anywhere}
