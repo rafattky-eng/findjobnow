@@ -1871,3 +1871,123 @@ html.senior-mode * { animation: none !important; transition: none !important; }
   color: transparent;
 }
 .prefs-v34 .card h3 { margin: 0 0 8px; color: var(--ac); }
+
+/* ─── V34.1 visual polish: header / workflow / nav / field actions ─── */
+
+/* Prevent logo title clipping on narrow phones */
+.logo {
+  overflow: visible;
+  text-overflow: unset;
+  max-width: none;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.logo-text, .logo {
+  white-space: nowrap;
+}
+
+/* Workflow steps: always readable; light theme uses soft card strip */
+.workflow-steps {
+  background: linear-gradient(180deg, #0B1A2E 0%, #102A4C 100%) !important;
+  border-bottom: 1px solid rgba(212, 179, 106, 0.35);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+html.theme-light .workflow-steps {
+  background: linear-gradient(180deg, #0B1A2E 0%, #123056 100%) !important;
+  color: #F3EFE6;
+}
+html.theme-light .workflow-steps .chip,
+html.theme-light .workflow-steps button {
+  color: #F3EFE6;
+  border-color: rgba(212,179,106,0.5);
+}
+html.theme-light .privacy-line {
+  color: #4A5568;
+  background: transparent;
+}
+
+/* Header stays brand navy in both themes for strong top chrome */
+header {
+  background: linear-gradient(180deg, #071B35 0%, #0B1A2E 100%) !important;
+  border-bottom: 1px solid rgba(212, 179, 106, 0.4);
+  box-shadow: 0 2px 10px rgba(0,0,0,0.25);
+}
+header .logo,
+header .logo * {
+  color: #F3EFE6 !important;
+}
+.header-cube {
+  background: rgba(255,255,255,0.12);
+  border: 1px solid rgba(212,179,106,0.35);
+}
+.header-cube .cube-btn {
+  color: #F3EFE6;
+}
+.header-cube .cube-btn.lang.active,
+.header-cube .cube-btn.active {
+  background: #D4B36A !important;
+  color: #0B1A2E !important;
+}
+
+/* Bottom nav: solid navy bar, gold active — clear against light page */
+.nav-bottom {
+  background: linear-gradient(0deg, #071B35 0%, #0B1A2E 100%) !important;
+  border-top: 1px solid rgba(212, 179, 106, 0.45);
+  box-shadow: 0 -4px 16px rgba(0,0,0,0.25);
+}
+.nav-bottom button {
+  color: #A8B8CC;
+}
+.nav-bottom button.active {
+  color: #D4B36A !important;
+}
+.nav-bottom .nav-label {
+  color: inherit;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Footer less washed out on light theme */
+html.theme-light .app-footer {
+  color: #4A5568;
+  border-top: 1px solid rgba(14,18,24,0.08);
+}
+
+/* Profile field action row: Copy / Clear / Paste / Undo */
+.field-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.field-actions .btn {
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.profile-field label {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 6px;
+  color: var(--tx);
+}
+html.theme-light .input,
+html.theme-light .textarea {
+  background: #FFFFFF;
+  color: #0E1218;
+  border: 1px solid rgba(14,18,24,0.18);
+}
+html.theme-light .card,
+html.theme-light .profile-section {
+  background: #FFFFFF;
+  border: 1px solid rgba(14,18,24,0.1);
+  box-shadow: 0 4px 14px rgba(11,26,46,0.06);
+}
+
+/* Landing step card should not look like empty blank space */
+html.theme-light .v33-home .workflow-steps-list {
+  background: #FFFFFF;
+  border: 1px solid rgba(11,26,46,0.1);
+  box-shadow: 0 6px 18px rgba(11,26,46,0.06);
+  color: #0E1218;
+}

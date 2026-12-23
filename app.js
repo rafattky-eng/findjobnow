@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "34.0.0";
+  const APP_VERSION = "34.1.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v31-files";
   const CV_DB_VERSION = 2;
@@ -5796,6 +5796,8 @@ Rafat Kotaki`;
     return defs;
   }
 
+  const FIELD_UNDO = {}; // key = lang:field → previous text
+
   function profileRowHtml(def, p, lang, readonly) {
     const [key, label, type] = def;
     const val = valueToText(p[key]);
@@ -5803,8 +5805,13 @@ Rafat Kotaki`;
     const control = type === "area"
       ? `<textarea class="textarea" rows="4" ${attrs}>${esc(val)}</textarea>`
       : `<input class="input" type="${type === "number" ? "number" : "text"}" ${type === "number" ? 'inputmode="numeric" min="0"' : ""} ${attrs} value="${esc(val)}">`;
-    const copy = readonly ? "" : `<button type="button" class="btn secondary sm field-copy" data-copy-field="${lang}:${key}">${tx("Copy", "コピー")}</button>`;
-    return `<div class="field-row profile-field" data-field-key="${key}"><label>${esc(label)}</label>${control}${copy}</div>`;
+    const actions = readonly ? "" : `<div class="field-actions">
+        <button type="button" class="btn secondary sm" data-copy-field="${lang}:${key}">${tx("Copy", "コピー")}</button>
+        <button type="button" class="btn secondary sm" data-clear-field="${lang}:${key}">${tx("Clear", "クリア")}</button>
+        <button type="button" class="btn secondary sm" data-paste-field="${lang}:${key}">${tx("Paste", "貼り付け")}</button>
+        <button type="button" class="btn ghost sm" data-undo-field="${lang}:${key}">${tx("Undo", "元に戻す")}</button>
+      </div>`;
+    return `<div class="field-row profile-field" data-field-key="${key}"><label>${esc(label)}</label>${control}${actions}</div>`;
   }
 
   function renderProfileTabs(active) {
@@ -5936,6 +5943,58 @@ Rafat Kotaki`;
           await navigator.clipboard.writeText(p ? valueToText(p[key]) : "");
           say(tx("Copied successfully.", "コピーしました。"));
         } catch { say(tx("Copy failed — select manually", "コピー失敗 — 手動で選択"), 3); }
+      });
+    });
+    document.querySelectorAll("[data-clear-field]").forEach(el => {
+      el.addEventListener("click", () => {
+        const [lang, key] = (el.dataset.clearField || "").split(":");
+        if (!lang || !key) return;
+        const p = profileForLang(lang);
+        const prev = p ? valueToText(p[key]) : "";
+        FIELD_UNDO[lang + ":" + key] = prev;
+        // clear UI control
+        const input = document.querySelector(`[data-prof-lang="${lang}"][data-prof-key="${key}"]`);
+        if (input) input.value = "";
+        saveProfileField(lang, key, "", input?.dataset?.profType || "text");
+        say(tx("Cleared — use Undo to restore", "クリアしました — 元に戻すで復元"), 2);
+      });
+    });
+    document.querySelectorAll("[data-paste-field]").forEach(el => {
+      el.addEventListener("click", async () => {
+        const [lang, key] = (el.dataset.pasteField || "").split(":");
+        if (!lang || !key) return;
+        const input = document.querySelector(`[data-prof-lang="${lang}"][data-prof-key="${key}"]`);
+        const type = input?.dataset?.profType || "text";
+        let textVal = "";
+        try {
+          textVal = await navigator.clipboard.readText();
+        } catch {
+          // Fallback: prompt for paste on browsers without clipboard-read permission
+          textVal = window.prompt(tx("Paste text here", "ここに貼り付け"), "") || "";
+        }
+        if (textVal == null) return;
+        const p = profileForLang(lang);
+        FIELD_UNDO[lang + ":" + key] = p ? valueToText(p[key]) : "";
+        if (input) input.value = textVal;
+        saveProfileField(lang, key, textVal, type);
+        say(tx("Pasted", "貼り付けました"), 1.5);
+      });
+    });
+    document.querySelectorAll("[data-undo-field]").forEach(el => {
+      el.addEventListener("click", () => {
+        const [lang, key] = (el.dataset.undoField || "").split(":");
+        const uk = lang + ":" + key;
+        if (!(uk in FIELD_UNDO)) {
+          say(tx("Nothing to undo", "取り消す変更がありません"), 2);
+          return;
+        }
+        const prev = FIELD_UNDO[uk];
+        delete FIELD_UNDO[uk];
+        const input = document.querySelector(`[data-prof-lang="${lang}"][data-prof-key="${key}"]`);
+        const type = input?.dataset?.profType || "text";
+        if (input) input.value = prev;
+        saveProfileField(lang, key, prev, type);
+        say(tx("Restored", "復元しました"), 1.5);
       });
     });
     document.getElementById("btnCopyProfileLang")?.addEventListener("click", async () => {
