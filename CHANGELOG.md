@@ -1,17 +1,14 @@
-# Changelog — FindJob Now V33.0.0
+# Changelog — FindJob Now V34.0.0
 
-## V33.0.0
-- English-primary upload path with working same-gesture file picker (iOS Safari)
-- Home workflow STEP 1–5 + Smart / Easy / Search Jobs cards
-- Job results: Average / Middle / High with honest counts and company dedupe
-- Default exclusions: sales ON, coding ON (Settings toggles)
-- Accommodation, overseas assignment, international employer filters
-- Match bands: Strong / Potential / Additional / Insufficient (not hiring probability)
-- Theme: Light / Dark / Follow device; Senior Mode; text sizes 16/19/22
-- Schema 33 migration; preserves V32 bilingual data, tracker, bookmarks
-- Cache `fj-v33.0.0`; zoom enabled
+## V34.0.0 — Smart Career Tokyo
+- Preference screen: Desired jobs (9), companies/conditions (16), unwanted jobs (5) with visible checkmarks
+- Select All / Clear / Restore Defaults / Save Preferences
+- New default-ON exclusions: Technical Support, Customer Support, Routine Service
+- Career interest alignment in match scoring
+- Schema 34 + migrateToV34 from V33
+- Service worker `fj-v34.0.0`
 
-## Honest limits
-- Does not invent vacancies to fill 10-per-level targets
-- Japan domestic volume depends on live public feeds + external Search Jobs links
-- Japanese profile remains structured mapping, not full NMT
+## Inherited from V33
+- English-primary upload, Smart/Easy/Search modes
+- Average/Middle/High sections with company dedupe
+- Light/Dark/System, Senior Mode, text sizes

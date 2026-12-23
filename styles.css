@@ -1825,3 +1825,49 @@ html.senior-mode * { animation: none !important; transition: none !important; }
 .chip.active { background: var(--ac); color: #0B1A2E; border-color: var(--ac); }
 .btn, .choice-card, .chip, .icon-btn, .nav-bottom button { min-height: 48px; }
 @media (max-width: 480px) { .search-choice-grid { grid-template-columns: 1fr; } }
+
+/* ─── V34.0.0 — Preference checkmarks ─────────────────────────────── */
+.chk-grid {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+@media (min-width: 520px) {
+  .chk-grid { grid-template-columns: 1fr 1fr; }
+}
+.chk-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  min-height: 48px;
+  background: var(--card2);
+  border: 2px solid var(--bd);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 0.95em;
+  color: var(--tx);
+}
+.chk-item.on {
+  border-color: var(--ac);
+  background: color-mix(in srgb, var(--ac) 12%, var(--card2));
+}
+.chk-item input { width: 20px; height: 20px; flex-shrink: 0; }
+.chk-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--ac);
+  color: #0B1A2E;
+  font-weight: 800;
+  font-size: 14px;
+}
+.chk-item:not(.on) .chk-mark {
+  background: transparent;
+  border: 2px solid var(--bd);
+  color: transparent;
+}
+.prefs-v34 .card h3 { margin: 0 0 8px; color: var(--ac); }

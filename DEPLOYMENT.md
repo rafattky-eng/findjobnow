@@ -1,6 +1,6 @@
-# Deploy V33 to GitHub Pages
+# Deploy V34
 
-1. Unzip FindJobNow_V33_SmartApply_Tokyo.zip
-2. Upload all files to rafattky-eng.github.io/findjobnow/ root
-3. Hard refresh (or clear site data once) for fj-v33.0.0
-4. Do not commit personal resumes or API secrets
+1. Unzip FindJobNow_V34_SmartCareer_Tokyo.zip
+2. Upload all files to GitHub Pages site root
+3. Hard refresh for fj-v34.0.0
+4. No personal resumes or API secrets in the archive

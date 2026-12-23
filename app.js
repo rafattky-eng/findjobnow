@@ -1,17 +1,17 @@
 /*!
- * FindJob Now V33.0.0 — Senior-friendly Smart Apply for Tokyo
+ * FindJob Now V34.0.0 — Smart Career Tokyo
  * Resume → Profile → Real Jobs → Apply → Track
  * Mobile-first PWA · iPhone / Safari optimized · Local-first
  */
 (function () {
   "use strict";
 
-  const APP_VERSION = "33.0.0";
+  const APP_VERSION = "34.0.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v31-files";
   const CV_DB_VERSION = 2;
   const CV_STORE = "documents";
-  const SCHEMA_VERSION = 33;
+  const SCHEMA_VERSION = 34;
 
   // ─── Storage helpers ───────────────────────────────────────────────
   const L = (k, d) => { try { const v = localStorage.getItem(k); return v != null ? JSON.parse(v) : d; } catch { return d; } };
@@ -93,10 +93,22 @@ Rafat Kotaki`;
         seniorMode: L("fj_senior_mode", "0") === "1",
         excludeSales: L("fj_exclude_sales", "1") !== "0",
         excludeCoding: L("fj_exclude_coding", "1") !== "0",
+        excludeTechSupport: L("fj_exclude_tech_support", "1") !== "0",
+        excludeCustomerSupport: L("fj_exclude_customer_support", "1") !== "0",
+        excludeRoutineService: L("fj_exclude_routine_service", "1") !== "0",
         accommodationFilter: false,
         overseasAssignment: false,
         internationalOnly: false
       },
+      // V34 career interest checkmarks (multi-select)
+      careerInterests: L("fj_career_interests", null) || [
+        "travel_tourism", "inbound_tourism", "private_tours",
+        "ai_product", "software_pm", "website_pwa_pm",
+        "international_partnerships", "digital_marketing", "sns_marketing"
+      ],
+      companyPrefs: L("fj_company_prefs", null) || [
+        "foreign_owned", "international", "foreign_friendly", "english_speaking"
+      ],
       lastFetch: 0,
       currentJobId: null,
       analysisDone: false,
@@ -212,6 +224,26 @@ Rafat Kotaki`;
     STATE.schemaVersion = 33;
   }
   migrateToV33();
+  function migrateToV34() {
+    if ((STATE.schemaVersion || 0) >= 34) return;
+    STATE.settings = STATE.settings || {};
+    const s = STATE.settings;
+    if (s.excludeTechSupport == null) s.excludeTechSupport = true;
+    if (s.excludeCustomerSupport == null) s.excludeCustomerSupport = true;
+    if (s.excludeRoutineService == null) s.excludeRoutineService = true;
+    if (!Array.isArray(STATE.careerInterests) || !STATE.careerInterests.length) {
+      STATE.careerInterests = [
+        "travel_tourism", "inbound_tourism", "private_tours",
+        "ai_product", "software_pm", "website_pwa_pm",
+        "international_partnerships", "digital_marketing", "sns_marketing"
+      ];
+    }
+    if (!Array.isArray(STATE.companyPrefs) || !STATE.companyPrefs.length) {
+      STATE.companyPrefs = ["foreign_owned", "international", "foreign_friendly", "english_speaking"];
+    }
+    STATE.schemaVersion = 34;
+  }
+  migrateToV34();
   // A page closed mid-analysis must not stay "analyzing" forever
   [STATE.resumeEn, STATE.resumeJp].forEach(m => { if (m && m.status === "analyzing") m.status = "uploaded"; });
   rebuildCombinedProfile();
@@ -301,11 +333,17 @@ Rafat Kotaki`;
         <label class="switch-row"><input type="checkbox" id="chkSeniorMode" ${s.seniorMode?"checked":""}>
           <span>${tx("Larger text, buttons, spacing, simpler navigation", "文字・ボタン・余白を大きく、操作をシンプルに")}</span></label>
       </section>
-      <section class="card"><h3>${tx("Job exclusions", "求人の除外")}</h3>
+      <section class="card"><h3>${tx("Unwanted jobs (default ON)", "除外する職種（初期オン）")}</h3>
         <label class="switch-row"><input type="checkbox" id="chkExcludeSales" ${s.excludeSales!==false?"checked":""}>
-          <span>${tx("Exclude Sales Jobs", "営業職を除外")}</span></label>
+          <span>${tx("Exclude Sales", "営業を除外")}</span></label>
         <label class="switch-row"><input type="checkbox" id="chkExcludeCoding" ${s.excludeCoding!==false?"checked":""}>
-          <span>${tx("Exclude Coding Jobs", "プログラミング職を除外")}</span></label>
+          <span>${tx("Exclude Programming / Coding", "プログラミング・コーディングを除外")}</span></label>
+        <label class="switch-row"><input type="checkbox" id="chkExcludeTechSupport" ${s.excludeTechSupport!==false?"checked":""}>
+          <span>${tx("Exclude Technical Support", "テクニカルサポートを除外")}</span></label>
+        <label class="switch-row"><input type="checkbox" id="chkExcludeCustomerSupport" ${s.excludeCustomerSupport!==false?"checked":""}>
+          <span>${tx("Exclude Customer Support", "カスタマーサポートを除外")}</span></label>
+        <label class="switch-row"><input type="checkbox" id="chkExcludeRoutineService" ${s.excludeRoutineService!==false?"checked":""}>
+          <span>${tx("Exclude Routine Service Positions", "単純サービス職を除外")}</span></label>
       </section>
       <section class="card"><h3>${tx("Extra filters", "追加フィルター")}</h3>
         <label class="switch-row"><input type="checkbox" id="chkAccommodation" ${s.accommodationFilter?"checked":""}>
@@ -1138,6 +1176,29 @@ Rafat Kotaki`;
       }
     }
 
+    
+    // V34: career interest alignment (preferred occupations)
+    const interests = STATE.careerInterests || [];
+    const interestMap = {
+      travel_tourism: /travel|tourism|tour|ota|airline|hospitality|観光|旅行|ツアー/i,
+      inbound_tourism: /inbound|訪日|インバウンド/i,
+      private_tours: /private tour|custom tour|private travel|手配|個人旅行/i,
+      ai_product: /\bai\b|artificial intelligence|machine learning|生成AI|人工知能/i,
+      software_pm: /project manager|program manager|delivery manager|PMO|プロジェクトマネ/i,
+      website_pwa_pm: /website|web product|pwa|digital product|ウェブ|サイト運用/i,
+      international_partnerships: /partnership|alliance|international relation|提携|パートナー/i,
+      digital_marketing: /digital marketing|content marketing|デジタルマーケ/i,
+      sns_marketing: /sns|social media|instagram|tiktok|ソーシャル/i
+    };
+    let interestHits = 0;
+    for (const key of interests) {
+      const re = interestMap[key];
+      if (re && re.test(title + " " + desc)) interestHits++;
+    }
+    if (interestHits > 0) {
+      score += Math.min(20, interestHits * 6);
+      reasons.push(tx("Preferred career interest", "希望職種に一致") + " ×" + interestHits);
+    }
     score = Math.max(5, Math.min(95, Math.round(score)));
     // V33 transparent bands (not hiring probability)
     if (score >= 80) job.matchBand = "strong";
@@ -1331,7 +1392,27 @@ Rafat Kotaki`;
         && !/\b(write (production )?code|hands.?on coding|daily programming)\b/i.test(desc);
       if ((codingTitle || codingCore) && !pmAllowed) { job._excludeReason = "coding"; return false; }
     }
-    if (settings.accommodationFilter) {
+    // V34: technical support, customer support, routine service exclusions (default ON)
+    if (settings.excludeTechSupport !== false) {
+      if (/\b(technical support|tech support|helpdesk|help desk|it support specialist|desktop support|サポートエンジニア|技術サポート)\b/i.test(title)
+          && !/\b(manager|lead|director|product|project)\b/i.test(title)) {
+        job._excludeReason = "tech_support"; return false;
+      }
+    }
+    if (settings.excludeCustomerSupport !== false) {
+      if (/\b(customer support|customer service|call center|contact center|カスタマーサポート|カスタマーサービス|コールセンター)\b/i.test(title)
+          && !/\b(manager|lead|director|success manager)\b/i.test(title)) {
+        job._excludeReason = "customer_support"; return false;
+      }
+    }
+    if (settings.excludeRoutineService !== false) {
+      if (/\b(cashier|waiter|waitress|barista|housekeeping|cleaner|warehouse staff|delivery driver|レジ|清掃|配達員)\b/i.test(title)) {
+        job._excludeReason = "routine_service"; return false;
+      }
+    }
+    const cprefs = STATE.companyPrefs || [];
+    const wantAccom = settings.accommodationFilter || cprefs.includes("accommodation") || cprefs.includes("housing_allowance");
+    if (wantAccom) {
       if (!/社宅|寮完備|住居提供|住宅手当|家賃補助|転居支援|company housing|staff accommodation|housing allowance|relocation assistance|furnished accommodation/i.test(blob)) return false;
     }
     if (settings.internationalOnly) {
@@ -3390,78 +3471,89 @@ Rafat Kotaki`;
   }
 
   function renderPreferences() {
-    const pref = STATE.preferences || {};
-    const locs = STATE.locationFilters || [];
-    const locOpts = ["Tokyo", "Yokohama", "Osaka", "Kyoto", "Nagoya", "Fukuoka", "Remote", "Anywhere Japan"];
-    const items = [
-      ["fullTime", "Full Time", "正社員"],
-      ["partTime", "Part Time", "パート"],
-      ["contract", "Contract", "契約"],
-      ["temporary", "Temporary", "派遣・臨時"],
-      ["freelance", "Freelance", "フリーランス"],
-      ["remote", "Remote", "リモート"],
-      ["hybrid", "Hybrid", "ハイブリッド"],
-      ["onsite", "Onsite", "出社"],
-      ["executive", "Executive", "役員・幹部"],
-      ["management", "Management", "管理職"],
-      ["entryLevel", "Entry Level", "エントリー"],
-      ["any", "Any", "すべて"]
-    ];
-    const chk = (key, en, jp) => {
-      const on = !!pref[key];
-      return `<label class="chk-row fj-select-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd,#1a2a40)"><input type="checkbox" data-pref="${key}" ${on ? "checked" : ""}><span class="fj-option-label">${tx(en, jp)}</span><small class="fj-selected-state">${selectedMark(on)}</small></label>`;
-    };
+    const s = STATE.settings || {};
+    const interests = STATE.careerInterests || [];
+    const companyPrefs = STATE.companyPrefs || [];
     const levels = STATE.jobLevels || [];
-    const levelBtn = (id, en, jp) => {
-      const on = levels.includes(id);
-      return `<button type="button" class="chk-item ${on ? "on" : ""}" data-job-level="${id}">${on ? "✅" : "⬜"} ${tx(en, jp)}</button>`;
-    };
-    return `<div class="screen-enter" style="padding:12px 16px 24px">
-      <h2 style="margin:0 0 4px">${tx("Job Preferences", "希望条件")}</h2>
-      <p style="color:var(--mu);font-size:13px;margin:0 0 14px">${tx("Selections strictly filter results. Your level choice overrides resume seniority.", "選択は結果を厳密に絞り込みます。希望レベルは履歴書の職位推定より優先されます。")}</p>
-      <div class="profile-section">
-        <h3>📶 ${tx("Job level (select one or more)", "求人レベル（複数可）")}</h3>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-          ${levelBtn("low", "Low / Easy", "初級・簡単")}
-          ${levelBtn("medium", "Medium", "中級")}
-          ${levelBtn("high", "High / Executive", "上級・幹部")}
+    const interestOpts = [
+      ["travel_tourism", tx("Travel & Tourism", "旅行・観光")],
+      ["inbound_tourism", tx("Inbound Tourism", "インバウンド")],
+      ["private_tours", tx("Private Tour Arrangements", "個人旅行手配")],
+      ["ai_product", tx("AI Product Development", "AIプロダクト")],
+      ["software_pm", tx("Software Project Management", "ソフトPM")],
+      ["website_pwa_pm", tx("Website & PWA Management", "Web/PWA管理")],
+      ["international_partnerships", tx("International Partnerships", "国際提携")],
+      ["digital_marketing", tx("Digital Marketing", "デジタルマーケ")],
+      ["sns_marketing", tx("SNS Marketing", "SNSマーケ")]
+    ];
+    const companyOpts = [
+      ["foreign_owned", tx("Foreign-owned in Japan", "外資系（日本）")],
+      ["international", tx("International companies", "国際企業")],
+      ["japanese", tx("Japanese companies", "日系企業")],
+      ["multinational", tx("Multinational organizations", "多国籍組織")],
+      ["tourism_co", tx("International tourism companies", "国際観光企業")],
+      ["global_tech", tx("Global technology companies", "グローバルIT")],
+      ["foreign_friendly", tx("Foreign-friendly workplaces", "外国人歓迎")],
+      ["english_speaking", tx("English-speaking workplaces", "英語環境")],
+      ["multilingual", tx("Multilingual workplaces", "多言語環境")],
+      ["overseas_assignment", tx("Overseas assignments", "海外赴任")],
+      ["overseas_employment", tx("Overseas employment", "海外就労")],
+      ["remote_japan", tx("Remote work from Japan", "日本からリモート")],
+      ["accommodation", tx("Jobs with accommodation", "社宅・寮あり")],
+      ["housing_allowance", tx("Housing allowances", "住宅手当")],
+      ["relocation", tx("Relocation assistance", "転居支援")],
+      ["other_benefits", tx("Additional benefits", "その他福利厚生")]
+    ];
+    const chk = (id, label, checked) =>
+      `<label class="chk-item ${checked ? "on" : ""}"><input type="checkbox" data-pref-check="${id}" ${checked ? "checked" : ""}> <span class="chk-mark">${checked ? "✓" : ""}</span> ${label}</label>`;
+    return `<div class="screen-enter prefs-v34" style="padding:12px 16px 28px">
+      <h2>${tx("Job Preferences", "希望条件")}</h2>
+      <p class="hint-line">${tx("Select what you want. Exclusions are ON by default.", "希望を選択。除外は初期オンです。")}</p>
+
+      <section class="card profile-section">
+        <h3>${tx("A. Desired jobs", "A. 希望職種")}</h3>
+        <div class="chk-grid">${interestOpts.map(([id, lab]) => chk("interest:" + id, lab, interests.includes(id))).join("")}</div>
+        <div class="btn-row">
+          <button type="button" class="btn secondary sm" id="btnInterestsAll">${tx("Select All", "すべて選択")}</button>
+          <button type="button" class="btn secondary sm" id="btnInterestsClear">${tx("Clear", "クリア")}</button>
         </div>
-        <p style="font-size:12px;color:var(--mu);margin:0">${tx("Low = staff / assistant / part-time. Medium = supervisor / coordinator. High = director / GM. Resume years never force High.", "初級＝スタッフ等。中級＝主任・コーディネーター。上級＝部長・GM。経験年数だけで上級にはしません。")}</p>
-      </div>
-      <div class="profile-section">
-        <h3>${tx("Employment & work style", "雇用形態・働き方")}</h3>
-        ${items.map(([k,e,j]) => chk(k,e,j)).join("")}
-      </div>
-      <div class="profile-section">
-        <h3>${tx("CURRENT LOCATIONS", "現在の勤務地")}</h3>
-        <div class="fj-current-locations">${locs.length ? locs.map(l => `<span>✅ ${esc(l)}</span>`).join("") : `<span>${tx("⬜ No locations selected", "⬜ 勤務地未選択")}</span>`}</div>
-      </div>
-      <div class="profile-section">
-        <h3>${tx("Japan location focus", "勤務地")}</h3>
-        <div style="display:flex;flex-wrap:wrap;gap:8px">
-          ${locOpts.map(l => {
-            const on = locs.includes(l);
-            return `<button type="button" class="chk-item ${on ? "on" : ""}" data-loc="${esc(l)}">${on ? "✅" : "⬜"} ${esc(l)} <small>${selectedMark(on)}</small></button>`;
-          }).join("")}
+      </section>
+
+      <section class="card profile-section">
+        <h3>${tx("B. Desired companies & conditions", "B. 希望企業・条件")}</h3>
+        <div class="chk-grid">${companyOpts.map(([id, lab]) => chk("company:" + id, lab, companyPrefs.includes(id))).join("")}</div>
+        <div class="btn-row">
+          <button type="button" class="btn secondary sm" id="btnCompanyAll">${tx("Select All", "すべて選択")}</button>
+          <button type="button" class="btn secondary sm" id="btnCompanyClear">${tx("Clear", "クリア")}</button>
         </div>
+      </section>
+
+      <section class="card profile-section">
+        <h3>${tx("C. Unwanted jobs (default ON)", "C. 除外する職種（初期オン）")}</h3>
+        <label class="switch-row"><input type="checkbox" id="chkExcludeSales" ${s.excludeSales!==false?"checked":""}><span>${tx("Sales", "営業")}</span></label>
+        <label class="switch-row"><input type="checkbox" id="chkExcludeCoding" ${s.excludeCoding!==false?"checked":""}><span>${tx("Programming / Coding", "プログラミング")}</span></label>
+        <label class="switch-row"><input type="checkbox" id="chkExcludeTechSupport" ${s.excludeTechSupport!==false?"checked":""}><span>${tx("Technical Support", "テクニカルサポート")}</span></label>
+        <label class="switch-row"><input type="checkbox" id="chkExcludeCustomerSupport" ${s.excludeCustomerSupport!==false?"checked":""}><span>${tx("Customer Support", "カスタマーサポート")}</span></label>
+        <label class="switch-row"><input type="checkbox" id="chkExcludeRoutineService" ${s.excludeRoutineService!==false?"checked":""}><span>${tx("Routine Service Positions", "単純サービス職")}</span></label>
+      </section>
+
+      <section class="card profile-section">
+        <h3>${tx("Job levels", "レベル")}</h3>
+        <div class="chk-grid">
+          ${chk("level:low", tx("Average", "平均"), levels.includes("low"))}
+          ${chk("level:medium", tx("Middle", "中級"), levels.includes("medium"))}
+          ${chk("level:high", tx("High", "上級"), levels.includes("high"))}
+        </div>
+      </section>
+
+      <div class="btn-row">
+        <button type="button" class="btn primary large-btn" id="btnSavePrefs">${tx("Save Preferences", "希望条件を保存")}</button>
+        <button type="button" class="btn secondary" id="btnRestoreDefaultPrefs">${tx("Restore Defaults", "初期値に戻す")}</button>
+        <button type="button" class="btn ghost" id="btnPrefsToSearch">${tx("Continue to Search", "検索へ進む")}</button>
       </div>
-      <div class="profile-section">
-        <h3>${tx("Travel Executive Mode", "旅行業界エグゼクティブモード")}</h3>
-        <label class="chk-row" style="display:flex;align-items:center;gap:10px">
-          <input type="checkbox" id="chkExecMode" ${STATE.executiveMode ? "checked" : ""} ${(STATE.jobLevels||[]).includes("high") ? "" : "disabled"}>
-          <span>${tx("Only available when High level is selected. Prioritize Director / GM / BD roles.", "上級レベル選択時のみ有効。ディレクター・GM・事業開発を優先。")}</span>
-        </label>
-      </div>
-      <div class="profile-section">
-        <h3>🔑 ${tx("Optional search boost (Apify)", "任意の検索強化（Apify）")}</h3>
-        <p style="font-size:12px;color:var(--mu);margin:0 0 8px">${tx("Token is stored only on this device (localStorage). Never put production secrets in GitHub. Leave empty to use free public feeds + Deep Search links.", "トークンはこの端末の localStorage のみ。本番の秘密情報を GitHub に置かないでください。空欄でも公開フィードと Deep Search は使えます。")}</p>
-        <input type="password" id="apifyTokenInput" autocomplete="off" placeholder="Apify token (optional)" value="${esc((STATE.settings && STATE.settings.apifyToken) || "")}" style="width:100%;min-height:48px;border-radius:12px;padding:12px;background:var(--input);border:1px solid var(--bd);color:var(--tx);box-sizing:border-box">
-      </div>
-      <button type="button" class="btn primary" id="btnSavePrefs" style="width:100%;min-height:52px;margin-top:12px">${tx("Save Changes", "変更を保存")}</button>
-      <button type="button" class="btn secondary" id="btnReviewAndSearch" style="width:100%;min-height:48px;margin-top:8px">${tx("Review & Search", "確認して検索")}</button>
-      <button type="button" class="btn secondary" id="btnPrefsCancel" style="width:100%;margin-top:8px">${tx("Cancel", "キャンセル")}</button>
     </div>`;
   }
+
 
   function renderOpenWebsites() {
     const links = buildOpenJobWebsiteLinks();
@@ -4603,6 +4695,94 @@ Rafat Kotaki`;
       STATE.settings = STATE.settings || {};
       STATE.settings.excludeCoding = !!e.target.checked;
       persist();
+    });
+    document.getElementById("chkExcludeTechSupport")?.addEventListener("change", (e) => {
+      STATE.settings = STATE.settings || {};
+      STATE.settings.excludeTechSupport = !!e.target.checked;
+      persist();
+    });
+    document.getElementById("chkExcludeCustomerSupport")?.addEventListener("change", (e) => {
+      STATE.settings = STATE.settings || {};
+      STATE.settings.excludeCustomerSupport = !!e.target.checked;
+      persist();
+    });
+    document.getElementById("chkExcludeRoutineService")?.addEventListener("change", (e) => {
+      STATE.settings = STATE.settings || {};
+      STATE.settings.excludeRoutineService = !!e.target.checked;
+      persist();
+    });
+    // V34 preference checkmarks
+    document.querySelectorAll("[data-pref-check]").forEach(el => {
+      el.addEventListener("change", () => {
+        const key = el.getAttribute("data-pref-check") || "";
+        const checked = !!el.checked;
+        if (key.startsWith("interest:")) {
+          const id = key.slice(9);
+          STATE.careerInterests = Array.isArray(STATE.careerInterests) ? STATE.careerInterests.slice() : [];
+          const i = STATE.careerInterests.indexOf(id);
+          if (checked && i < 0) STATE.careerInterests.push(id);
+          if (!checked && i >= 0) STATE.careerInterests.splice(i, 1);
+          try { localStorage.setItem("fj_career_interests", JSON.stringify(STATE.careerInterests)); } catch (_) {}
+        } else if (key.startsWith("company:")) {
+          const id = key.slice(8);
+          STATE.companyPrefs = Array.isArray(STATE.companyPrefs) ? STATE.companyPrefs.slice() : [];
+          const i = STATE.companyPrefs.indexOf(id);
+          if (checked && i < 0) STATE.companyPrefs.push(id);
+          if (!checked && i >= 0) STATE.companyPrefs.splice(i, 1);
+          try { localStorage.setItem("fj_company_prefs", JSON.stringify(STATE.companyPrefs)); } catch (_) {}
+        } else if (key.startsWith("level:")) {
+          const id = key.slice(6);
+          STATE.jobLevels = Array.isArray(STATE.jobLevels) ? STATE.jobLevels.slice() : [];
+          const i = STATE.jobLevels.indexOf(id);
+          if (checked && i < 0) STATE.jobLevels.push(id);
+          if (!checked && i >= 0) STATE.jobLevels.splice(i, 1);
+          if (!STATE.jobLevels.length) STATE.jobLevels = ["low", "medium", "high"];
+        }
+        persist();
+        // refresh visual on-state without full navigation
+        render();
+      });
+    });
+    document.getElementById("btnInterestsAll")?.addEventListener("click", () => {
+      STATE.careerInterests = ["travel_tourism","inbound_tourism","private_tours","ai_product","software_pm","website_pwa_pm","international_partnerships","digital_marketing","sns_marketing"];
+      try { localStorage.setItem("fj_career_interests", JSON.stringify(STATE.careerInterests)); } catch (_) {}
+      persist(); render();
+    });
+    document.getElementById("btnInterestsClear")?.addEventListener("click", () => {
+      STATE.careerInterests = [];
+      try { localStorage.setItem("fj_career_interests", "[]"); } catch (_) {}
+      persist(); render();
+    });
+    document.getElementById("btnCompanyAll")?.addEventListener("click", () => {
+      STATE.companyPrefs = ["foreign_owned","international","japanese","multinational","tourism_co","global_tech","foreign_friendly","english_speaking","multilingual","overseas_assignment","overseas_employment","remote_japan","accommodation","housing_allowance","relocation","other_benefits"];
+      try { localStorage.setItem("fj_company_prefs", JSON.stringify(STATE.companyPrefs)); } catch (_) {}
+      persist(); render();
+    });
+    document.getElementById("btnCompanyClear")?.addEventListener("click", () => {
+      STATE.companyPrefs = [];
+      try { localStorage.setItem("fj_company_prefs", "[]"); } catch (_) {}
+      persist(); render();
+    });
+    document.getElementById("btnSavePrefs")?.addEventListener("click", () => {
+      persist();
+      say(tx("Preferences saved", "希望条件を保存しました"), 2);
+    });
+    document.getElementById("btnRestoreDefaultPrefs")?.addEventListener("click", () => {
+      STATE.careerInterests = ["travel_tourism","inbound_tourism","private_tours","ai_product","software_pm","website_pwa_pm","international_partnerships","digital_marketing","sns_marketing"];
+      STATE.companyPrefs = ["foreign_owned","international","foreign_friendly","english_speaking"];
+      STATE.jobLevels = ["low","medium","high"];
+      STATE.settings = STATE.settings || {};
+      STATE.settings.excludeSales = true;
+      STATE.settings.excludeCoding = true;
+      STATE.settings.excludeTechSupport = true;
+      STATE.settings.excludeCustomerSupport = true;
+      STATE.settings.excludeRoutineService = true;
+      persist(); render();
+      say(tx("Defaults restored", "初期値に戻しました"), 2);
+    });
+    document.getElementById("btnPrefsToSearch")?.addEventListener("click", () => {
+      STATE.view = "home";
+      persist(); render();
     });
     document.getElementById("chkAccommodation")?.addEventListener("change", (e) => {
       STATE.settings = STATE.settings || {};
