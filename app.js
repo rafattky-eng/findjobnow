@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "34.1.0";
+  const APP_VERSION = "34.2.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v31-files";
   const CV_DB_VERSION = 2;
@@ -3269,7 +3269,13 @@ Rafat Kotaki`;
         pkg = JSON.parse(await file.text());
       }
       if (!pkg || typeof pkg !== "object") throw new Error("Invalid package");
-      if (pkg.profile) STATE.profile = pkg.profile;
+      // Accept FindJobNow.fjn / .json / partial profile objects
+      if (pkg.profile) STATE.profile = normalizeProfile(pkg.profile);
+      else if (pkg.fullName || pkg.email) {
+        // raw profile object saved without wrapper
+        STATE.profile = normalizeProfile(pkg);
+        pkg = { profile: STATE.profile, profileEn: STATE.profile };
+      }
       if (pkg.applicationNote || pkg.masterNote) STATE.applicationNote = pkg.applicationNote || pkg.masterNote;
       if (pkg.goals) STATE.goals = pkg.goals;
       if (pkg.preferences) STATE.preferences = { ...STATE.preferences, ...pkg.preferences };
@@ -3328,12 +3334,24 @@ Rafat Kotaki`;
       if (["en", "jp", "combined"].includes(pkg.activeProfileLang)) STATE.activeProfileLang = pkg.activeProfileLang;
       STATE.analysisEn = null;
       STATE.analysisJp = null;
+      // Ensure master + EN profile exist for editing when package only had one shape
+      if (!STATE.profileEn && STATE.profile) {
+        STATE.profileEn = normalizeProfile({ ...STATE.profile, _lang: "en" });
+      }
+      if (!STATE.profile && STATE.profileEn) {
+        STATE.profile = normalizeProfile(STATE.profileEn);
+      }
       rebuildCombinedProfile();
-      STATE.packageReady = !!STATE.profile;
-      STATE.analysisDone = !!STATE.profile;
-      STATE.view = "home";
+      if (!STATE.profile && (STATE.profileEn || STATE.profileJp)) {
+        rebuildCombinedProfile();
+      }
+      STATE.packageReady = !!(STATE.profile || STATE.profileEn || STATE.profileJp);
+      STATE.analysisDone = STATE.packageReady;
+      STATE.flow = "resume";
+      STATE.view = "profiles";
+      STATE.activeProfileLang = STATE.profileEn ? "en" : (STATE.profileJp ? "jp" : "en");
       persist();
-      say(tx("Package imported", "パッケージを読み込みました"));
+      say(tx("Profile loaded — you can edit every field", "プロフィールを読み込みました — 各項目を編集できます"), 3);
       render();
     } catch (err) {
       console.error(err);
@@ -4961,9 +4979,18 @@ Rafat Kotaki`;
       render();
       requestSearch();
     });
-    document.getElementById("btnLoadProfile")?.addEventListener("click", () => {
-      document.getElementById("packageInput")?.click();
-    });
+    const openImportPicker = () => {
+      const inp = document.createElement("input");
+      inp.type = "file";
+      inp.accept = ".fjn,.fjn.json,.json,.zip,application/json,application/zip";
+      inp.setAttribute("aria-label", tx("Choose saved profile file", "保存済みプロフィールを選択"));
+      inp.onchange = () => {
+        const f = inp.files && inp.files[0];
+        if (f) importPackage(f);
+      };
+      inp.click();
+    };
+    document.getElementById("btnLoadProfile")?.addEventListener("click", openImportPicker);
     document.getElementById("packageInput")?.addEventListener("change", (e) => {
       const f = e.target.files?.[0];
       if (f) importPackage(f);
@@ -6068,7 +6095,7 @@ Rafat Kotaki`;
       else {
         const inp = document.createElement("input");
         inp.type = "file";
-        inp.accept = ".fjn,.json,.zip,application/json,application/zip";
+        inp.accept = ".fjn,.fjn.json,.json,.zip,application/json,application/zip";
         inp.onchange = () => { if (inp.files?.[0]) importPackage(inp.files[0]); };
         inp.click();
       }
