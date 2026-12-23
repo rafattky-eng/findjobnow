@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "34.2.0";
+  const APP_VERSION = "34.3.0";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v31-files";
   const CV_DB_VERSION = 2;
@@ -3246,56 +3246,84 @@ Rafat Kotaki`;
   }
 
   async function importPackage(file) {
+    if (!file) {
+      say(tx("No file selected", "ファイルが選ばれていません"), 3);
+      return;
+    }
+    say(tx("Loading profile…", "プロフィールを読み込み中…"), 2);
     try {
       let pkg = null;
       const name = (file.name || "").toLowerCase();
+
+      const readAsText = (f) => new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || ""));
+        fr.onerror = () => reject(fr.error || new Error("read failed"));
+        fr.readAsText(f);
+      });
+      const readAsArrayBuffer = (f) => new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = () => reject(fr.error || new Error("read failed"));
+        fr.readAsArrayBuffer(f);
+      });
+
       if (name.endsWith(".zip")) {
         await loadLibrary("zip", LIB_URLS.zip);
-        const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
-        const profileFile = zip.file("profile.json") || zip.file(/profile\.json$/i)[0];
+        const zip = await window.JSZip.loadAsync(await readAsArrayBuffer(file));
+        const profileFile = zip.file("profile.json") || (zip.file(/profile\.json$/i) || [])[0];
         if (!profileFile) throw new Error("profile.json missing from ZIP");
         pkg = JSON.parse(await profileFile.async("string"));
-        const resumeEntry = Object.values(zip.files).find(x => !x.dir && x.name.startsWith("resume/"));
+        const resumeEntry = Object.values(zip.files).find(x => !x.dir && String(x.name).startsWith("resume/"));
         if (resumeEntry) {
-          const blob = await resumeEntry.async("blob");
-          const resumeFile = new File([blob], resumeEntry.name.split("/").pop(), { type: blob.type || "application/pdf" });
-          const hash = await sha256(await resumeFile.arrayBuffer());
-          await storeResumeFile(resumeFile, hash);
-          STATE.resumeHash = hash;
-          STATE.resumeName = resumeFile.name;
+          try {
+            const blob = await resumeEntry.async("blob");
+            const resumeFile = new File([blob], resumeEntry.name.split("/").pop(), { type: blob.type || "application/pdf" });
+            const hash = await sha256(await resumeFile.arrayBuffer());
+            await storeResumeFile(resumeFile, hash, "en");
+            STATE.resumeHash = hash;
+            STATE.resumeName = resumeFile.name;
+            STATE.resumeMime = resumeFile.type || "";
+            STATE.resumeEn = { name: resumeFile.name, mime: resumeFile.type || "", hash, uploadedAt: new Date().toISOString(), analyzedAt: null, status: "uploaded" };
+          } catch (e) { console.warn("zip resume", e); }
         }
       } else {
-        // .fjn or .json
-        pkg = JSON.parse(await file.text());
+        const rawText = await readAsText(file);
+        if (!String(rawText).trim()) throw new Error("Empty file");
+        pkg = JSON.parse(rawText);
       }
+
       if (!pkg || typeof pkg !== "object") throw new Error("Invalid package");
-      // Accept FindJobNow.fjn / .json / partial profile objects
+
+      if (!pkg.profile && !pkg.profileEn && !pkg.profileJp && (pkg.fullName || pkg.email)) {
+        pkg = { profile: pkg, profileEn: pkg };
+      }
+
       if (pkg.profile) STATE.profile = normalizeProfile(pkg.profile);
-      else if (pkg.fullName || pkg.email) {
-        // raw profile object saved without wrapper
-        STATE.profile = normalizeProfile(pkg);
-        pkg = { profile: STATE.profile, profileEn: STATE.profile };
+
+      if (pkg.profileEn) STATE.profileEn = normalizeProfile({ ...pkg.profileEn, _lang: "en" });
+      if (pkg.profileJp) STATE.profileJp = normalizeProfile({ ...pkg.profileJp, _lang: "jp" });
+
+      if (!STATE.profileEn && STATE.profile) {
+        STATE.profileEn = normalizeProfile({ ...STATE.profile, _lang: "en" });
       }
-      if (pkg.applicationNote || pkg.masterNote) STATE.applicationNote = pkg.applicationNote || pkg.masterNote;
-      if (pkg.goals) STATE.goals = pkg.goals;
-      if (pkg.preferences) STATE.preferences = { ...STATE.preferences, ...pkg.preferences };
-      if (Array.isArray(pkg.jobLevels)) {
-        const lv = pkg.jobLevels.filter(x => ["low","medium","high"].includes(x));
-        if (lv.length) STATE.jobLevels = lv;
+      if (!STATE.profile && STATE.profileEn) {
+        STATE.profile = normalizeProfile(STATE.profileEn);
       }
-      if (pkg.categories) STATE.categories = pkg.categories;
-      if (pkg.locationFilters) STATE.locationFilters = pkg.locationFilters;
-      if (pkg.executiveMode != null) STATE.executiveMode = !!pkg.executiveMode;
-      if (Array.isArray(pkg.discoveryModes)) STATE.discoveryModes = pkg.discoveryModes;
-      else if (pkg.discoveryMode) STATE.discoveryModes = pkg.discoveryMode === "all" ? ["travel","foreign","embassy","government"] : [pkg.discoveryMode];
-      if (Array.isArray(pkg.jobs)) STATE.jobs = pkg.jobs;
-      if (pkg.tracker) STATE.tracker = { ...STATE.tracker, ...pkg.tracker };
-      if (Array.isArray(pkg.bookmarks)) STATE.bookmarks = pkg.bookmarks;
-      if (Array.isArray(pkg.history)) STATE.history = pkg.history;
-      if (pkg.settings) { const ps = { ...pkg.settings }; delete ps.apifyToken; STATE.settings = { ...STATE.settings, ...ps }; }
-      STATE.discoveryModes = Array.isArray(STATE.discoveryModes) ? STATE.discoveryModes : ["travel"];
+      if (!STATE.profile && STATE.profileJp) {
+        STATE.profile = normalizeProfile(STATE.profileJp);
+      }
+
+      if (pkg.resumeEn && typeof pkg.resumeEn === "object") {
+        STATE.resumeEn = { ...resumeMetaOnly(pkg.resumeEn), status: pkg.resumeEn.status || "uploaded" };
+      }
+      if (pkg.resumeJp && typeof pkg.resumeJp === "object") {
+        STATE.resumeJp = { ...resumeMetaOnly(pkg.resumeJp), status: pkg.resumeJp.status || "uploaded" };
+      }
       if (pkg.resumeHash) STATE.resumeHash = pkg.resumeHash;
       if (pkg.resumeName) STATE.resumeName = pkg.resumeName;
+      if (pkg.resumeMime) STATE.resumeMime = pkg.resumeMime;
+
       if (pkg.resume && pkg.resume.data) {
         try {
           const bin = atob(pkg.resume.data);
@@ -3304,60 +3332,104 @@ Rafat Kotaki`;
           const blob = new Blob([bytes], { type: pkg.resume.mime || "application/pdf" });
           const resumeFile = new File([blob], pkg.resume.name || "resume.pdf", { type: pkg.resume.mime || "application/pdf" });
           const hash = pkg.resume.hash || await sha256(await resumeFile.arrayBuffer());
-          await storeResumeFile(resumeFile, hash);
+          await storeResumeFile(resumeFile, hash, "en");
           STATE.resumeHash = hash;
           STATE.resumeName = resumeFile.name;
-          STATE.resumeMime = resumeFile.type;
-        } catch (e) { console.warn("resume restore", e); }
-      }
-      // V32: restore bilingual profiles + file metadata (blobs are not in packages → status stays "uploaded")
-      const hasBilingual = ["profileEn", "profileJp", "resumeEn", "resumeJp"].some(k => k in pkg);
-      if (hasBilingual) {
-        STATE.profileEn = pkg.profileEn ? normalizeProfile(pkg.profileEn) : null;
-        STATE.profileJp = pkg.profileJp ? normalizeProfile(pkg.profileJp) : null;
-        STATE.resumeEn = pkg.resumeEn ? { ...resumeMetaOnly(pkg.resumeEn), status: "uploaded" } : null;
-        STATE.resumeJp = pkg.resumeJp ? { ...resumeMetaOnly(pkg.resumeJp), status: "uploaded" } : null;
-      } else if (pkg.profile) {
-        // Package from V24–V31: its single profile is the English profile
-        STATE.profileEn = normalizeProfile({ ...pkg.profile, _lang: "en" });
-        STATE.profileJp = null;
-        STATE.resumeJp = null;
-        if (STATE.resumeHash && !STATE.resumeEn) {
-          STATE.resumeEn = { name: STATE.resumeName || "resume", mime: STATE.resumeMime || "", hash: STATE.resumeHash, uploadedAt: null, analyzedAt: null, status: "uploaded" };
+          STATE.resumeMime = resumeFile.type || STATE.resumeMime || "";
+          STATE.resumeEn = STATE.resumeEn || { name: resumeFile.name, mime: resumeFile.type || "", hash, uploadedAt: new Date().toISOString(), analyzedAt: null, status: "uploaded" };
+          STATE.resumeEn.hash = hash;
+          STATE.resumeEn.name = resumeFile.name;
+        } catch (e) {
+          console.warn("resume blob restore skipped", e);
         }
       }
-      if (hasBilingual && STATE.resumeEn && STATE.resumeEn.hash) {
-        STATE.resumeHash = STATE.resumeEn.hash;
-        STATE.resumeName = STATE.resumeEn.name || STATE.resumeName;
-        STATE.resumeMime = STATE.resumeEn.mime || STATE.resumeMime;
+
+      if (pkg.applicationNote || pkg.masterNote) STATE.applicationNote = pkg.applicationNote || pkg.masterNote;
+      if (Array.isArray(pkg.goals)) STATE.goals = pkg.goals;
+      if (pkg.preferences && typeof pkg.preferences === "object") STATE.preferences = { ...STATE.preferences, ...pkg.preferences };
+      if (Array.isArray(pkg.jobLevels)) {
+        const lv = pkg.jobLevels.filter(x => ["low", "medium", "high"].includes(x));
+        if (lv.length) STATE.jobLevels = lv;
+      }
+      if (Array.isArray(pkg.categories)) STATE.categories = pkg.categories;
+      if (Array.isArray(pkg.locationFilters)) STATE.locationFilters = pkg.locationFilters;
+      if (pkg.executiveMode != null) STATE.executiveMode = !!pkg.executiveMode;
+      if (Array.isArray(pkg.discoveryModes)) STATE.discoveryModes = pkg.discoveryModes;
+      if (Array.isArray(pkg.jobs)) STATE.jobs = pkg.jobs.slice(0, 80);
+      if (Array.isArray(pkg.bookmarks)) STATE.bookmarks = pkg.bookmarks.slice(0, 100);
+      if (pkg.tracker && typeof pkg.tracker === "object") STATE.tracker = { ...STATE.tracker, ...pkg.tracker };
+      if (Array.isArray(pkg.history)) STATE.history = pkg.history.slice(0, 50);
+      if (pkg.settings && typeof pkg.settings === "object") {
+        const ps = { ...pkg.settings };
+        delete ps.apifyToken;
+        STATE.settings = { ...STATE.settings, ...ps };
       }
       if (["en", "jp", "combined"].includes(pkg.activeProfileLang)) STATE.activeProfileLang = pkg.activeProfileLang;
+      else STATE.activeProfileLang = STATE.profileEn ? "en" : (STATE.profileJp ? "jp" : "en");
+
       STATE.analysisEn = null;
       STATE.analysisJp = null;
-      // Ensure master + EN profile exist for editing when package only had one shape
-      if (!STATE.profileEn && STATE.profile) {
-        STATE.profileEn = normalizeProfile({ ...STATE.profile, _lang: "en" });
-      }
-      if (!STATE.profile && STATE.profileEn) {
-        STATE.profile = normalizeProfile(STATE.profileEn);
-      }
+      STATE.comparison = pkg.comparison || null;
       rebuildCombinedProfile();
-      if (!STATE.profile && (STATE.profileEn || STATE.profileJp)) {
-        rebuildCombinedProfile();
-      }
+
       STATE.packageReady = !!(STATE.profile || STATE.profileEn || STATE.profileJp);
       STATE.analysisDone = STATE.packageReady;
       STATE.flow = "resume";
       STATE.view = "profiles";
-      STATE.activeProfileLang = STATE.profileEn ? "en" : (STATE.profileJp ? "jp" : "en");
-      persist();
-      say(tx("Profile loaded — you can edit every field", "プロフィールを読み込みました — 各項目を編集できます"), 3);
+
+      try {
+        persist();
+      } catch (e1) {
+        try {
+          STATE.jobs = [];
+          STATE.history = [];
+          persist();
+        } catch (e2) {
+          console.warn("persist after import", e2);
+        }
+      }
+
+      const enOk = !!(STATE.profileEn && (STATE.profileEn.fullName || STATE.profileEn.email));
+      const jpOk = !!(STATE.profileJp && (STATE.profileJp.fullName || STATE.profileJp.email));
+      say(
+        tx(
+          "Loaded: English " + (enOk ? "✓" : "—") + " · Japanese " + (jpOk ? "✓" : "—") + ". Edit any field.",
+          "読込: 英語 " + (enOk ? "✓" : "—") + " · 日本語 " + (jpOk ? "✓" : "—") + "。各項目を編集できます。"
+        ),
+        4
+      );
       render();
     } catch (err) {
       console.error(err);
-      say(tx("Import failed. Use FindJobNow.fjn or JSON/ZIP package.", "インポート失敗。.fjn / JSON / ZIP を確認してください。"));
+      const msg = (err && err.message) ? String(err.message) : "";
+      say(
+        tx("Import failed: ", "インポート失敗: ") + (msg || tx("Use FindJobNow.fjn or JSON", "FindJobNow.fjn か JSON を使用")),
+        5
+      );
     }
   }
+
+  function openProfileImportPicker() {
+    const existing = document.getElementById("packageInput");
+    if (existing) {
+      try { existing.value = ""; } catch (_) {}
+      existing.click();
+      return;
+    }
+    const inp = document.createElement("input");
+    inp.type = "file";
+    inp.accept = "application/json,.json,.fjn,text/json,application/zip,.zip,*/*";
+    inp.onchange = () => {
+      const f = inp.files && inp.files[0];
+      if (f) importPackage(f);
+    };
+    inp.style.cssText = "position:fixed;left:-9999px;opacity:0;width:1px;height:1px;";
+    document.body.appendChild(inp);
+    inp.click();
+    setTimeout(() => { try { inp.remove(); } catch (_) {} }, 4000);
+  }
+
+
 
   // ─── Tracker helpers ───────────────────────────────────────────────
   function addToTracker(job, column = "Saved") {
@@ -4979,18 +5051,9 @@ Rafat Kotaki`;
       render();
       requestSearch();
     });
-    const openImportPicker = () => {
-      const inp = document.createElement("input");
-      inp.type = "file";
-      inp.accept = ".fjn,.fjn.json,.json,.zip,application/json,application/zip";
-      inp.setAttribute("aria-label", tx("Choose saved profile file", "保存済みプロフィールを選択"));
-      inp.onchange = () => {
-        const f = inp.files && inp.files[0];
-        if (f) importPackage(f);
-      };
-      inp.click();
-    };
-    document.getElementById("btnLoadProfile")?.addEventListener("click", openImportPicker);
+    document.getElementById("btnLoadProfile")?.addEventListener("click", openProfileImportPicker);
+    document.getElementById("btnImportProfileResumes")?.addEventListener("click", openProfileImportPicker);
+    document.getElementById("btnImportProfileProfiles")?.addEventListener("click", openProfileImportPicker);
     document.getElementById("packageInput")?.addEventListener("change", (e) => {
       const f = e.target.files?.[0];
       if (f) importPackage(f);
@@ -5749,6 +5812,9 @@ Rafat Kotaki`;
         "Upload an English and/or Japanese resume. Each is analyzed on its own; uploading one never overwrites the other.",
         "英語・日本語の履歴書をアップロードできます。それぞれ個別に分析され、一方が他方を上書きすることはありません。"
       )}</p>
+      <div class="btn-row" style="margin-bottom:14px">
+        <button type="button" class="btn primary" id="btnImportProfileResumes">📂 ${tx("Import saved profile (EN + JP)", "保存済みプロフィール読込（英・日）")}</button>
+      </div>
       <div id="resumeSlots">${renderResumeCard("en")}${renderResumeCard("jp")}</div>
       ${anyProfile ? `<button type="button" class="btn primary" id="btnReviewProfiles" style="width:100%">${tx("Review profiles", "プロフィールを確認")}</button>` : ""}
       <p style="font-size:12px;color:var(--mu);margin-top:12px">${tx(
@@ -5915,8 +5981,11 @@ Rafat Kotaki`;
   function renderProfilesHub() {
     return `<div class="screen-enter empty-state" style="padding:40px 16px">
       <div class="ico">👤</div>
-      <p>${tx("No profiles yet. Upload an English and/or Japanese resume to build your profile.", "プロフィールはまだありません。英語・日本語の履歴書をアップロードしてください。")}</p>
-      <button type="button" class="btn primary" data-go="resumes">${tx("Go to Resumes", "履歴書へ")}</button>
+      <p>${tx("No profiles yet. Upload a resume or import your saved FindJobNow.fjn file (English + Japanese).", "プロフィールはまだありません。履歴書をアップロードするか、保存済み FindJobNow.fjn（英・日）を読み込んでください。")}</p>
+      <div class="btn-row" style="justify-content:center">
+        <button type="button" class="btn primary" id="btnImportProfileProfiles">📂 ${tx("Import saved profile (EN + JP)", "保存済みプロフィール読込（英・日）")}</button>
+        <button type="button" class="btn secondary" data-go="resumes">${tx("Go to Resumes", "履歴書へ")}</button>
+      </div>
     </div>`;
   }
 
@@ -6092,13 +6161,7 @@ Rafat Kotaki`;
     document.getElementById("btnBackup")?.addEventListener("click", () => {
       const choice = confirm(tx("OK = Export package\nCancel = Import package", "OK = エクスポート\nキャンセル = インポート"));
       if (choice) exportPackage();
-      else {
-        const inp = document.createElement("input");
-        inp.type = "file";
-        inp.accept = ".fjn,.fjn.json,.json,.zip,application/json,application/zip";
-        inp.onchange = () => { if (inp.files?.[0]) importPackage(inp.files[0]); };
-        inp.click();
-      }
+      else openProfileImportPicker();
     });
     document.getElementById("logoHome")?.addEventListener("click", () => {
       STATE.view = STATE.packageReady || STATE.profile ? "home" : "landing";
