@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "34.5.0";
+  const APP_VERSION = "34.5.1";
   const STORAGE_KEY = "fj24_state";
   const CV_DB_NAME = "findjobnow-v31-files";
   const CV_DB_VERSION = 2;
@@ -2803,6 +2803,10 @@ Rafat Kotaki`;
       extra: { accom: t.accommodationFilter, overseas: t.overseasAssignment, intl: t.internationalOnly },
       salaryH: STATE.salaryMinHourly, salaryM: STATE.salaryMinMonthly, exp: STATE.experiencePreference, app: STATE.applicationPreference, lang: STATE.languageRequirement });
   }
+
+  let SEARCH_SEQ = 0;
+  let SEARCH_ABORT = null;
+  let SEARCH_IN_FLIGHT = false;
 
   function criteriaDetailsList() {
     const levels = selectedJobLevels().map(l => ({low:"Low",medium:"Medium",high:"High"}[l] || l));

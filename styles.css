@@ -1995,3 +1995,9 @@ html.theme-light .v33-home .workflow-steps-list {
 .fold{padding:0 14px}.fold>summary{min-height:52px;padding:14px 0;cursor:pointer;font-weight:700}
 .fold>summary small{display:block;font-weight:400;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fold[open]{padding-bottom:12px}.fold .chk-grid{grid-template-columns:1fr}#diag div{overflow-wrap:anywhere}
+
+/* 34.5.1: one column, no sideways scrolling, one checkbox per item */
+html,body{overflow-x:hidden;max-width:100%}
+.chk-grid{grid-template-columns:minmax(0,1fr)!important}
+.chk-grid>*{min-width:0;max-width:100%}
+.chk-item input+.chk-mark{display:none}

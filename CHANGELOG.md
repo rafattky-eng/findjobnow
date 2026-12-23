@@ -1,3 +1,7 @@
+# V34.5.1
+- Fixed search crash introduced in 34.5.0 (SEARCH_IN_FLIGHT not defined)
+- Fixed sideways overflow and doubled checkboxes on phones
+
 # V34.5.0
 - Exclusions off by default; all discovery modes on
 - Verified ATS board list; per-source status and console logs
